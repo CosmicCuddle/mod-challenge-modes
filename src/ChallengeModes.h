@@ -16,6 +16,7 @@
 
 
 #include "ChallengeRuleRegistry.h"
+#include "ChallengeRunSnapshot.h"
 
 enum AllowedProfessions
 {
@@ -79,6 +80,7 @@ public:
             };
 
     [[nodiscard]] bool enabled() const { return challengesEnabled; }
+    [[nodiscard]] std::optional<NaxxChallenge::RunSnapshot> captureRunSnapshot(NaxxChallenge::RuleMask selected) const;
     [[nodiscard]] bool challengeEnabled(ChallengeModeSettings setting) const;
     [[nodiscard]] uint32 getDisableLevel(ChallengeModeSettings setting) const;
     [[nodiscard]] float getXpBonusForChallenge(ChallengeModeSettings setting) const;
