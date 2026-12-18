@@ -44,6 +44,13 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DAPPS_BUILD=all -DTOOLS_BUILD=none -DSCRIPTS=static -DMODULES=static \
             -DBUILD_TESTING=OFF -DUSE_SCRIPTPCH=OFF -DUSE_COREPCH=OFF -DNOPCH=true
+      - name: Test registry and snapshot invariants
+        run: |
+          clang++-18 -std=c++20 -Wall -Wextra -Werror \
+            -I core/modules/mod-challenge-modes/src \
+            core/modules/mod-challenge-modes/tests/challenge_run_snapshot_test.cpp \
+            -o build/challenge_run_snapshot_test
+          build/challenge_run_snapshot_test
       - name: Compile Challenge Modes translation units only
         run: |
           python3 - <<'PY'
