@@ -1,0 +1,168 @@
+#ifndef NAXXRAMAS_CHALLENGE_RUN_STORAGE_H
+#define NAXXRAMAS_CHALLENGE_RUN_STORAGE_H
+
+#include "ChallengeRunSnapshot.h"
+#include "DatabaseEnv.h"
+#include <bit>
+#include <limits>
+
+namespace NaxxChallenge
+{
+static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559);
+
+// Append only; caller owns transaction, legacy settings mirror and commit receipt.
+// Never call from a recurring gameplay hook. No automatic activation yet.
+inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t guid,
+    std::uint64_t activatedAt, RunSnapshot const& snapshot)
+{
+    if (!tx || !guid || !activatedAt || snapshot.Entries().empty())
+        return false;
+
+    tx->Append("INSERT INTO naxx_challenge_run (guid,schema_version,activated_at) VALUES ({},{},{})",
+        guid, RunSnapshot::SchemaVersion, activatedAt);
+
+    for (auto const& entry : snapshot.Entries())
+    {
+        // IDs and reward kind strings are exclusively from the internal catalogue.
+        auto const& rule = *FindRule(entry.slot);
+        auto const& p = entry.parameters;
+        tx->Append("INSERT INTO naxx_challenge_rule "
+            "(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount) "
+            "VALUES ({},'{}',{},{},{},{})", guid, rule.id, entry.handlerVersion,
+            std::bit_cast<std::uint32_t>(p.xpMultiplier), p.disableLevel, p.itemRewardAmount);
+
+        auto append = [&](std::string_view kind, MilestoneMap const& rewards)
+        {
+            for (auto const& [level, value] : rewards)
+                tx->Append("INSERT INTO naxx_challenge_milestone "
+                    "(guid,rule_id,level,reward_kind,reward_value) VALUES ({},'{}',{},'{}',{})",
+                    guid, rule.id, static_cast<unsigned>(level), kind, value);
+        };
+        append("title", p.titles);
+        append("talent", p.talents);
+        append("item", p.items);
+        append("achievement", p.achievements);
+    }
+    return true;
+}
+
+// One statement reads a coherent run snapshot. Missing rows and SQL failures
+// are deliberately indistinguishable at this layer: never infer eligibility
+// or permit new enrollment from a failed/empty result.
+enum class LoadState { Unavailable, Invalid, Loaded };
+enum class RuleStatus { Active, Failed, Completed };
+
+struct StoredRuleState
+{
+    RuleStatus status;
+    std::uint64_t endedAt;
+};
+
+struct StoredRun
+{
+    RunSnapshot snapshot;
+    std::uint64_t activatedAt;
+    std::map<ChallengeModeSettings, StoredRuleState> lifecycle;
+};
+
+struct LoadResult
+{
+    LoadState state = LoadState::Unavailable;
+    std::optional<StoredRun> run;
+};
+
+inline LoadResult LoadRun(std::uint32_t guid)
+{
+    if (!guid)
+        return {LoadState::Invalid, std::nullopt};
+
+    auto result = CharacterDatabase.Query(
+        "SELECT h.schema_version,h.activated_at,r.rule_id,r.handler_version,"
+        "r.xp_multiplier_bits,r.disable_level,r.item_reward_amount,r.status,r.ended_at,"
+        "m.level,m.reward_kind,m.reward_value "
+        "FROM naxx_challenge_run h LEFT JOIN naxx_challenge_rule r ON r.guid=h.guid "
+        "LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id "
+        "WHERE h.guid={}", guid);
+    if (!result)
+        return {};
+
+    auto invalid = []() -> LoadResult { return {LoadState::Invalid, std::nullopt}; };
+    std::uint64_t activatedAt = 0;
+    std::map<ChallengeModeSettings, RuleSnapshot> entries;
+    std::map<ChallengeModeSettings, StoredRuleState> lifecycle;
+    do
+    {
+        auto const* f = result->Fetch();
+        if (f[0].Get<std::uint32_t>() != RunSnapshot::SchemaVersion ||
+            !f[1].Get<std::uint64_t>() || f[2].IsNull())
+            return invalid();
+
+        if (activatedAt && activatedAt != f[1].Get<std::uint64_t>())
+            return invalid();
+        activatedAt = f[1].Get<std::uint64_t>();
+
+        auto const* rule = FindRule(f[2].Get<std::string>());
+        if (!rule)
+            return invalid();
+
+        auto version = f[3].Get<std::uint32_t>();
+        auto bits = f[4].Get<std::uint32_t>();
+        auto disableLevel = f[5].Get<std::uint32_t>();
+        auto itemCount = f[6].Get<std::uint32_t>();
+        std::string status = f[7].Get<std::string>();
+        RuleStatus ruleStatus;
+        if (status == "active") ruleStatus = RuleStatus::Active;
+        else if (status == "failed") ruleStatus = RuleStatus::Failed;
+        else if (status == "completed") ruleStatus = RuleStatus::Completed;
+        else return invalid();
+
+        std::uint64_t endedAt = f[8].IsNull() ? 0 : f[8].Get<std::uint64_t>();
+        if ((ruleStatus == RuleStatus::Active && !f[8].IsNull()) ||
+            (ruleStatus != RuleStatus::Active && (f[8].IsNull() || endedAt < activatedAt)))
+            return invalid();
+
+        auto [it, fresh] = entries.try_emplace(rule->slot, RuleSnapshot{rule->slot, version, {}});
+        auto& p = it->second.parameters;
+        if (fresh)
+        {
+            p.xpMultiplier = std::bit_cast<float>(bits);
+            p.disableLevel = disableLevel;
+            p.itemRewardAmount = itemCount;
+            lifecycle.emplace(rule->slot, StoredRuleState{ruleStatus, endedAt});
+        }
+        else if (it->second.handlerVersion != version ||
+            std::bit_cast<std::uint32_t>(p.xpMultiplier) != bits ||
+            p.disableLevel != disableLevel || p.itemRewardAmount != itemCount ||
+            lifecycle.at(rule->slot).status != ruleStatus ||
+            lifecycle.at(rule->slot).endedAt != endedAt)
+            return invalid();
+
+        if (f[9].IsNull())
+        {
+            if (!fresh || !f[10].IsNull() || !f[11].IsNull())
+                return invalid();
+            continue;
+        }
+        if (f[10].IsNull() || f[11].IsNull())
+            return invalid();
+        auto kind = f[10].Get<std::string>();
+        MilestoneMap* target = nullptr;
+        if (kind == "title") target = &p.titles;
+        else if (kind == "talent") target = &p.talents;
+        else if (kind == "item") target = &p.items;
+        else if (kind == "achievement") target = &p.achievements;
+        else return invalid();
+        if (!target->emplace(f[9].Get<std::uint8_t>(), f[11].Get<std::uint32_t>()).second)
+            return invalid();
+    } while (result->NextRow());
+
+    std::vector<RuleSnapshot> ordered;
+    for (auto& [slot, entry] : entries)
+        ordered.push_back(std::move(entry));
+    auto snapshot = RunSnapshot::Create(std::move(ordered));
+    if (!snapshot)
+        return invalid();
+    return {LoadState::Loaded, StoredRun{std::move(*snapshot), activatedAt, std::move(lifecycle)}};
+}
+}
+#endif
