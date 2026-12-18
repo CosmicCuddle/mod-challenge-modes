@@ -3,6 +3,7 @@
  */
 
 #include "ChallengeModes.h"
+#include "ChallengeRunStorage.h"
 
 ChallengeModes* ChallengeModes::instance()
 {
