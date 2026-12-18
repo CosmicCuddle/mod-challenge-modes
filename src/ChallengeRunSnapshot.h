@@ -1,0 +1,84 @@
+#ifndef NAXXRAMAS_CHALLENGE_RUN_SNAPSHOT_H
+#define NAXXRAMAS_CHALLENGE_RUN_SNAPSHOT_H
+
+#include "ChallengeRuleRegistry.h"
+#include <cmath>
+#include <map>
+#include <optional>
+#include <vector>
+#include <utility>
+
+namespace NaxxChallenge
+{
+// Version 1 is an internal legacy snapshot format, not a public selection code.
+// Runtime lifecycle and reward claim state are deliberately separate.
+using MilestoneMap = std::map<std::uint8_t, std::uint32_t>;
+
+struct RuleParameters
+{
+    float xpMultiplier = 1.0f;
+    std::uint32_t disableLevel = 0;
+    std::uint32_t itemRewardAmount = 1;
+    MilestoneMap titles, talents, items, achievements;
+};
+
+struct RuleSnapshot
+{
+    ChallengeModeSettings slot;
+    std::uint32_t handlerVersion;
+    RuleParameters parameters;
+};
+
+class RunSnapshot
+{
+public:
+    static constexpr std::uint32_t SchemaVersion = 1;
+
+    // Inputs are copied, validated against the supported catalogue and ordered
+    // by stable slot; the resulting value exposes no mutable rule references.
+    static std::optional<RunSnapshot> Create(std::vector<RuleSnapshot> rules)
+    {
+        if (rules.empty() || rules.size() > Rules.size())
+            return std::nullopt;
+
+        RuleMask mask = 0;
+        for (auto const& entry : rules)
+        {
+            auto const* definition = FindRule(entry.slot);
+            if (!definition || entry.handlerVersion != definition->handlerVersion ||
+                CanAdd(mask, entry.slot) != AddResult::Allowed ||
+                !std::isfinite(entry.parameters.xpMultiplier) ||
+                entry.parameters.xpMultiplier < 0)
+                return std::nullopt;
+            mask |= Bit(entry.slot);
+        }
+
+        std::vector<RuleSnapshot> ordered;
+        ordered.reserve(rules.size());
+        for (auto const& definition : Rules)
+            for (auto& entry : rules)
+                if (entry.slot == definition.slot)
+                    ordered.push_back(std::move(entry));
+
+        return RunSnapshot(mask, std::move(ordered));
+    }
+
+    [[nodiscard]] RuleMask Selected() const { return _mask; }
+    [[nodiscard]] std::vector<RuleSnapshot> const& Entries() const { return _rules; }
+    [[nodiscard]] RuleSnapshot const* Find(ChallengeModeSettings slot) const
+    {
+        for (auto const& entry : _rules)
+            if (entry.slot == slot)
+                return &entry;
+        return nullptr;
+    }
+
+private:
+    RunSnapshot(RuleMask mask, std::vector<RuleSnapshot> rules)
+        : _mask(mask), _rules(std::move(rules)) {}
+
+    RuleMask _mask;
+    std::vector<RuleSnapshot> _rules;
+};
+}
+#endif
