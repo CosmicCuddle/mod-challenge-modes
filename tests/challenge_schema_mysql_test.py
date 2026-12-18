@@ -1,0 +1,68 @@
+"""Disposable MySQL schema test. Never use against an existing realm database."""
+import pathlib
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DB = "naxx_challenge_stage2_ci"
+
+def execute(sql, expected_error=None, database=DB):
+    command = ["mysql", "--protocol=tcp", "--host=127.0.0.1",
+               "--user=root", "--batch", "--skip-column-names"]
+    if database:
+        command.append(database)
+    result = subprocess.run(command, input=sql, text=True, capture_output=True)
+    if expected_error is not None:
+        assert result.returncode != 0 and f"ERROR {expected_error}" in result.stderr, result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+# No IF NOT EXISTS: refuse to run if a previous schema is present.
+execute(f"CREATE DATABASE {DB};", database=None)
+execute("""
+CREATE TABLE character_settings (
+  guid INT UNSIGNED NOT NULL,
+  source VARCHAR(40) NOT NULL,
+  data TEXT,
+  PRIMARY KEY (guid, source)
+) ENGINE=InnoDB;
+INSERT INTO character_settings VALUES (7,'mod-challenge-modes','0 0 0 0 0 0 0 0'),(8,'unrelated','42');
+""")
+schema = (ROOT / "development/stage-02/character_schema.sql").read_text()
+execute(schema)
+execute(schema)
+assert execute("SELECT COUNT(*) FROM naxx_challenge_run;") == "0"
+assert execute("SELECT COUNT(*) FROM character_settings;") == "2"
+
+enroll = """
+INSERT INTO naxx_challenge_run VALUES (7,1,1000);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (7,'hardcore',1,1065353216,0,1),(7,'slow-xp',1,1056964608,60,2);
+INSERT INTO naxx_challenge_milestone VALUES (7,'slow-xp',60,'item',1234);
+UPDATE character_settings SET data='1 0 0 0 1 0 0 0' WHERE guid=7 AND source='mod-challenge-modes';
+"""
+execute("START TRANSACTION;" + enroll + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_run;") == "0"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_rule;") == "0"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_milestone;") == "0"
+assert execute("SELECT data FROM character_settings WHERE guid=7;") == "0 0 0 0 0 0 0 0"
+execute("START TRANSACTION;" + enroll + "COMMIT;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_rule;") == "2"
+assert execute("SELECT data FROM character_settings WHERE guid=7;") == "1 0 0 0 1 0 0 0"
+assert execute("SELECT data FROM character_settings WHERE guid=8;") == "42"
+execute("INSERT INTO naxx_challenge_run VALUES (7,1,1001);", 1062)
+execute("""INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (99,'hardcore',1,1065353216,0,1);""", 1452)
+execute("UPDATE naxx_challenge_rule SET status='failed' WHERE guid=7 AND rule_id='hardcore';", 3819)
+execute("UPDATE naxx_challenge_rule SET status='failed',ended_at=1100 WHERE guid=7 AND rule_id='hardcore';")
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=7 AND rule_id='slow-xp';") == "active"
+claim = "INSERT INTO naxx_challenge_reward_claim VALUES (7,'slow-xp',60,'item',1200);"
+execute("START TRANSACTION;" + claim + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim;") == "0"
+execute(claim)
+execute(claim, 1062)
+execute("INSERT INTO naxx_challenge_reward_claim VALUES (7,'slow-xp',59,'item',1200);", 1452)
+assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim;") == "1"
+print("PASS: schema reapply, legacy preservation, transaction rollback/commit, independent lifecycle, duplicate/orphan claims")
