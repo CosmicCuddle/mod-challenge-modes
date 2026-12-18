@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - naxxramas/stage-01-baseline
+      - naxxramas/stage-02-composable
   workflow_dispatch:
 
 permissions:
