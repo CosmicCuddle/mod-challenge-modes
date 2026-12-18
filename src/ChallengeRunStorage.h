@@ -46,6 +46,19 @@ inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t g
     return true;
 }
 
+// Submit the new snapshot as an acknowledged transaction. The caller must
+// serialize requests for this character and consume the returned callback.
+// A false receipt may be ambiguous after a lost COMMIT; reload durable state
+// before any retry. Never change Player Settings or grant gameplay on submission.
+[[nodiscard]] inline std::optional<TransactionCallback> SubmitNewRun(
+    std::uint32_t guid, std::uint64_t activatedAt, RunSnapshot const& snapshot)
+{
+    auto tx = CharacterDatabase.BeginTransaction();
+    if (!AppendNewRun(tx, guid, activatedAt, snapshot))
+        return std::nullopt;
+    return CharacterDatabase.AsyncCommitTransaction(std::move(tx));
+}
+
 // A sentinel row distinguishes confirmed absence from a query error.
 // Confirmed absence alone does not establish enrollment eligibility.
 enum class LoadState { Unavailable, Absent, Invalid, Loaded };
