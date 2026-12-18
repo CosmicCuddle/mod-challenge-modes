@@ -5,6 +5,57 @@
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
 
+namespace
+{
+bool snapshotReadEnabled = false;
+constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
+
+struct ChallengeSnapshotCache final : DataMap::Base
+{
+    explicit ChallengeSnapshotCache(NaxxChallenge::LoadResult result)
+        : loaded(std::move(result)) {}
+    NaxxChallenge::LoadResult loaded;
+};
+
+
+ChallengeSnapshotCache const* GetSnapshotCache(Player const* player)
+{
+    return player ? player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey) : nullptr;
+}
+
+// Only the rules whose runtime paths are implemented for the isolated test.
+// This is not a player-facing eligibility rule or a published catalogue.
+bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
+{
+    using namespace NaxxChallenge;
+    constexpr RuleMask supported = Bit(SETTING_SELF_CRAFTED) | Bit(SETTING_ITEM_QUALITY_LEVEL) |
+        Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN) | Bit(SETTING_QUEST_XP_ONLY);
+    if (run.snapshot.Selected() & ~supported)
+        return false;
+    for (auto const& entry : run.snapshot.Entries())
+    {
+        auto const& p = entry.parameters;
+        if (p.disableLevel || !p.titles.empty() || !p.talents.empty() ||
+            !p.items.empty() || !p.achievements.empty())
+            return false;
+    }
+    return true;
+}
+
+NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* player, ChallengeModeSettings slot)
+{
+    auto const* cache = GetSnapshotCache(player);
+    if (!cache || !cache->loaded.run)
+        return nullptr;
+    auto const& run = *cache->loaded.run;
+    auto const state = run.lifecycle.find(slot);
+    if (state == run.lifecycle.end() || state->second.status != NaxxChallenge::RuleStatus::Active)
+        return nullptr;
+    auto const* entry = run.snapshot.Find(slot);
+    return entry ? &entry->parameters : nullptr;
+}
+}
+
 ChallengeModes* ChallengeModes::instance()
 {
     static ChallengeModes instance;
@@ -13,6 +64,9 @@ ChallengeModes* ChallengeModes::instance()
 
 bool ChallengeModes::challengeEnabledForPlayer(ChallengeModeSettings setting, Player* player) const
 {
+    if (GetSnapshotCache(player))
+        return GetActiveSnapshotParameters(player, setting) != nullptr;
+
     if (!player || !enabled() || !challengeEnabled(setting))
     {
         return false;
@@ -250,22 +304,12 @@ std::optional<NaxxChallenge::RunSnapshot> ChallengeModes::captureRunSnapshot(Nax
     return RunSnapshot::Create(std::move(entries));
 }
 
-// Development-only read path. Do not enable on a live realm: enrollment,
-// lifecycle, rewards and authoritative gameplay dispatch are not wired yet.
+// Development-only limited snapshot enforcement. Do not enable on a live realm:
+// enrollment, lifecycle and rewards are not wired yet.
 // Check presence before touching supplemental tables (missing-table errors in
 // the pinned core are fatal). This switch is latched at world startup.
 namespace
 {
-bool snapshotReadEnabled = false;
-constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
-
-struct ChallengeSnapshotCache final : DataMap::Base
-{
-    explicit ChallengeSnapshotCache(NaxxChallenge::LoadResult result)
-        : loaded(std::move(result)) {}
-    NaxxChallenge::LoadResult loaded;
-};
-
 class ChallengeSnapshotLoginScript final : public PlayerScript
 {
 public:
@@ -281,8 +325,13 @@ public:
         auto result = NaxxChallenge::LoadRun(player->GetGUID().GetCounter());
         if (result.state == NaxxChallenge::LoadState::Absent)
             return;
-        if (result.state != NaxxChallenge::LoadState::Loaded)
-            LOG_ERROR("mod-challenge-modes", "Development snapshot read failed for character {}", player->GetGUID().GetCounter());
+        if (result.state != NaxxChallenge::LoadState::Loaded || !result.run ||
+            !SupportedDevelopmentSnapshot(*result.run))
+        {
+            LOG_ERROR("mod-challenge-modes", "Development snapshot cannot be enforced for character {}", player->GetGUID().GetCounter());
+            player->RejectLoadFromDB();
+            return;
+        }
         player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(result)));
     }
 };
@@ -415,11 +464,21 @@ public:
         {
             return;
         }
+        if (auto const* p = GetActiveSnapshotParameters(player, settingName))
+        {
+            double const scaled = static_cast<double>(amount) * p->xpMultiplier;
+            amount = static_cast<uint32>(std::min(scaled, static_cast<double>(std::numeric_limits<uint32>::max())));
+            return;
+        }
         amount *= sChallengeModes->getXpBonusForChallenge(settingName);
     }
 
 void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
 {
+    // Development snapshots with milestone or completion configuration are
+    // refused at load; never grant legacy live-config rewards to a snapshot.
+    if (GetSnapshotCache(player))
+        return;
     if (!sChallengeModes->challengeEnabledForPlayer(settingName, player))
     {
         return;
@@ -680,7 +739,7 @@ public:
         {
             return;
         }
-        if (victim)
+        if (xpSource != XPSOURCE_QUEST && xpSource != XPSOURCE_QUEST_DF)
         {
             // Still award XP to pets - they won't be able to pass the player's level
             Pet* pet = player->GetPet();
@@ -895,7 +954,7 @@ public:
             "启用极限模式", "启用半极限模式", "启用自制装备模式", "启用低品质装备模式",
             "启用慢速经验模式", "启用极慢经验模式", "启用任务经验专属模式", "启用铁人模式"
         }};
-        if (!sChallengeModes->enabled() || !LegacySelectionLevel(player))
+        if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player))
             return false;
 
         auto const active = ActiveLegacyRules(player);
@@ -912,7 +971,7 @@ public:
     {
         if (!player)
             return false;
-        if (!sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
+        if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
             sender != 0 || action >= NaxxChallenge::Rules.size())
         {
             CloseGossipMenuFor(player);
