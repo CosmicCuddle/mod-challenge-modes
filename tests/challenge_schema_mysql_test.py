@@ -31,6 +31,22 @@ INSERT INTO character_settings VALUES (7,'mod-challenge-modes','0 0 0 0 0 0 0 0'
 schema = (ROOT / "development/stage-02/character_schema.sql").read_text()
 execute(schema)
 execute(schema)
+
+# Use the same sentinel LEFT JOIN shape as the native storage reader.
+def read_run(guid):
+    assert isinstance(guid, int) and guid > 0
+    return execute(f"""
+SELECT h.schema_version,h.activated_at,r.rule_id,r.handler_version,
+r.xp_multiplier_bits,r.disable_level,r.item_reward_amount,r.status,r.ended_at,
+m.level,m.reward_kind,m.reward_value
+FROM (SELECT {guid} AS guid) requested
+LEFT JOIN naxx_challenge_run h ON h.guid=requested.guid
+LEFT JOIN naxx_challenge_rule r ON r.guid=h.guid
+LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id
+ORDER BY r.rule_id,m.level,m.reward_kind;
+""")
+
+assert read_run(7) == "\t".join(["NULL"] * 12)
 assert execute("SELECT COUNT(*) FROM naxx_challenge_run;") == "0"
 assert execute("SELECT COUNT(*) FROM character_settings;") == "2"
 
@@ -49,6 +65,11 @@ assert execute("SELECT COUNT(*) FROM naxx_challenge_milestone;") == "0"
 assert execute("SELECT data FROM character_settings WHERE guid=7;") == "0 0 0 0 0 0 0 0"
 execute("START TRANSACTION;" + enroll + "COMMIT;")
 assert execute("SELECT COUNT(*) FROM naxx_challenge_rule;") == "2"
+assert read_run(7).splitlines() == [
+    "1\t1000\thardcore\t1\t1065353216\t0\t1\tactive\tNULL\tNULL\tNULL\tNULL",
+    "1\t1000\tslow-xp\t1\t1056964608\t60\t2\tactive\tNULL\t60\titem\t1234",
+]
+assert read_run(8) == "\t".join(["NULL"] * 12)
 assert execute("SELECT data FROM character_settings WHERE guid=7;") == "1 0 0 0 1 0 0 0"
 assert execute("SELECT data FROM character_settings WHERE guid=8;") == "42"
 execute("INSERT INTO naxx_challenge_run VALUES (7,1,1001);", 1062)
