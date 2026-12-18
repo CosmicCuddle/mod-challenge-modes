@@ -21,28 +21,18 @@ bool ChallengeModes::challengeEnabledForPlayer(ChallengeModeSettings setting, Pl
 
 bool ChallengeModes::challengeEnabled(ChallengeModeSettings setting) const
 {
-    switch (setting)
-    {
-        case SETTING_HARDCORE:
-            return hardcoreEnable;
-        case SETTING_SEMI_HARDCORE:
-            return semiHardcoreEnable;
-        case SETTING_SELF_CRAFTED:
-            return selfCraftedEnable;
-        case SETTING_ITEM_QUALITY_LEVEL:
-            return itemQualityLevelEnable;
-        case SETTING_SLOW_XP_GAIN:
-            return slowXpGainEnable;
-        case SETTING_VERY_SLOW_XP_GAIN:
-            return verySlowXpGainEnable;
-        case SETTING_QUEST_XP_ONLY:
-            return questXpOnlyEnable;
-        case SETTING_IRON_MAN:
-            return ironManEnable;
-        case HARDCORE_DEAD:
-            break;
-    }
-    return false;
+    auto const* rule = NaxxChallenge::FindRule(setting);
+    if (!rule)
+        return false;
+
+    // Retain the original configuration fields and keys.
+    static constexpr std::array<bool ChallengeModes::*, NaxxChallenge::Rules.size()> enabledFields{{
+        &ChallengeModes::hardcoreEnable, &ChallengeModes::semiHardcoreEnable,
+        &ChallengeModes::selfCraftedEnable, &ChallengeModes::itemQualityLevelEnable,
+        &ChallengeModes::slowXpGainEnable, &ChallengeModes::verySlowXpGainEnable,
+        &ChallengeModes::questXpOnlyEnable, &ChallengeModes::ironManEnable
+    }};
+    return this->*enabledFields[static_cast<std::size_t>(rule->slot)];
 }
 
 uint32 ChallengeModes::getDisableLevel(ChallengeModeSettings setting) const
@@ -793,48 +783,60 @@ public:
         }
     };
 
+    // Legacy selection path only. Presets, confirmation, IP eligibility and
+    // immutable enrolment snapshots are separate development requirements.
+    static NaxxChallenge::RuleMask ActiveLegacyRules(Player* player)
+    {
+        NaxxChallenge::RuleMask active = 0;
+        for (auto const& rule : NaxxChallenge::Rules)
+            if (playerSettingEnabled(player, rule.slot))
+                active |= NaxxChallenge::Bit(rule.slot);
+        return active;
+    }
+
+    static bool LegacySelectionLevel(Player const* player)
+    {
+        return player && player->GetLevel() ==
+            (player->getClass() == CLASS_DEATH_KNIGHT ? 55 : 1);
+    }
+
     bool OnGossipHello(Player* player, GameObject* go) override
     {
-        if (sChallengeModes->challengeEnabled(SETTING_HARDCORE) && !playerSettingEnabled(player, SETTING_HARDCORE) && !playerSettingEnabled(player, SETTING_SEMI_HARDCORE))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用极限模式", 0, SETTING_HARDCORE);
-        }
-        if (sChallengeModes->challengeEnabled(SETTING_SEMI_HARDCORE) && !playerSettingEnabled(player, SETTING_HARDCORE) && !playerSettingEnabled(player, SETTING_SEMI_HARDCORE))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用半极限模式", 0, SETTING_SEMI_HARDCORE);
-        }
-        if (sChallengeModes->challengeEnabled(SETTING_SELF_CRAFTED) && !playerSettingEnabled(player, SETTING_SELF_CRAFTED) && !playerSettingEnabled(player, SETTING_IRON_MAN))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用自制装备模式", 0, SETTING_SELF_CRAFTED);
-        }
-        if (sChallengeModes->challengeEnabled(SETTING_ITEM_QUALITY_LEVEL) && !playerSettingEnabled(player, SETTING_ITEM_QUALITY_LEVEL))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用低品质装备模式", 0, SETTING_ITEM_QUALITY_LEVEL);
-        }
-        if (sChallengeModes->challengeEnabled(SETTING_SLOW_XP_GAIN) && !playerSettingEnabled(player, SETTING_SLOW_XP_GAIN) && !playerSettingEnabled(player, SETTING_VERY_SLOW_XP_GAIN))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用慢速经验模式", 0, SETTING_SLOW_XP_GAIN);
-        }
-        if (sChallengeModes->challengeEnabled(SETTING_VERY_SLOW_XP_GAIN) && !playerSettingEnabled(player, SETTING_SLOW_XP_GAIN) && !playerSettingEnabled(player, SETTING_VERY_SLOW_XP_GAIN))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用极慢经验模式", 0, SETTING_VERY_SLOW_XP_GAIN);
-        }
-        if (sChallengeModes->challengeEnabled(SETTING_QUEST_XP_ONLY) && !playerSettingEnabled(player, SETTING_QUEST_XP_ONLY))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用任务经验专属模式", 0, SETTING_QUEST_XP_ONLY);
-        }
-        if (sChallengeModes->challengeEnabled(SETTING_IRON_MAN) && !playerSettingEnabled(player, SETTING_IRON_MAN) && !playerSettingEnabled(player, SETTING_SELF_CRAFTED))
-        {
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "启用铁人模式", 0, SETTING_IRON_MAN);
-        }
+        static constexpr std::array<char const*, NaxxChallenge::Rules.size()> labels{{
+            "启用极限模式", "启用半极限模式", "启用自制装备模式", "启用低品质装备模式",
+            "启用慢速经验模式", "启用极慢经验模式", "启用任务经验专属模式", "启用铁人模式"
+        }};
+        if (!sChallengeModes->enabled() || !LegacySelectionLevel(player))
+            return false;
+
+        auto const active = ActiveLegacyRules(player);
+        for (auto const& rule : NaxxChallenge::Rules)
+            if (sChallengeModes->challengeEnabled(rule.slot) &&
+                NaxxChallenge::CanAdd(active, rule.slot) == NaxxChallenge::AddResult::Allowed)
+                AddGossipItemFor(player, GOSSIP_ICON_CHAT, labels[static_cast<std::size_t>(rule.slot)], 0, rule.slot);
+
         SendGossipMenuFor(player, 12669, go->GetGUID());
         return true;
     }
 
-    bool OnGossipSelect(Player* player, GameObject* /*go*/, uint32 /*sender*/, uint32 action) override
+    bool OnGossipSelect(Player* player, GameObject* /*go*/, uint32 sender, uint32 action) override
     {
-        player->UpdatePlayerSetting("mod-challenge-modes", action, 1);
-        ChatHandler(player->GetSession()).PSendSysMessage("挑战模式已启用。");
+        if (!player)
+            return false;
+        if (!sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
+            sender != 0 || action >= NaxxChallenge::Rules.size())
+        {
+            CloseGossipMenuFor(player);
+            return true;
+        }
+
+        auto const slot = static_cast<ChallengeModeSettings>(action);
+        if (sChallengeModes->challengeEnabled(slot) &&
+            NaxxChallenge::CanAdd(ActiveLegacyRules(player), slot) == NaxxChallenge::AddResult::Allowed)
+        {
+            player->UpdatePlayerSetting("mod-challenge-modes", slot, 1);
+            ChatHandler(player->GetSession()).PSendSysMessage("挑战模式已启用。");
+        }
         CloseGossipMenuFor(player);
         return true;
     }
