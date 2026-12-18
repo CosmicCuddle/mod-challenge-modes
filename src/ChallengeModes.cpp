@@ -4,6 +4,10 @@
 
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
+#include "GameTime.h"
+#include "World.h"
+#include "WorldSession.h"
+#include <sstream>
 
 namespace
 {
@@ -54,6 +58,121 @@ NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* p
     auto const* entry = run.snapshot.Find(slot);
     return entry ? &entry->parameters : nullptr;
 }
+constexpr char SnapshotDraftKey[] = "naxx_challenge_draft";
+
+struct SnapshotDraft final : DataMap::Base
+{
+    NaxxChallenge::RuleMask selected = 0;
+};
+
+// Compatibility mirror only; durable snapshots are authoritative. A stale
+// autosave after enrollment is repaired from the snapshot on next login.
+void MirrorSnapshot(Player* player, NaxxChallenge::StoredRun const& run)
+{
+    for (auto const& rule : NaxxChallenge::Rules)
+    {
+        auto const state = run.lifecycle.find(rule.slot);
+        bool const active = state != run.lifecycle.end() &&
+            state->second.status == NaxxChallenge::RuleStatus::Active;
+        player->UpdatePlayerSetting("mod-challenge-modes", rule.slot, active ? 1 : 0);
+    }
+}
+
+// No migration or overwrite of historical enabled/malformed/extended rows
+// in the isolated enrollment path.
+bool EmptyLegacySelection(Player* player)
+{
+    for (unsigned i = 0; i <= HARDCORE_DEAD; ++i)
+        if (player->PeekPlayerSetting("mod-challenge-modes", i).value)
+            return false;
+    auto result = CharacterDatabase.Query(
+        "SELECT s.guid,s.data FROM (SELECT {} AS guid) requested "
+        "LEFT JOIN character_settings s ON s.guid=requested.guid "
+        "AND s.source='mod-challenge-modes'", player->GetGUID().GetCounter());
+    if (!result || result->GetRowCount() != 1)
+        return false;
+    auto const* f = result->Fetch();
+    if (f[0].IsNull())
+        return true;
+    if (f[1].IsNull())
+        return false;
+    std::istringstream raw(f[1].Get<std::string>());
+    std::string token;
+    unsigned count = 0;
+    while (raw >> token)
+        if (token != "0" || ++count > HARDCORE_DEAD + 1)
+            return false;
+    return count != 0;
+}
+
+bool CanUseDevelopmentEnrollment(Player* player)
+{
+    // Staff-only isolated fixture; no bots, DK entry exception or public activation.
+    return snapshotReadEnabled && player && !GetSnapshotCache(player) &&
+        sChallengeModes->enabled() && sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED) &&
+        player->GetSession() && player->GetSession()->GetSecurity() >= SEC_GAMEMASTER &&
+        !player->GetSession()->IsSocketClosed() && !player->GetSession()->IsLoggingOut() &&
+        player->IsInWorld() && player->IsAlive() && !player->IsInCombat() &&
+        !player->HasPendingTeleport() && player->getClass() != CLASS_DEATH_KNIGHT &&
+        player->GetLevel() == 1;
+}
+
+std::optional<NaxxChallenge::RunSnapshot> CaptureDevelopmentSelection(NaxxChallenge::RuleMask selected)
+{
+    auto snapshot = sChallengeModes->captureRunSnapshot(selected);
+    if (!snapshot)
+        return std::nullopt;
+    NaxxChallenge::StoredRun fixture{*snapshot, 0, {}};
+    if (!SupportedDevelopmentSnapshot(fixture))
+        return std::nullopt;
+    return snapshot;
+}
+
+void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask selected)
+{
+    using namespace NaxxChallenge;
+    if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
+        return;
+    auto snapshot = CaptureDevelopmentSelection(selected);
+    if (!snapshot)
+        return;
+
+    auto const guid = player->GetGUID().GetCounter();
+    if (LoadRun(guid).state != LoadState::Absent)
+        return;
+    auto const now = static_cast<std::uint64_t>(GameTime::GetGameTime().count());
+    auto tx = CharacterDatabase.BeginTransaction();
+    if (!AppendNewRun(tx, guid, now, *snapshot))
+        return;
+
+    // Include the initial mirror in the same transaction. No live cache
+    // mutation before acknowledged commit, and never replace a non-empty run.
+    PlayerSettingVector mirror(HARDCORE_DEAD + 1);
+    for (auto const& rule : Rules)
+        mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
+    mirror[HARDCORE_DEAD].value = 0;
+    tx->Append(PlayerSettingsStore::PrepareReplaceStatement(guid, "mod-challenge-modes", mirror));
+
+    // Rare staff-only isolated action; synchronous receipt avoids a gameplay
+    // interval between confirmation and enforcement. Production latency and
+    // map/session execution model require later integration review.
+    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
+    auto durable = LoadRun(guid);
+    if (!acknowledged || durable.state != LoadState::Loaded || !durable.run ||
+        durable.run->activatedAt != now || durable.run->snapshot.Selected() != selected ||
+        !SupportedDevelopmentSnapshot(*durable.run))
+    {
+        if (durable.state != LoadState::Absent || acknowledged)
+            player->GetSession()->KickPlayer("Challenge enrollment requires durable-state reconciliation");
+        return;
+    }
+
+    MirrorSnapshot(player, *durable.run);
+    player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(durable)));
+    player->CustomData.Erase(SnapshotDraftKey);
+    ChatHandler(player->GetSession()).PSendSysMessage("Development challenge selection confirmed.");
+}
+
 }
 
 ChallengeModes* ChallengeModes::instance()
@@ -333,6 +452,15 @@ public:
             return;
         }
         player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(result)));
+    }
+
+    void OnPlayerLogin(Player* player) override
+    {
+        // Legacy settings load after the snapshot load hook. Repair only the
+        // enrolled character's compatibility mirror once that cache is ready.
+        auto const* cache = GetSnapshotCache(player);
+        if (cache && cache->loaded.run)
+            MirrorSnapshot(player, *cache->loaded.run);
     }
 };
 }
@@ -950,6 +1078,26 @@ public:
 
     bool OnGossipHello(Player* player, GameObject* go) override
     {
+        if (snapshotReadEnabled)
+        {
+            if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
+                return false;
+            auto* draft = player->CustomData.GetDefault<SnapshotDraft>(SnapshotDraftKey);
+            for (auto const& rule : NaxxChallenge::Rules)
+            {
+                auto const bit = NaxxChallenge::Bit(rule.slot);
+                auto const candidate = draft->selected ^ bit;
+                if ((draft->selected & bit) || CaptureDevelopmentSelection(candidate))
+                    AddGossipItemFor(player, GOSSIP_ICON_CHAT,
+                        std::string((draft->selected & bit) ? "Remove " : "Add ") + std::string(rule.id),
+                        0, rule.slot);
+            }
+            if (CaptureDevelopmentSelection(draft->selected))
+                AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Confirm isolated test selection", 0, 100);
+            SendGossipMenuFor(player, 12669, go->GetGUID());
+            return true;
+        }
+
         static constexpr std::array<char const*, NaxxChallenge::Rules.size()> labels{{
             "启用极限模式", "启用半极限模式", "启用自制装备模式", "启用低品质装备模式",
             "启用慢速经验模式", "启用极慢经验模式", "启用任务经验专属模式", "启用铁人模式"
@@ -967,10 +1115,36 @@ public:
         return true;
     }
 
-    bool OnGossipSelect(Player* player, GameObject* /*go*/, uint32 sender, uint32 action) override
+    bool OnGossipSelect(Player* player, GameObject* go, uint32 sender, uint32 action) override
     {
         if (!player)
             return false;
+        if (snapshotReadEnabled)
+        {
+            auto* draft = player->CustomData.Get<SnapshotDraft>(SnapshotDraftKey);
+            if (!CanUseDevelopmentEnrollment(player) || !draft || sender != 0)
+            {
+                CloseGossipMenuFor(player);
+                return true;
+            }
+            if (action == 100)
+            {
+                auto const selected = draft->selected;
+                CloseGossipMenuFor(player);
+                ConfirmDevelopmentEnrollment(player, selected);
+                return true;
+            }
+            if (action < NaxxChallenge::Rules.size())
+            {
+                auto const bit = NaxxChallenge::Bit(static_cast<ChallengeModeSettings>(action));
+                auto const candidate = draft->selected ^ bit;
+                if ((draft->selected & bit) || CaptureDevelopmentSelection(candidate))
+                    draft->selected = candidate;
+                return OnGossipHello(player, go);
+            }
+            CloseGossipMenuFor(player);
+            return true;
+        }
         if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
             sender != 0 || action >= NaxxChallenge::Rules.size())
         {
