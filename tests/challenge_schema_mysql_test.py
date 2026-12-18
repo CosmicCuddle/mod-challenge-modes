@@ -86,4 +86,29 @@ execute(claim)
 execute(claim, 1062)
 execute("INSERT INTO naxx_challenge_reward_claim VALUES (7,'slow-xp',59,'item',1200);", 1452)
 assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim;") == "1"
-print("PASS: schema reapply, legacy preservation, transaction rollback/commit, independent lifecycle, duplicate/orphan claims")
+# Completion guard matches the native join on the persisted character level.
+execute("""
+CREATE TABLE characters (guid INT UNSIGNED PRIMARY KEY, level TINYINT UNSIGNED NOT NULL) ENGINE=InnoDB;
+INSERT INTO characters VALUES (10,59);
+INSERT INTO naxx_challenge_run VALUES (10,1,1000);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (10,'slow-xp',1,1056964608,60,1),(10,'self-crafted',1,1065353216,0,1);
+""")
+completion = """
+UPDATE naxx_challenge_rule r JOIN characters c ON c.guid=r.guid
+SET r.status='completed',r.ended_at=1300
+WHERE r.guid=10 AND r.rule_id='slow-xp' AND r.status='active'
+AND r.disable_level=60 AND c.level>=r.disable_level;
+"""
+execute(completion)
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=10 AND rule_id='slow-xp';") == "active"
+execute("UPDATE characters SET level=60 WHERE guid=10;")
+execute("START TRANSACTION;" + completion + "ROLLBACK;")
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=10 AND rule_id='slow-xp';") == "active"
+execute(completion)
+execute(completion.replace("1300", "1400"))
+assert execute("SELECT status,ended_at FROM naxx_challenge_rule WHERE guid=10 AND rule_id='slow-xp';") == "completed\t1300"
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=10 AND rule_id='self-crafted';") == "active"
+print("PASS: schema, legacy preservation, rollback/commit, lifecycle, duplicate claims, durable level completion")
+
