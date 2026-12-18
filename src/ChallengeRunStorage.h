@@ -46,10 +46,9 @@ inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t g
     return true;
 }
 
-// One statement reads a coherent run snapshot. Missing rows and SQL failures
-// are deliberately indistinguishable at this layer: never infer eligibility
-// or permit new enrollment from a failed/empty result.
-enum class LoadState { Unavailable, Invalid, Loaded };
+// A sentinel row distinguishes confirmed absence from a query error.
+// Confirmed absence alone does not establish enrollment eligibility.
+enum class LoadState { Unavailable, Absent, Invalid, Loaded };
 enum class RuleStatus { Active, Failed, Completed };
 
 struct StoredRuleState
@@ -80,11 +79,17 @@ inline LoadResult LoadRun(std::uint32_t guid)
         "SELECT h.schema_version,h.activated_at,r.rule_id,r.handler_version,"
         "r.xp_multiplier_bits,r.disable_level,r.item_reward_amount,r.status,r.ended_at,"
         "m.level,m.reward_kind,m.reward_value "
-        "FROM naxx_challenge_run h LEFT JOIN naxx_challenge_rule r ON r.guid=h.guid "
-        "LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id "
-        "WHERE h.guid={}", guid);
+        "FROM (SELECT {} AS guid) requested "
+        "LEFT JOIN naxx_challenge_run h ON h.guid=requested.guid "
+        "LEFT JOIN naxx_challenge_rule r ON r.guid=h.guid "
+        "LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id", guid);
     if (!result)
         return {};
+
+    if (result->Fetch()[0].IsNull())
+        return result->GetRowCount() == 1
+            ? LoadResult{LoadState::Absent, std::nullopt}
+            : LoadResult{LoadState::Invalid, std::nullopt};
 
     auto invalid = []() -> LoadResult { return {LoadState::Invalid, std::nullopt}; };
     std::uint64_t activatedAt = 0;
