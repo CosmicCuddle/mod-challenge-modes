@@ -250,6 +250,44 @@ std::optional<NaxxChallenge::RunSnapshot> ChallengeModes::captureRunSnapshot(Nax
     return RunSnapshot::Create(std::move(entries));
 }
 
+// Development-only read path. Do not enable on a live realm: enrollment,
+// lifecycle, rewards and authoritative gameplay dispatch are not wired yet.
+// Check presence before touching supplemental tables (missing-table errors in
+// the pinned core are fatal). This switch is latched at world startup.
+namespace
+{
+bool snapshotReadEnabled = false;
+constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
+
+struct ChallengeSnapshotCache final : DataMap::Base
+{
+    explicit ChallengeSnapshotCache(NaxxChallenge::LoadResult result)
+        : loaded(std::move(result)) {}
+    NaxxChallenge::LoadResult loaded;
+};
+
+class ChallengeSnapshotLoginScript final : public PlayerScript
+{
+public:
+    ChallengeSnapshotLoginScript() : PlayerScript("ChallengeSnapshotLoginScript") {}
+
+    void OnPlayerLoadFromDB(Player* player) override
+    {
+        if (!snapshotReadEnabled)
+            return;
+
+        // Player-owned lifetime; load before inventory/spell restrictions.
+        // No writes, no activation or mutation of legacy settings.
+        auto result = NaxxChallenge::LoadRun(player->GetGUID().GetCounter());
+        if (result.state == NaxxChallenge::LoadState::Absent)
+            return;
+        if (result.state != NaxxChallenge::LoadState::Loaded)
+            LOG_ERROR("mod-challenge-modes", "Development snapshot read failed for character {}", player->GetGUID().GetCounter());
+        player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(result)));
+    }
+};
+}
+
 class ChallengeModes_WorldScript : public WorldScript
 {
 public:
@@ -260,6 +298,24 @@ public:
     void OnBeforeConfigLoad(bool /*reload*/) override
     {
         LoadConfig();
+    }
+
+    void OnStartup() override
+    {
+        if (!sChallengeModes->enabled() ||
+            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentSnapshotRead", false))
+            return;
+
+        auto result = CharacterDatabase.Query(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+            "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
+            "'naxx_challenge_milestone','naxx_challenge_reward_claim')");
+        if (!result || result->Fetch()[0].Get<uint64>() != 4)
+        {
+            LOG_ERROR("mod-challenge-modes", "Development snapshot reading disabled: supplemental schema absent");
+            return;
+        }
+        snapshotReadEnabled = true;
     }
 
 private:
@@ -884,6 +940,7 @@ public:
 void AddSC_mod_challenge_modes()
 {
     new ChallengeModes_WorldScript();
+    new ChallengeSnapshotLoginScript();
     new gobject_challenge_modes();
     new ChallengeMode_Hardcore();
     new ChallengeMode_SemiHardcore();
