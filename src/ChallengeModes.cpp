@@ -39,9 +39,12 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
     for (auto const& entry : run.snapshot.Entries())
     {
         auto const& p = entry.parameters;
-        if (p.disableLevel > 255 || !p.titles.empty() || !p.talents.empty() ||
+        if (p.disableLevel > 255 || !p.talents.empty() ||
             !p.items.empty() || !p.achievements.empty())
             return false;
+        for (auto const& [level, title] : p.titles)
+            if (level < 2 || !sCharTitlesStore.LookupEntry(title))
+                return false;
     }
     return true;
 }
@@ -58,7 +61,93 @@ NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* p
     auto const* entry = run.snapshot.Find(slot);
     return entry ? &entry->parameters : nullptr;
 }
-// Complete only reward-free test snapshots and only when the character's
+// Title claims are durable entitlements, not a promise that the client has
+// already received a packet. Replaying SetTitle is idempotent and repairs a
+// crash after commit but before the normal character save. No other reward
+// kind is accepted on this development path.
+bool ReconcileDevelopmentTitles(Player* player, NaxxChallenge::StoredRun const& run)
+{
+    using namespace NaxxChallenge;
+    auto const guid = player->GetGUID().GetCounter();
+    bool hasTitles = false;
+    for (auto const& entry : run.snapshot.Entries())
+        hasTitles |= !entry.parameters.titles.empty();
+    if (!hasTitles)
+        return true;
+
+    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
+    if (now < run.activatedAt)
+        return false;
+    auto tx = CharacterDatabase.BeginTransaction();
+    for (auto const& entry : run.snapshot.Entries())
+    {
+        if (run.lifecycle.at(entry.slot).status != RuleStatus::Active)
+            continue;
+        auto const* rule = FindRule(entry.slot);
+        for (auto const& [level, title] : entry.parameters.titles)
+        {
+            if (level > player->GetLevel() ||
+                (entry.parameters.disableLevel && level > entry.parameters.disableLevel))
+                continue;
+            // Only saved level qualifies. Unique claims make repeated login
+            // and level events harmless. Do not update the existing claim.
+            tx->Append("INSERT INTO naxx_challenge_reward_claim "
+                "(guid,rule_id,level,reward_kind,claimed_at) "
+                "SELECT m.guid,m.rule_id,m.level,m.reward_kind,{} "
+                "FROM naxx_challenge_milestone m JOIN naxx_challenge_rule r "
+                "ON r.guid=m.guid AND r.rule_id=m.rule_id JOIN characters c ON c.guid=m.guid "
+                "WHERE m.guid={} AND m.rule_id='{}' AND m.level={} AND m.reward_kind='title' "
+                "AND m.reward_value={} AND r.status='active' AND c.level>=m.level "
+                "ON DUPLICATE KEY UPDATE claimed_at=naxx_challenge_reward_claim.claimed_at",
+                now, guid, rule->id, static_cast<unsigned>(level), title);
+        }
+    }
+    if (tx->GetSize() && !CharacterDatabase.DirectCommitTransactionWithResult(tx))
+        return false;
+    return true;
+}
+
+bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const& run)
+{
+    using namespace NaxxChallenge;
+    bool hasTitles = false;
+    for (auto const& entry : run.snapshot.Entries())
+        hasTitles |= !entry.parameters.titles.empty();
+    if (!hasTitles)
+        return true;
+
+    auto result = CharacterDatabase.Query(
+        "SELECT q.rule_id,q.level,m.reward_value FROM (SELECT {} AS guid) requested "
+        "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=requested.guid AND q.reward_kind='title' "
+        "LEFT JOIN naxx_challenge_milestone m ON m.guid=q.guid AND m.rule_id=q.rule_id "
+        "AND m.level=q.level AND m.reward_kind=q.reward_kind", player->GetGUID().GetCounter());
+    if (!result)
+        return false;
+    std::vector<CharTitlesEntry const*> titles;
+    do
+    {
+        auto const* f = result->Fetch();
+        if (f[0].IsNull())
+            return result->GetRowCount() == 1 && f[1].IsNull() && f[2].IsNull();
+        auto const* rule = FindRule(f[0].Get<std::string>());
+        auto const* entry = rule ? run.snapshot.Find(rule->slot) : nullptr;
+        if (!entry || f[1].IsNull() || f[2].IsNull())
+            return false;
+        auto const level = f[1].Get<uint8>();
+        auto const id = f[2].Get<uint32>();
+        auto const found = entry->parameters.titles.find(level);
+        auto const* title = sCharTitlesStore.LookupEntry(id);
+        if (found == entry->parameters.titles.end() || found->second != id || !title)
+            return false;
+        titles.push_back(title);
+    } while (result->NextRow());
+
+    for (auto const* title : titles)
+        player->SetTitle(title);
+    return true;
+}
+
+// Complete supported test snapshots only when the character's
 // level is durable. A crash before the normal level save cannot end a run.
 // The login path calls this before loading equipment; the level hook may
 // also reconcile if a level was already saved by another approved path.
@@ -98,7 +187,11 @@ bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& l
             return false;
         tx->Append("UPDATE naxx_challenge_rule r JOIN characters c ON c.guid=r.guid "
             "SET r.status='completed',r.ended_at={} WHERE r.guid={} AND r.rule_id='{}' "
-            "AND r.status='active' AND r.disable_level={} AND c.level>=r.disable_level",
+            "AND r.status='active' AND r.disable_level={} AND c.level>=r.disable_level "
+            "AND NOT EXISTS (SELECT 1 FROM naxx_challenge_milestone m "
+            "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=m.guid AND q.rule_id=m.rule_id "
+            "AND q.level=m.level AND q.reward_kind=m.reward_kind WHERE m.guid=r.guid "
+            "AND m.rule_id=r.rule_id AND m.level<=r.disable_level AND q.guid IS NULL)",
             now, guid, rule->id, entry.parameters.disableLevel);
         completing |= Bit(entry.slot);
     }
@@ -517,7 +610,7 @@ public:
             player->RejectLoadFromDB();
             return;
         }
-        if (!ReconcileDevelopmentCompletion(player, result))
+        if (!ReconcileDevelopmentTitles(player, *result.run) || !ReconcileDevelopmentCompletion(player, result))
         {
             player->RejectLoadFromDB();
             return;
@@ -531,7 +624,11 @@ public:
         // enrolled character's compatibility mirror once that cache is ready.
         auto const* cache = GetSnapshotCache(player);
         if (cache && cache->loaded.run)
+        {
             MirrorSnapshot(player, *cache->loaded.run);
+            if (!ApplyDevelopmentTitleClaims(player, *cache->loaded.run))
+                player->GetSession()->KickPlayer("Challenge title claims require reconciliation");
+        }
     }
 };
 }
@@ -678,9 +775,12 @@ void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
     if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
     {
         auto const* p = GetActiveSnapshotParameters(player, settingName);
-        if (p && p->disableLevel && player->GetLevel() >= p->disableLevel)
+        if (p && ((!p->titles.empty() && p->titles.begin()->first <= player->GetLevel()) ||
+            (p->disableLevel && player->GetLevel() >= p->disableLevel)))
         {
-            if (!ReconcileDevelopmentCompletion(player, cache->loaded))
+            if (!ReconcileDevelopmentTitles(player, *cache->loaded.run) ||
+                !ReconcileDevelopmentCompletion(player, cache->loaded) ||
+                !ApplyDevelopmentTitleClaims(player, *cache->loaded.run))
             {
                 player->GetSession()->KickPlayer("Challenge completion requires durable-state reconciliation");
                 return;
