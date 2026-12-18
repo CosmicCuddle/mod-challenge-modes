@@ -112,3 +112,50 @@ assert execute("SELECT status,ended_at FROM naxx_challenge_rule WHERE guid=10 AN
 assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=10 AND rule_id='self-crafted';") == "active"
 print("PASS: schema, legacy preservation, rollback/commit, lifecycle, duplicate claims, durable level completion")
 
+
+# Title entitlement: committed claim is replayable, never granted from an
+# unsaved level, and a completion must wait for all due milestones.
+execute("""
+INSERT INTO characters VALUES (11,19);
+INSERT INTO naxx_challenge_run VALUES (11,1,1000);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (11,'slow-xp',1,1056964608,20,1);
+INSERT INTO naxx_challenge_milestone VALUES (11,'slow-xp',20,'title',42);
+""")
+title_claim = """
+INSERT INTO naxx_challenge_reward_claim (guid,rule_id,level,reward_kind,claimed_at)
+SELECT m.guid,m.rule_id,m.level,m.reward_kind,1500
+FROM naxx_challenge_milestone m JOIN naxx_challenge_rule r
+ON r.guid=m.guid AND r.rule_id=m.rule_id JOIN characters c ON c.guid=m.guid
+WHERE m.guid=11 AND m.rule_id='slow-xp' AND m.level=20 AND m.reward_kind='title'
+AND m.reward_value=42 AND r.status='active' AND c.level>=m.level
+ON DUPLICATE KEY UPDATE claimed_at=naxx_challenge_reward_claim.claimed_at;
+"""
+title_completion = """
+UPDATE naxx_challenge_rule r JOIN characters c ON c.guid=r.guid
+SET r.status='completed',r.ended_at=1600 WHERE r.guid=11 AND r.rule_id='slow-xp'
+AND r.status='active' AND r.disable_level=20 AND c.level>=r.disable_level
+AND NOT EXISTS (SELECT 1 FROM naxx_challenge_milestone m
+LEFT JOIN naxx_challenge_reward_claim q ON q.guid=m.guid AND q.rule_id=m.rule_id
+AND q.level=m.level AND q.reward_kind=m.reward_kind WHERE m.guid=r.guid
+AND m.rule_id=r.rule_id AND m.level<=r.disable_level AND q.guid IS NULL);
+"""
+execute(title_claim)
+assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim WHERE guid=11;") == "0"
+execute("UPDATE characters SET level=20 WHERE guid=11;")
+execute(title_completion)
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=11;") == "active"
+execute("START TRANSACTION;" + title_claim + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim WHERE guid=11;") == "0"
+execute(title_claim)
+execute(title_claim.replace("1500", "1550"))
+assert execute("SELECT claimed_at FROM naxx_challenge_reward_claim WHERE guid=11;") == "1500"
+execute(title_completion)
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=11;") == "completed"
+assert execute("""
+SELECT m.reward_value FROM naxx_challenge_reward_claim q
+JOIN naxx_challenge_milestone m ON q.guid=m.guid AND q.rule_id=m.rule_id
+AND q.level=m.level AND q.reward_kind=m.reward_kind WHERE q.guid=11;
+""") == "42"
+print("PASS: durable title entitlement, duplicate protection, completion ordering")
