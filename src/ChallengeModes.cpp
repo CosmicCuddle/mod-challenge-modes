@@ -12,11 +12,11 @@ ChallengeModes* ChallengeModes::instance()
 
 bool ChallengeModes::challengeEnabledForPlayer(ChallengeModeSettings setting, Player* player) const
 {
-    if (!enabled() || !challengeEnabled(setting))
+    if (!player || !enabled() || !challengeEnabled(setting))
     {
         return false;
     }
-    return player->GetPlayerSetting("mod-challenge-modes", setting).value;
+    return player->PeekPlayerSetting("mod-challenge-modes", setting).value;
 }
 
 bool ChallengeModes::challengeEnabled(ChallengeModeSettings setting) const
@@ -763,7 +763,7 @@ class gobject_challenge_modes : public GameObjectScript
 private:
     static bool playerSettingEnabled(Player* player, uint8 settingIndex)
     {
-        return player->GetPlayerSetting("mod-challenge-modes", settingIndex).value;
+        return player && player->PeekPlayerSetting("mod-challenge-modes", settingIndex).value;
     }
 
 public:
