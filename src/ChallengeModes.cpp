@@ -217,6 +217,38 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getAchievementMapForCha
     return {};
 }
 
+std::optional<NaxxChallenge::RunSnapshot> ChallengeModes::captureRunSnapshot(NaxxChallenge::RuleMask selected) const
+{
+    using namespace NaxxChallenge;
+    if (!enabled() || !selected || (selected & ~RuleMask{255}))
+        return std::nullopt;
+
+    std::vector<RuleSnapshot> entries;
+    for (auto const& rule : Rules)
+    {
+        if (!(selected & Bit(rule.slot)))
+            continue;
+        if (!challengeEnabled(rule.slot))
+            return std::nullopt;
+
+        RuleParameters parameters;
+        parameters.xpMultiplier = getXpBonusForChallenge(rule.slot);
+        parameters.disableLevel = getDisableLevel(rule.slot);
+        parameters.itemRewardAmount = getItemRewardAmount(rule.slot);
+        auto copy = [](auto const* source, MilestoneMap& target)
+        {
+            if (source)
+                target.insert(source->begin(), source->end());
+        };
+        copy(getTitleMapForChallenge(rule.slot), parameters.titles);
+        copy(getTalentMapForChallenge(rule.slot), parameters.talents);
+        copy(getItemMapForChallenge(rule.slot), parameters.items);
+        copy(getAchievementMapForChallenge(rule.slot), parameters.achievements);
+        entries.push_back({rule.slot, rule.handlerVersion, std::move(parameters)});
+    }
+    return RunSnapshot::Create(std::move(entries));
+}
+
 class ChallengeModes_WorldScript : public WorldScript
 {
 public:
