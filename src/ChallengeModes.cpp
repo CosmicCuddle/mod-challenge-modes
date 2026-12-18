@@ -39,7 +39,7 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
     for (auto const& entry : run.snapshot.Entries())
     {
         auto const& p = entry.parameters;
-        if (p.disableLevel || !p.titles.empty() || !p.talents.empty() ||
+        if (p.disableLevel > 255 || !p.titles.empty() || !p.talents.empty() ||
             !p.items.empty() || !p.achievements.empty())
             return false;
     }
@@ -58,6 +58,72 @@ NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* p
     auto const* entry = run.snapshot.Find(slot);
     return entry ? &entry->parameters : nullptr;
 }
+// Complete only reward-free test snapshots and only when the character's
+// level is durable. A crash before the normal level save cannot end a run.
+// The login path calls this before loading equipment; the level hook may
+// also reconcile if a level was already saved by another approved path.
+bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& loaded)
+{
+    using namespace NaxxChallenge;
+    if (loaded.state != LoadState::Loaded || !loaded.run ||
+        !SupportedDevelopmentSnapshot(*loaded.run))
+        return false;
+
+    RuleMask due = 0;
+    auto const guid = player->GetGUID().GetCounter();
+    for (auto const& entry : loaded.run->snapshot.Entries())
+    {
+        auto const threshold = entry.parameters.disableLevel;
+        if (threshold && player->GetLevel() >= threshold &&
+            loaded.run->lifecycle.at(entry.slot).status == RuleStatus::Active)
+            due |= Bit(entry.slot);
+    }
+    if (!due)
+        return true;
+
+    auto const persisted = CharacterDatabase.Query("SELECT level FROM characters WHERE guid={}", guid);
+    if (!persisted)
+        return false;
+    auto const durableLevel = persisted->Fetch()[0].Get<uint32>();
+
+    auto tx = CharacterDatabase.BeginTransaction();
+    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
+    RuleMask completing = 0;
+    for (auto const& entry : loaded.run->snapshot.Entries())
+    {
+        if (!(due & Bit(entry.slot)) || durableLevel < entry.parameters.disableLevel)
+            continue;
+        auto const* rule = FindRule(entry.slot);
+        if (!rule || now < loaded.run->activatedAt)
+            return false;
+        tx->Append("UPDATE naxx_challenge_rule r JOIN characters c ON c.guid=r.guid "
+            "SET r.status='completed',r.ended_at={} WHERE r.guid={} AND r.rule_id='{}' "
+            "AND r.status='active' AND r.disable_level={} AND c.level>=r.disable_level",
+            now, guid, rule->id, entry.parameters.disableLevel);
+        completing |= Bit(entry.slot);
+    }
+    if (!completing)
+        return true; // Wait for the normal character level save, then reconcile on login.
+
+    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
+    auto durable = LoadRun(guid);
+    if (!durable.run || durable.state != LoadState::Loaded ||
+        durable.run->activatedAt != loaded.run->activatedAt ||
+        durable.run->snapshot.Selected() != loaded.run->snapshot.Selected() ||
+        !SupportedDevelopmentSnapshot(*durable.run))
+        return false;
+    // A lost COMMIT acknowledgement can be reconciled by the durable status.
+    for (auto const& rule : Rules)
+        if ((completing & Bit(rule.slot)) &&
+            durable.run->lifecycle.at(rule.slot).status != RuleStatus::Completed)
+            return false;
+
+    if (!acknowledged)
+        LOG_WARN("mod-challenge-modes", "Development completion reconciled after ambiguous commit for {}", guid);
+    loaded = std::move(durable);
+    return true;
+}
+
 constexpr char SnapshotDraftKey[] = "naxx_challenge_draft";
 
 struct SnapshotDraft final : DataMap::Base
@@ -451,6 +517,11 @@ public:
             player->RejectLoadFromDB();
             return;
         }
+        if (!ReconcileDevelopmentCompletion(player, result))
+        {
+            player->RejectLoadFromDB();
+            return;
+        }
         player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(result)));
     }
 
@@ -603,10 +674,21 @@ public:
 
 void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
 {
-    // Development snapshots with milestone or completion configuration are
-    // refused at load; never grant legacy live-config rewards to a snapshot.
-    if (GetSnapshotCache(player))
+    // Never grant legacy live-config rewards to an enrolled snapshot.
+    if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
+    {
+        auto const* p = GetActiveSnapshotParameters(player, settingName);
+        if (p && p->disableLevel && player->GetLevel() >= p->disableLevel)
+        {
+            if (!ReconcileDevelopmentCompletion(player, cache->loaded))
+            {
+                player->GetSession()->KickPlayer("Challenge completion requires durable-state reconciliation");
+                return;
+            }
+            MirrorSnapshot(player, *cache->loaded.run);
+        }
         return;
+    }
     if (!sChallengeModes->challengeEnabledForPlayer(settingName, player))
     {
         return;
