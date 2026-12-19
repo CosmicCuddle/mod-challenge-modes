@@ -648,9 +648,28 @@ bool EmptyLegacySelection(Player* player)
     return count != 0;
 }
 
+// Match character-creation authority, not an independent expansion unlock.
+bool ChallengeEntryLevel(Player const* player)
+{
+    return player && player->GetLevel() ==
+        (player->getClass() == CLASS_DEATH_KNIGHT ? 55 : 1);
+}
+
+bool ChallengeEntryAccountAllowed(Player* player)
+{
+    if (!player || !player->GetSession() || player->GetSession()->IsSocketClosed())
+        return false; // No headless bot enrolment.
+    auto const* race = sChrRacesStore.LookupEntry(player->getRace());
+    auto const* cls = sChrClassesStore.LookupEntry(player->getClass());
+    return race && cls && race->expansion <= player->GetSession()->Expansion() &&
+        cls->expansion <= player->GetSession()->Expansion() &&
+        sScriptMgr->CanAccountCreateCharacter(player->GetSession()->GetAccountId(),
+            player->getRace(), player->getClass());
+}
+
 bool CanUseDevelopmentEnrollment(Player* player)
 {
-    // Staff-only isolated fixture; no bots, DK entry exception or public activation.
+    // Staff-only isolated fixture; no headless bots or public activation.
     return snapshotSchemaState == SnapshotSchemaState::Ready && DevelopmentEnrollmentRequested() &&
         player && !GetSnapshotCache(player) &&
         sChallengeModes->enabled() && sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED) &&
@@ -659,8 +678,8 @@ bool CanUseDevelopmentEnrollment(Player* player)
         player->IsInWorld() && player->IsAlive() && !player->IsInCombat() &&
         !player->HasAtLoginFlag(AT_LOGIN_RENAME) && !player->HasAtLoginFlag(AT_LOGIN_CUSTOMIZE) &&
         !player->HasAtLoginFlag(AT_LOGIN_CHANGE_RACE) && !player->HasAtLoginFlag(AT_LOGIN_CHANGE_FACTION) &&
-        !player->HasPendingTeleport() && player->getClass() != CLASS_DEATH_KNIGHT &&
-        player->GetLevel() == 1;
+        !player->HasPendingTeleport() && ChallengeEntryLevel(player) &&
+        ChallengeEntryAccountAllowed(player);
 }
 
 std::optional<NaxxChallenge::RunSnapshot> CaptureDevelopmentSelection(NaxxChallenge::RuleMask selected)
@@ -1841,11 +1860,11 @@ public:
 
         bool CanBeSeen(Player const* player) override
         {
-            if ((player->GetLevel() > 1 && player->getClass() != CLASS_DEATH_KNIGHT) || (player->GetLevel() > 55))
-            {
-                return false;
-            }
-            return sChallengeModes->enabled();
+            return ChallengeEntryLevel(player) && !GetSnapshotCache(player) &&
+                sChallengeModes->enabled() &&
+                (LegacyEnrollmentAvailable() ||
+                    (snapshotSchemaState == SnapshotSchemaState::Ready &&
+                        DevelopmentEnrollmentRequested()));
         }
     };
 
@@ -1862,8 +1881,7 @@ public:
 
     static bool LegacySelectionLevel(Player const* player)
     {
-        return player && player->GetLevel() ==
-            (player->getClass() == CLASS_DEATH_KNIGHT ? 55 : 1);
+        return ChallengeEntryLevel(player);
     }
 
     bool OnGossipHello(Player* player, GameObject* go) override
@@ -1893,7 +1911,8 @@ public:
             "启用极限模式", "启用半极限模式", "启用自制装备模式", "启用低品质装备模式",
             "启用慢速经验模式", "启用极慢经验模式", "启用任务经验专属模式", "启用铁人模式"
         }};
-        if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player))
+        if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
+            !ChallengeEntryAccountAllowed(player))
             return false;
 
         auto const active = ActiveLegacyRules(player);
@@ -1937,7 +1956,7 @@ public:
             return true;
         }
         if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
-            sender != 0 || action >= NaxxChallenge::Rules.size())
+            !ChallengeEntryAccountAllowed(player) || sender != 0 || action >= NaxxChallenge::Rules.size())
         {
             CloseGossipMenuFor(player);
             return true;
