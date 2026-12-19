@@ -187,3 +187,26 @@ WHERE q.guid=12 AND q.reward_kind='talent';
 """) == "5"
 assert execute("SELECT extraBonusTalentCount FROM characters WHERE guid=12;") == "4"
 print("PASS: talent claims remain unique and preserve unrelated bonus points")
+
+# Achievement claims remain durable even when normal gameplay permission
+# checks postpone actual delivery; repeated submissions do not duplicate them.
+execute("""
+INSERT INTO naxx_challenge_run VALUES (13,1,1000);
+INSERT INTO characters (guid,level) VALUES (13,20);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (13,'slow-xp',1,1056964608,0,1);
+INSERT INTO naxx_challenge_milestone VALUES (13,'slow-xp',20,'achievement',1234);
+""")
+achievement_claim = title_claim.replace("m.guid=11", "m.guid=13").replace("m.reward_kind='title'", "m.reward_kind='achievement'").replace("m.reward_value=42", "m.reward_value=1234")
+execute("START TRANSACTION;" + achievement_claim + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim WHERE guid=13;") == "0"
+execute(achievement_claim)
+execute(achievement_claim.replace("1500", "1550"))
+assert execute("""
+SELECT q.claimed_at,m.reward_value FROM naxx_challenge_reward_claim q
+JOIN naxx_challenge_milestone m ON q.guid=m.guid AND q.rule_id=m.rule_id
+AND q.level=m.level AND q.reward_kind=m.reward_kind
+WHERE q.guid=13 AND q.reward_kind='achievement';
+""") == "1500\t1234"
+print("PASS: achievement entitlement rollback, persistence and duplicate protection")
