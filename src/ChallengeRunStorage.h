@@ -19,7 +19,7 @@ inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t g
         return false;
 
     tx->Append("INSERT INTO naxx_challenge_run (guid,schema_version,activated_at) VALUES ({},{},{})",
-        guid, RunSnapshot::SchemaVersion, activatedAt);
+        guid, snapshot.SchemaVersion(), activatedAt);
 
     for (auto const& entry : snapshot.Entries())
     {
@@ -30,6 +30,14 @@ inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t g
             "(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount) "
             "VALUES ({},'{}',{},{},{},{})", guid, rule.id, entry.handlerVersion,
             std::bit_cast<std::uint32_t>(p.xpMultiplier), p.disableLevel, p.itemRewardAmount);
+
+        if (p.costOfLiving)
+        {
+            auto const& q = p.costOfLiving->quarters;
+            tx->Append("INSERT INTO naxx_challenge_cost_profile (guid,rule_id,riding_quarters,mount_quarters,class_quarters,profession_quarters,vendor_quarters,flight_quarters,repair_quarters) "
+                "VALUES ({},'cost-of-living',{},{},{},{},{},{},{})", guid,
+                uint32(q[0]), uint32(q[1]), uint32(q[2]), uint32(q[3]), uint32(q[4]), uint32(q[5]), uint32(q[6]));
+        }
 
         auto append = [&](std::string_view kind, MilestoneMap const& rewards)
         {
@@ -92,12 +100,14 @@ inline LoadResult LoadRun(std::uint32_t guid)
     auto result = CharacterDatabase.Query(
         "SELECT h.schema_version,h.activated_at,r.rule_id,r.handler_version,"
         "r.xp_multiplier_bits,r.disable_level,r.item_reward_amount,r.status,r.ended_at,"
-        "m.level,m.reward_kind,m.reward_value,d.death_level,d.died_at "
+        "m.level,m.reward_kind,m.reward_value,d.death_level,d.died_at,"
+        "p.guid,p.rule_id,p.riding_quarters,p.mount_quarters,p.class_quarters,p.profession_quarters,p.vendor_quarters,p.flight_quarters,p.repair_quarters "
         "FROM (SELECT {} AS guid) requested "
         "LEFT JOIN naxx_challenge_run h ON h.guid=requested.guid "
         "LEFT JOIN naxx_challenge_rule r ON r.guid=h.guid "
         "LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id "
-        "LEFT JOIN naxx_challenge_hardcore_death d ON d.guid=r.guid AND d.rule_id=r.rule_id", guid);
+        "LEFT JOIN naxx_challenge_hardcore_death d ON d.guid=r.guid AND d.rule_id=r.rule_id "
+        "LEFT JOIN naxx_challenge_cost_profile p ON p.guid=h.guid", guid);
     if (!result)
         return {};
 
@@ -108,12 +118,18 @@ inline LoadResult LoadRun(std::uint32_t guid)
 
     auto invalid = []() -> LoadResult { return {LoadState::Invalid, std::nullopt}; };
     std::uint64_t activatedAt = 0;
+    auto const schemaVersion = result->Fetch()[0].Get<std::uint32_t>();
+    if (schemaVersion != RunSnapshot::LegacySchemaVersion && schemaVersion != RunSnapshot::PricingSchemaVersion)
+        return invalid();
+    bool const hasPricingRow = !result->Fetch()[14].IsNull();
+    if (hasPricingRow != (schemaVersion == RunSnapshot::PricingSchemaVersion))
+        return invalid();
     std::map<ChallengeModeSettings, RuleSnapshot> entries;
     std::map<ChallengeModeSettings, StoredRuleState> lifecycle;
     do
     {
         auto const* f = result->Fetch();
-        if (f[0].Get<std::uint32_t>() != RunSnapshot::SchemaVersion ||
+        if (f[0].Get<std::uint32_t>() != schemaVersion ||
             !f[1].Get<std::uint64_t>() || f[2].IsNull())
             return invalid();
 
@@ -153,6 +169,25 @@ inline LoadResult LoadRun(std::uint32_t guid)
         if (rule->slot == SETTING_HARDCORE && ruleStatus == RuleStatus::Failed && !deathLevel)
             return invalid(); // No recovery or revival based on an unknown death level.
 
+        std::optional<CostOfLiving::Profile> pricing;
+        if (rule->slot == SETTING_COST_OF_LIVING)
+        {
+            if (!hasPricingRow || f[15].IsNull() || f[15].Get<std::string>() != "cost-of-living" ||
+                ruleStatus != RuleStatus::Active)
+                return invalid();
+            CostOfLiving::Profile profile;
+            for (std::size_t i = 0; i < CostOfLiving::CategoryCount; ++i)
+            {
+                if (f[16+i].IsNull())
+                    return invalid();
+                auto const rate = f[16+i].Get<std::uint32_t>();
+                if (rate < CostOfLiving::MinQuarters || rate > CostOfLiving::MaxQuarters)
+                    return invalid();
+                profile.quarters[i] = static_cast<std::uint8_t>(rate);
+            }
+            pricing = profile;
+        }
+
         auto [it, fresh] = entries.try_emplace(rule->slot, RuleSnapshot{rule->slot, version, {}});
         auto& p = it->second.parameters;
         if (fresh)
@@ -160,6 +195,7 @@ inline LoadResult LoadRun(std::uint32_t guid)
             p.xpMultiplier = std::bit_cast<float>(bits);
             p.disableLevel = disableLevel;
             p.itemRewardAmount = itemCount;
+            p.costOfLiving = pricing;
             lifecycle.emplace(rule->slot, StoredRuleState{ruleStatus, endedAt, deathLevel});
         }
         else if (it->second.handlerVersion != version ||
@@ -193,7 +229,7 @@ inline LoadResult LoadRun(std::uint32_t guid)
     for (auto& [slot, entry] : entries)
         ordered.push_back(std::move(entry));
     auto snapshot = RunSnapshot::Create(std::move(ordered));
-    if (!snapshot)
+    if (!snapshot || snapshot->SchemaVersion() != schemaVersion)
         return invalid();
     return {LoadState::Loaded, StoredRun{std::move(*snapshot), activatedAt, std::move(lifecycle)}};
 }
