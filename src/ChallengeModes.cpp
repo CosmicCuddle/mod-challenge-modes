@@ -23,6 +23,7 @@ struct ChallengeSnapshotCache final : DataMap::Base
         : loaded(std::move(result)) {}
     NaxxChallenge::LoadResult loaded;
     uint32 claimedTalents = 0;
+    bool semiDeathHandled = false;
 };
 
 
@@ -46,13 +47,13 @@ bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
 bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
-    constexpr RuleMask supported = Bit(SETTING_HARDCORE) | Bit(SETTING_SELF_CRAFTED) | Bit(SETTING_ITEM_QUALITY_LEVEL) |
+    constexpr RuleMask supported = Bit(SETTING_HARDCORE) | Bit(SETTING_SEMI_HARDCORE) | Bit(SETTING_SELF_CRAFTED) | Bit(SETTING_ITEM_QUALITY_LEVEL) |
         Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN) | Bit(SETTING_QUEST_XP_ONLY) | Bit(SETTING_IRON_MAN);
     if (run.snapshot.Selected() & ~supported)
         return false;
     bool const ironMan = (run.snapshot.Selected() & Bit(SETTING_IRON_MAN)) != 0;
     // Isolated fixture only: hold overlapping death/equipment selections until approved.
-    if (ironMan && (run.snapshot.Selected() & (Bit(SETTING_HARDCORE) | Bit(SETTING_ITEM_QUALITY_LEVEL))))
+    if (ironMan && (run.snapshot.Selected() & (Bit(SETTING_HARDCORE) | Bit(SETTING_SEMI_HARDCORE) | Bit(SETTING_ITEM_QUALITY_LEVEL))))
         return false;
     uint64 totalTalents = 0;
     for (auto const& entry : run.snapshot.Entries())
@@ -501,6 +502,90 @@ bool RecordSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
     return true;
 }
 
+// Replay only a captured creature-death penalty. Never delete a replacement
+// item in the same slot or apply a pending loss to a different owner.
+bool ReconcileDevelopmentSemiPenalty(Player* player)
+{
+    auto const guid = player->GetGUID().GetCounter();
+    auto result = CharacterDatabase.Query(
+        "SELECT p.died_at,i.item_guid FROM (SELECT {} AS guid) requested "
+        "LEFT JOIN naxx_challenge_semi_pending p ON p.guid=requested.guid "
+        "LEFT JOIN naxx_challenge_semi_pending_item i ON i.guid=p.guid", guid);
+    if (!result)
+        return false;
+    if (result->Fetch()[0].IsNull())
+        return result->GetRowCount() == 1 && result->Fetch()[1].IsNull();
+
+    auto const diedAt = result->Fetch()[0].Get<uint64>();
+    if (!diedAt)
+        return false;
+    std::vector<uint8> slots;
+    do
+    {
+        auto const* f = result->Fetch();
+        if (f[0].Get<uint64>() != diedAt)
+            return false;
+        if (f[1].IsNull())
+        {
+            if (result->GetRowCount() != 1)
+                return false;
+            continue;
+        }
+        auto const itemGuid = f[1].Get<uint32>();
+        if (!itemGuid)
+            return false;
+        auto* item = player->GetItemByGuid(ObjectGuid::Create<HighGuid::Item>(itemGuid));
+        if (!item)
+        {
+            // May already have been removed by an interrupted operation.
+            // A surviving item outside loaded inventory needs manual review.
+            auto exists = CharacterDatabase.Query("SELECT COUNT(*) FROM item_instance WHERE guid={}", itemGuid);
+            if (!exists || exists->Fetch()[0].Get<uint64>())
+                return false;
+            continue;
+        }
+        if (item->GetBagSlot() != INVENTORY_SLOT_BAG_0 ||
+            item->GetSlot() >= EQUIPMENT_SLOT_END || !item->IsEquipped())
+            return false;
+        slots.push_back(item->GetSlot());
+    } while (result->NextRow());
+
+    // All targeted GUIDs validated before changing live state.
+    for (auto slot : slots)
+        player->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
+    player->SetMoney(0);
+
+    auto tx = CharacterDatabase.BeginTransaction();
+    player->SaveInventoryAndGoldToDB(tx);
+    tx->Append("DELETE FROM naxx_challenge_semi_pending WHERE guid={} AND died_at={}", guid, diedAt);
+    // Inventory removal, gold loss and pending marker clearance share a
+    // commit. On failure disconnect; do not retry a consumed save queue.
+    return CharacterDatabase.DirectCommitTransactionWithResult(tx);
+}
+
+bool RecordDevelopmentSemiPenalty(Player* player)
+{
+    auto const guid = player->GetGUID().GetCounter();
+    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
+    if (!now)
+        return false;
+    auto tx = CharacterDatabase.BeginTransaction();
+    tx->Append("INSERT INTO naxx_challenge_semi_pending (guid,rule_id,died_at) "
+        "VALUES ({},(SELECT rule_id FROM naxx_challenge_rule WHERE guid={} "
+        "AND rule_id='semi-hardcore' AND status='active'),{})", guid, guid, now);
+    for (uint8 slot = 0; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        auto const* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (item && item->IsEquipped())
+            tx->Append("INSERT INTO naxx_challenge_semi_pending_item (guid,item_guid) VALUES ({},{})",
+                guid, item->GetGUID().GetCounter());
+    }
+    // Do not destroy anything without an acknowledged durable intent.
+    if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
+        return false;
+    return ReconcileDevelopmentSemiPenalty(player);
+}
+
 // No migration or overwrite of historical enabled/malformed/extended rows
 // in the isolated enrollment path.
 bool EmptyLegacySelection(Player* player)
@@ -925,6 +1010,12 @@ public:
         auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
         if (cache && cache->loaded.run)
         {
+            if (cache->loaded.run->snapshot.Find(SETTING_SEMI_HARDCORE) &&
+                !ReconcileDevelopmentSemiPenalty(player))
+            {
+                player->GetSession()->KickPlayer("Semi-Hardcore penalty requires reconciliation");
+                return;
+            }
             if (!DeliverDevelopmentItemClaims(player, *cache->loaded.run) ||
                 !ReconcileDevelopmentCompletion(player, cache->loaded))
             {
@@ -961,8 +1052,9 @@ public:
         auto result = CharacterDatabase.Query(
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
-            "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death')");
-        if (!result || result->Fetch()[0].Get<uint64>() != 5)
+            "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death',"
+            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item')");
+        if (!result || result->Fetch()[0].Get<uint64>() != 7)
         {
             LOG_ERROR("mod-challenge-modes", "Development snapshot reading disabled: supplemental schema absent");
             return;
@@ -1282,6 +1374,18 @@ public:
 
     void OnPlayerKilledByCreature(Creature* /*killer*/, Player* player) override
     {
+        if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
+        {
+            if (!GetActiveSnapshotParameters(player, SETTING_SEMI_HARDCORE) || cache->semiDeathHandled)
+                return;
+            cache->semiDeathHandled = true;
+            if (!RecordDevelopmentSemiPenalty(player))
+            {
+                LOG_ERROR("mod-challenge-modes", "Semi-Hardcore penalty requires reconciliation for {}", player->GetGUID().GetCounter());
+                player->GetSession()->KickPlayer("Semi-Hardcore penalty requires reconciliation");
+            }
+            return;
+        }
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_SEMI_HARDCORE, player))
         {
             return;
@@ -1298,6 +1402,12 @@ public:
             }
         }
         player->SetMoney(0);
+    }
+
+    void OnPlayerResurrect(Player* player, float /*restore_percent*/, bool& /*applySickness*/) override
+    {
+        if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
+            cache->semiDeathHandled = false;
     }
 
     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* victim, uint8 xpSource) override
