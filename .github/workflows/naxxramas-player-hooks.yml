@@ -89,6 +89,9 @@ jobs:
       - name: Copy synthetic hook tests into disposable core
         run: |
           cp core/modules/mod-challenge-modes/development/stage-02/NaxxChallengeHookTest.cpp core/src/test/server/game/Scripting/NaxxChallengeHookTest.cpp
+          # The full Playerbots library references concrete raid AI RTTI.
+          # Link the actual scripts library as worldserver does, not a stub.
+          printf '\n# Disposable challenge test linkage only\ntarget_link_libraries(unit_tests modules scripts game)\n' >> core/src/test/CMakeLists.txt
       - name: Configure test-only build
         run: |
           cmake -S core -B hook-build \
