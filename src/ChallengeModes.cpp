@@ -46,7 +46,7 @@ bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
 bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
-    constexpr RuleMask supported = Bit(SETTING_SELF_CRAFTED) | Bit(SETTING_ITEM_QUALITY_LEVEL) |
+    constexpr RuleMask supported = Bit(SETTING_HARDCORE) | Bit(SETTING_SELF_CRAFTED) | Bit(SETTING_ITEM_QUALITY_LEVEL) |
         Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN) | Bit(SETTING_QUEST_XP_ONLY);
     if (run.snapshot.Selected() & ~supported)
         return false;
@@ -437,8 +437,64 @@ void MirrorSnapshot(Player* player, NaxxChallenge::StoredRun const& run)
         auto const state = run.lifecycle.find(rule.slot);
         bool const active = state != run.lifecycle.end() &&
             state->second.status == NaxxChallenge::RuleStatus::Active;
-        player->UpdatePlayerSetting("mod-challenge-modes", rule.slot, active ? 1 : 0);
+        bool const failedHardcore = rule.slot == SETTING_HARDCORE && state != run.lifecycle.end() &&
+            state->second.status == NaxxChallenge::RuleStatus::Failed;
+        player->UpdatePlayerSetting("mod-challenge-modes", rule.slot, (active || failedHardcore) ? 1 : 0);
     }
+    auto const hardcore = run.lifecycle.find(SETTING_HARDCORE);
+    player->UpdatePlayerSetting("mod-challenge-modes", HARDCORE_DEAD,
+        hardcore != run.lifecycle.end() && hardcore->second.status == NaxxChallenge::RuleStatus::Failed ? 1 : 0);
+}
+
+// A failed Hardcore rule is no longer reward-active but continues to block
+// resurrection. Stage 4 will add the explicit, irreversible recovery state.
+bool SnapshotHardcoreLocked(Player const* player)
+{
+    auto const* cache = GetSnapshotCache(player);
+    if (!cache || !cache->loaded.run)
+        return false;
+    auto const it = cache->loaded.run->lifecycle.find(SETTING_HARDCORE);
+    return it != cache->loaded.run->lifecycle.end() &&
+        it->second.status != NaxxChallenge::RuleStatus::Completed;
+}
+
+bool RecordSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
+{
+    using namespace NaxxChallenge;
+    auto const& run = *cache.loaded.run;
+    auto const it = run.lifecycle.find(SETTING_HARDCORE);
+    if (it == run.lifecycle.end() || it->second.status != RuleStatus::Active)
+        return true;
+
+    auto const guid = player->GetGUID().GetCounter();
+    auto const level = player->GetLevel();
+    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
+    if (!level || now < run.activatedAt)
+        return false;
+    auto tx = CharacterDatabase.BeginTransaction();
+    // The unique death row and failed status commit together. No duplicate
+    // event may change the original death level or grant more HC rewards.
+    tx->Append("INSERT INTO naxx_challenge_hardcore_death (guid,rule_id,death_level,died_at) "
+        "VALUES ({},(SELECT rule_id FROM naxx_challenge_rule WHERE guid={} "
+        "AND rule_id='hardcore' AND status='active'),{},{})",
+        guid, guid, static_cast<unsigned>(level), now);
+    tx->Append("UPDATE naxx_challenge_rule SET status='failed',ended_at={} "
+        "WHERE guid={} AND rule_id='hardcore' AND status='active'", now, guid);
+    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
+    auto durable = LoadRun(guid);
+    if (durable.state != LoadState::Loaded || !durable.run ||
+        durable.run->activatedAt != run.activatedAt ||
+        durable.run->snapshot.Selected() != run.snapshot.Selected())
+        return false;
+    auto const found = durable.run->lifecycle.find(SETTING_HARDCORE);
+    if (found == durable.run->lifecycle.end() || found->second.status != RuleStatus::Failed ||
+        found->second.deathLevel != level || found->second.endedAt != now)
+        return false;
+    if (!acknowledged)
+        LOG_WARN("mod-challenge-modes", "Hardcore death reconciled after ambiguous commit for {}", guid);
+    cache.loaded = std::move(durable);
+    MirrorSnapshot(player, *cache.loaded.run);
+    return true;
 }
 
 // No migration or overwrite of historical enabled/malformed/extended rows
@@ -879,8 +935,8 @@ public:
         auto result = CharacterDatabase.Query(
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
-            "'naxx_challenge_milestone','naxx_challenge_reward_claim')");
-        if (!result || result->Fetch()[0].Get<uint64>() != 4)
+            "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death')");
+        if (!result || result->Fetch()[0].Get<uint64>() != 5)
         {
             LOG_ERROR("mod-challenge-modes", "Development snapshot reading disabled: supplemental schema absent");
             return;
@@ -1096,8 +1152,36 @@ class ChallengeMode_Hardcore : public ChallengeMode
 public:
     ChallengeMode_Hardcore() : ChallengeMode("ChallengeMode_Hardcore", SETTING_HARDCORE) {}
 
+    void OnPlayerJustDied(Player* player) override
+    {
+        auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
+        if (!cache || !cache->loaded.run)
+            return;
+        if (!RecordSnapshotHardcoreDeath(player, *cache))
+        {
+            LOG_ERROR("mod-challenge-modes", "Hardcore death persistence requires intervention for character {}", player->GetGUID().GetCounter());
+            player->GetSession()->KickPlayer("Hardcore death requires durable-state reconciliation");
+        }
+    }
+
+    bool OnPlayerCanResurrect(Player* player) override
+    {
+        return !SnapshotHardcoreLocked(player);
+    }
+
+
     void OnPlayerLogin(Player* player) override
     {
+        if (auto const* cache = GetSnapshotCache(player))
+        {
+            auto const it = cache->loaded.run->lifecycle.find(SETTING_HARDCORE);
+            // A saved-alive character after a committed failure must not play.
+            // Do not invent a corpse or allow recovery during Stage 2.
+            if (it != cache->loaded.run->lifecycle.end() &&
+                it->second.status == NaxxChallenge::RuleStatus::Failed && player->IsAlive())
+                player->GetSession()->KickPlayer("Hardcore death recorded; character requires reconciliation");
+            return;
+        }
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_HARDCORE, player) || !sChallengeModes->challengeEnabledForPlayer(HARDCORE_DEAD, player))
         {
             return;
@@ -1108,6 +1192,8 @@ public:
 
     void OnPlayerReleasedGhost(Player* player) override
     {
+        if (GetSnapshotCache(player))
+            return; // Authoritative death event owns snapshot lifecycle.
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_HARDCORE, player))
         {
             return;
@@ -1118,6 +1204,8 @@ public:
 
     void OnPlayerPVPKill(Player* /*killer*/, Player* killed) override
     {
+        if (GetSnapshotCache(killed))
+            return; // Authoritative death event owns snapshot lifecycle.
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_HARDCORE, killed))
         {
             return;
@@ -1127,6 +1215,8 @@ public:
 
     void OnPlayerKilledByCreature(Creature* /*killer*/, Player* killed) override
     {
+        if (GetSnapshotCache(killed))
+            return; // Authoritative death event owns snapshot lifecycle.
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_HARDCORE, killed))
         {
             return;
@@ -1136,6 +1226,8 @@ public:
 
     void OnPlayerResurrect(Player* player, float /*restore_percent*/, bool& /*applySickness*/) override
     {
+        if (GetSnapshotCache(player))
+            return; // Authoritative death event owns snapshot lifecycle.
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_HARDCORE, player))
         {
             return;
