@@ -1,7 +1,8 @@
-#include "IntegrationTestFixture.h"
+// Core headers must precede IntegrationTestFixture, which imports testing::Field and Optional.
 #include "ScriptMgr.h"
 #include "ScriptDefines/PlayerScript.h"
 #include "../../../../../modules/mod-challenge-modes/src/ChallengeRuleRegistry.h"
+#include "IntegrationTestFixture.h"
 
 void NaxxChallengeRegisterTestHooks();
 bool NaxxChallengeSeedTestSnapshot(Player*, uint32 selected, uint32 failed, uint32 completed);
