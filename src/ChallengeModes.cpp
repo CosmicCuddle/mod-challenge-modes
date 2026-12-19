@@ -2030,3 +2030,55 @@ void AddSC_mod_challenge_modes()
     new ChallengeMode_QuestXpOnly();
     new ChallengeMode_IronMan();
 }
+
+
+#if defined(NAXX_CHALLENGE_TEST_FIXTURES) && NAXX_CHALLENGE_TEST_FIXTURES == 1
+// Test-only seam, compiled only by the separate unit-test workflow.
+// Never register a command, expose a packet, write a database row, or use
+// this to enroll a live character.
+void NaxxChallengeRegisterTestHooks()
+{
+    new ChallengeSnapshotLoginScript();
+    new ChallengeMode_Hardcore();
+    new ChallengeMode_SemiHardcore();
+    new ChallengeMode_SelfCrafted();
+    new ChallengeMode_ItemQualityLevel();
+    new ChallengeMode_SlowXpGain();
+    new ChallengeMode_VerySlowXpGain();
+    new ChallengeMode_QuestXpOnly();
+    new ChallengeMode_IronMan();
+}
+
+bool NaxxChallengeSeedTestSnapshot(Player* player, uint32 selected, uint32 failed, uint32 completed)
+{
+    using namespace NaxxChallenge;
+    if (!player || !ValidSelection(selected) || ((failed | completed) & ~selected) || (failed & completed))
+        return false;
+    std::vector<RuleSnapshot> entries;
+    std::map<ChallengeModeSettings, StoredRuleState> lifecycle;
+    for (auto const& rule : Rules)
+    {
+        if (!(selected & Bit(rule.slot)))
+            continue;
+        RuleParameters params;
+        if (rule.slot == SETTING_SLOW_XP_GAIN)
+            params.xpMultiplier = 0.5f;
+        if (rule.slot == SETTING_VERY_SLOW_XP_GAIN)
+            params.xpMultiplier = 0.25f;
+        entries.push_back({rule.slot, rule.handlerVersion, params});
+        auto status = (failed & Bit(rule.slot)) ? RuleStatus::Failed :
+            ((completed & Bit(rule.slot)) ? RuleStatus::Completed : RuleStatus::Active);
+        lifecycle.emplace(rule.slot, StoredRuleState{status, status == RuleStatus::Active ? 0u : 2u,
+            rule.slot == SETTING_HARDCORE && status == RuleStatus::Failed ?
+                std::optional<uint8>{11} : std::nullopt});
+    }
+    auto snapshot = RunSnapshot::Create(std::move(entries));
+    if (!snapshot)
+        return false;
+    StoredRun run{std::move(*snapshot), 1, std::move(lifecycle)};
+    ApplySnapshotMaintenancePolicy(player, run);
+    player->CustomData.Set(SnapshotCacheKey,
+        new ChallengeSnapshotCache(LoadResult{LoadState::Loaded, std::move(run)}));
+    return true;
+}
+#endif
