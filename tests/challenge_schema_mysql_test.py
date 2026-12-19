@@ -159,3 +159,31 @@ JOIN naxx_challenge_milestone m ON q.guid=m.guid AND q.rule_id=m.rule_id
 AND q.level=m.level AND q.reward_kind=m.reward_kind WHERE q.guid=11;
 """) == "42"
 print("PASS: durable title entitlement, duplicate protection, completion ordering")
+
+# Talent entitlement totals are derived from unique claim keys, not increments
+# to the character's existing extraBonusTalentCount.
+execute("""
+INSERT INTO naxx_challenge_run VALUES (12,1,1000);
+INSERT INTO characters VALUES (12,20);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (12,'slow-xp',1,1056964608,0,1),(12,'self-crafted',1,1065353216,0,1);
+INSERT INTO naxx_challenge_milestone VALUES
+(12,'slow-xp',20,'talent',2),(12,'self-crafted',20,'talent',3);
+ALTER TABLE characters ADD COLUMN extraBonusTalentCount INT UNSIGNED NOT NULL DEFAULT 0;
+UPDATE characters SET extraBonusTalentCount=4 WHERE guid=12;
+""")
+talent_claim = title_claim.replace("m.guid=11", "m.guid=12").replace("m.reward_kind='title'", "m.reward_kind='talent'").replace("m.reward_value=42", "m.reward_value=2")
+second_talent_claim = talent_claim.replace("m.rule_id='slow-xp'", "m.rule_id='self-crafted'").replace("m.reward_value=2", "m.reward_value=3")
+execute(talent_claim)
+execute(second_talent_claim)
+execute(talent_claim)
+execute(second_talent_claim)
+assert execute("""
+SELECT SUM(m.reward_value) FROM naxx_challenge_reward_claim q
+JOIN naxx_challenge_milestone m ON q.guid=m.guid AND q.rule_id=m.rule_id
+AND q.level=m.level AND q.reward_kind=m.reward_kind
+WHERE q.guid=12 AND q.reward_kind='talent';
+""") == "5"
+assert execute("SELECT extraBonusTalentCount FROM characters WHERE guid=12;") == "4"
+print("PASS: talent claims remain unique and preserve unrelated bonus points")
