@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CosmicCuddle/azerothcore-wotlk
-          ref: 1bdcff493b0dc57628687449501265af041c3ef0
+          ref: eeebfae59e904db6918bf82ef52a2c00bf2eb198
           path: core
           persist-credentials: false
       - name: Checkout exact Playerbots
@@ -27,6 +27,34 @@ jobs:
           repository: CosmicCuddle/mod-playerbots
           ref: ea603b2b4ee6b8be19637c925cc2274aa1ab773d
           path: core/modules/mod-playerbots
+          persist-credentials: false
+      - name: Checkout exact Individual Progression candidate
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-individual-progression
+          ref: b7403970e618c8e1807e3b2dd54fcf8c6a88ed5a
+          path: core/modules/mod-individual-progression
+          persist-credentials: false
+      - name: Checkout exact Dynamic XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-dynamic-xp
+          ref: 06d5d370aa7d8d8644ed241f03a986e28195c2f4
+          path: core/modules/mod-dynamic-xp
+          persist-credentials: false
+      - name: Checkout exact Individual XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-individual-xp
+          ref: 503471f766bc4f21dca0aa05e6a9d3d40718a780
+          path: core/modules/mod-individual-xp
+          persist-credentials: false
+      - name: Checkout exact AutoBalance
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-autobalance
+          ref: 73d4ad3c379fbfc35c63b5b9b44fba1f7d9e213d
+          path: core/modules/mod-autobalance
           persist-credentials: false
       - name: Checkout challenge candidate
         uses: actions/checkout@v4
@@ -63,9 +91,9 @@ jobs:
           import json, pathlib, shlex, subprocess
           build = pathlib.Path("build").resolve()
           entries = json.loads((build / "compile_commands.json").read_text())
-          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "PlayerStorage.cpp", "DatabaseWorkerPool.cpp", "Mail.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "Player.cpp", "PlayerScript.cpp"}
-          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("mod-challenge-modes" in x["file"] or x["file"].endswith("/Entities/Player/PlayerStorage.cpp") or x["file"].endswith("/Database/DatabaseWorkerPool.cpp") or x["file"].endswith("/Mails/Mail.cpp") or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Entities/Player/Player.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp"))]
-          assert len(chosen) == 9 and {pathlib.Path(x["file"]).name for x in chosen} == names, "Expected exactly nine changed-source compile commands"
+          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "PlayerStorage.cpp", "DatabaseWorkerPool.cpp", "Mail.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "Player.cpp", "PlayerScript.cpp", "IndividualProgressionPlayer.cpp", "dynamicxp.cpp", "individual_xp.cpp", "ABPlayerScript.cpp"}
+          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("mod-challenge-modes" in x["file"] or x["file"].endswith("/Entities/Player/PlayerStorage.cpp") or x["file"].endswith("/Database/DatabaseWorkerPool.cpp") or x["file"].endswith("/Mails/Mail.cpp") or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Entities/Player/Player.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp") or x["file"].endswith("/mod-individual-progression/src/IndividualProgressionPlayer.cpp") or x["file"].endswith("/mod-dynamic-xp/src/dynamicxp.cpp") or x["file"].endswith("/mod-individual-xp/src/individual_xp.cpp") or x["file"].endswith("/mod-autobalance/src/ABPlayerScript.cpp"))]
+          assert len(chosen) == 13 and {pathlib.Path(x["file"]).name for x in chosen} == names, "Expected exactly thirteen integration compile commands"
           for x in chosen:
               name = pathlib.Path(x["file"]).name
               args = list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
