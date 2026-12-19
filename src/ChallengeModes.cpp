@@ -1151,6 +1151,22 @@ public:
             case Trainer::Type::Pet: kind = TrainerKind::Pet; break;
         }
 
+        // Only a reviewed exact NPC + spell match can override automatic
+        // category selection. It cannot bypass the existing offer/learn gates.
+        // Pet trainers and the fixed rite remain outside override authority.
+        if (trainer && kind != TrainerKind::Pet && kind != TrainerKind::Unknown)
+            if (auto const category = params->costOfLiving->FindOverride(OfferKind::Trainer, trainer->GetEntry(), spellId))
+            {
+                if (!sSpellMgr->GetSpellInfo(spellId))
+                    return false;
+                auto const price = EffectiveCopper(&*params->costOfLiving, *category, static_cast<uint32>(cost),
+                    std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+                if (!price)
+                    return false;
+                cost = static_cast<int32>(*price);
+                return true;
+            }
+
         bool riding = false;
         bool profession = false;
         // Inspect the actual taught spell and learn-spell wrappers. Bound
@@ -1197,7 +1213,7 @@ public:
         return true;
     }
 
-    bool OnPlayerFinalVendorPrice(Player const* player, Creature const* /*vendor*/,
+    bool OnPlayerFinalVendorPrice(Player const* player, Creature const* vendor,
         ItemTemplate const* item, uint32 /*extendedCost*/, uint32& bundlePrice, bool& useBundlePrice) override
     {
         using namespace NaxxChallenge::CostOfLiving;
@@ -1210,6 +1226,18 @@ public:
             return true; // No copper charge; preserve other currencies.
         // Approved: adjust only the positive copper component. The core
         // retains all extended-currency requirements and deductions.
+
+        if (vendor)
+            if (auto const category = params->costOfLiving->FindOverride(OfferKind::Vendor, vendor->GetEntry(), item->ItemId))
+            {
+                auto const price = EffectiveCopper(&*params->costOfLiving, *category, bundlePrice,
+                    std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+                if (!price)
+                    return false;
+                bundlePrice = *price;
+                useBundlePrice = true;
+                return true;
+            }
 
         bool const mountTag = item->Class == ITEM_CLASS_MISC && item->SubClass == ITEM_SUBCLASS_JUNK_MOUNT;
         bool verifiedMount = false;
