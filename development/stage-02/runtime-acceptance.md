@@ -39,3 +39,10 @@ build with pinned relevant modules is not a reproduction of the entire live
 server; compare complete installed module inventory before release.
 
 No progression to Stage 3 until Stage 2 acceptance and owner approval.
+
+## Focused test harness status and remaining acceptance
+- Native regression run 50524739667 passed. PlayerScript run 50524739522 compiled the focused test source, but failed linking the unit_tests executable: Playerbots TKHelpers references boss_kaelthas RTTI. The ordinary worldserver target already links modules, scripts and game; the stock unit-test target does not link scripts. The disposable workflow 5ae16f40c32acea95d0064d8b8e7da6fb5e168c3 appends the real scripts library to unit_tests only. No raid or gameplay modifications, no stubs. Four callback assertions remain unexecuted until the retry succeeds.
+- Complete the four callback cases; if an unrelated test-target issue persists, document it and prefer the existing disposable realm and bounded gameplay acceptance over repeated infrastructure work.
+- Before public enrollment: obtain owner decisions on provisional Iron Man conflicts, personal XP ceilings, manually played altbot/selfbot eligibility and partial-schema admission. Confirm the authoritative specification and preserve all established custom features.
+- Actual character testing is still required: a fresh level-1 ordinary control and enrolled character, combined XP behavior, relog/restart immutability, death/resurrection and reward delivery, plus the relevant bot/character services regressions. A synthetic callback or startup test alone does not certify these.
+- Stage 2 acceptance and Stage 3 commencement remain separate owner decisions. The staged final release tests must carry forward every unresolved scenario; no silent waiver or production deployment.
