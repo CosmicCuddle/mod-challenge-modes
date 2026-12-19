@@ -11,6 +11,18 @@
 #include "GameTime.h"
 #include "World.h"
 #include "WorldSession.h"
+
+// Playerbots is optional for the module, but the Naxxramas integration
+// must reject random-account enrollment even with a real client socket.
+#if __has_include("../../mod-playerbots/src/PlayerbotAIConfig.h")
+#include "../../mod-playerbots/src/PlayerbotAIConfig.h"
+#define NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE 1
+#else
+#define NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE 0
+#endif
+#if defined(NAXX_CHALLENGE_REQUIRE_PLAYERBOTS) && !NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+#error "Required Playerbots enrollment integration is unavailable"
+#endif
 #include <sstream>
 
 namespace
@@ -659,6 +671,10 @@ bool ChallengeEntryAccountAllowed(Player* player)
 {
     if (!player || !player->GetSession() || player->GetSession()->IsSocketClosed())
         return false; // No headless bot enrolment.
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+    if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+        return false;
+#endif
     auto const* race = sChrRacesStore.LookupEntry(player->getRace());
     auto const* cls = sChrClassesStore.LookupEntry(player->getClass());
     return race && cls && race->expansion <= player->GetSession()->Expansion() &&
