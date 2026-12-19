@@ -1,0 +1,43 @@
+"""Run after Stage 2 schema tests on the same disposable CI database only."""
+from challenge_schema_mysql_test import execute, ROOT
+
+# The imported Stage 2 fixture creates a fresh database, runs its regression
+# suite and refuses to operate if that database already exists.
+legacy_before = execute("SELECT guid,schema_version,activated_at FROM naxx_challenge_run ORDER BY guid;")
+settings_before = execute("SELECT guid,source,data FROM character_settings ORDER BY guid,source;")
+rules_before = execute("SELECT guid,rule_id,status FROM naxx_challenge_rule ORDER BY guid,rule_id;")
+schema = (ROOT / "development/stage-03/character_pricing_schema.sql").read_text()
+execute(schema)
+execute(schema)
+assert execute("SELECT guid,schema_version,activated_at FROM naxx_challenge_run ORDER BY guid;") == legacy_before
+assert execute("SELECT guid,source,data FROM character_settings ORDER BY guid,source;") == settings_before
+assert execute("SELECT guid,rule_id,status FROM naxx_challenge_rule ORDER BY guid,rule_id;") == rules_before
+assert execute("SELECT COUNT(*) FROM naxx_challenge_cost_profile;") == "0"
+
+enroll = """
+INSERT INTO naxx_challenge_run VALUES (101,2,3000);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (101,'cost-of-living',1,1065353216,0,1),(101,'slow-xp',1,1056964608,0,1);
+INSERT INTO naxx_challenge_cost_profile VALUES (101,'cost-of-living',10,10,12,8,6,8,8);
+INSERT INTO character_settings VALUES (101,'naxx-challenge-enrolled','1');
+"""
+execute("START TRANSACTION;" + enroll + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_run WHERE guid=101;") == "0"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_cost_profile WHERE guid=101;") == "0"
+assert execute("SELECT COUNT(*) FROM character_settings WHERE guid=101;") == "0"
+execute("START TRANSACTION;" + enroll + "COMMIT;")
+assert execute("SELECT riding_quarters,mount_quarters,class_quarters,profession_quarters,vendor_quarters,flight_quarters,repair_quarters FROM naxx_challenge_cost_profile WHERE guid=101;") == "10\t10\t12\t8\t6\t8\t8"
+execute("INSERT INTO naxx_challenge_cost_profile VALUES (101,'cost-of-living',4,4,4,4,4,4,4);", 1062)
+execute("INSERT INTO naxx_challenge_cost_profile VALUES (102,'cost-of-living',4,4,4,4,4,4,4);", 1452)
+execute("UPDATE naxx_challenge_cost_profile SET mount_quarters=3 WHERE guid=101;", 3819)
+execute("UPDATE naxx_challenge_cost_profile SET repair_quarters=21 WHERE guid=101;", 3819)
+execute("UPDATE naxx_challenge_cost_profile SET rule_id='slow-xp' WHERE guid=101;", 3819)
+# Other rules' lifecycle changes must not rewrite the captured profile.
+execute("UPDATE naxx_challenge_rule SET status='completed',ended_at=3100 WHERE guid=101 AND rule_id='slow-xp';")
+assert execute("SELECT riding_quarters,mount_quarters,class_quarters,profession_quarters,vendor_quarters,flight_quarters,repair_quarters FROM naxx_challenge_cost_profile WHERE guid=101;") == "10\t10\t12\t8\t6\t8\t8"
+# Missing-profile input is observable and must not be read as a neutral rate.
+execute("INSERT INTO naxx_challenge_run VALUES (103,2,3000); INSERT INTO naxx_challenge_rule (guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount) VALUES (103,'cost-of-living',1,1065353216,0,1);")
+assert execute("SELECT h.schema_version,p.guid FROM naxx_challenge_run h LEFT JOIN naxx_challenge_cost_profile p ON p.guid=h.guid WHERE h.guid=103;") == "2\tNULL"
+assert execute("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='naxx_challenge_cost_profile';") == "9"
+print("PASS: additive pricing schema, v1 preservation, atomic profile creation, constraints and independent lifecycle")
