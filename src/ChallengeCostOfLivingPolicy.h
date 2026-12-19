@@ -63,6 +63,31 @@ constexpr std::optional<std::uint32_t> QuotedQuantityCopper(
     return static_cast<std::uint32_t>(total);
 }
 
+// Core Trainer::Type values are adapted explicitly at the call site.
+// Riding skill grants take precedence over the trainer's nominal type;
+// ambiguous riding+profession grants and unknown mount offers need review.
+// Pet training is outside the seven-category draft and remains unchanged.
+enum class TrainerKind { Class, Mount, Tradeskill, Pet, Unknown };
+struct TrainerClassification
+{
+    bool valid;
+    std::optional<Category> category;
+};
+constexpr TrainerClassification ClassifyTrainer(TrainerKind kind, bool ridingSkillGrant, bool professionEvidence)
+{
+    if (kind == TrainerKind::Unknown || (ridingSkillGrant && professionEvidence))
+        return {false, std::nullopt};
+    if (ridingSkillGrant)
+        return {true, Category::Riding};
+    if (professionEvidence || kind == TrainerKind::Tradeskill)
+        return {true, Category::ProfessionTraining};
+    if (kind == TrainerKind::Class)
+        return {true, Category::ClassTraining};
+    if (kind == TrainerKind::Pet)
+        return {true, std::nullopt};
+    return {false, std::nullopt}; // Do not guess that every mount trainer spell grants riding.
+}
+
 // Enrollment itself blocks guild funding, including a neutral 1x repair
 // setting. Never silently convert a guild-funded request to personal debit.
 constexpr bool RepairFundingAllowed(Profile const* profile, bool guildFunded)
