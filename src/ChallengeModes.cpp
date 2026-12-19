@@ -1163,6 +1163,21 @@ public:
                 result->Fetch()[1].Get<uint64>() == 7)
                 snapshotSchemaState = SnapshotSchemaState::Ready;
         }
+        if (snapshotSchemaState == SnapshotSchemaState::Ready)
+        {
+            // Avoid fatal unknown-column queries on partially migrated tables.
+            auto columns = CharacterDatabase.Query(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND ("
+                "(table_name='naxx_challenge_run' AND column_name IN ('guid','schema_version','activated_at')) OR "
+                "(table_name='naxx_challenge_rule' AND column_name IN ('guid','rule_id','handler_version','xp_multiplier_bits','disable_level','item_reward_amount','status','ended_at')) OR "
+                "(table_name='naxx_challenge_milestone' AND column_name IN ('guid','rule_id','level','reward_kind','reward_value')) OR "
+                "(table_name='naxx_challenge_reward_claim' AND column_name IN ('guid','rule_id','level','reward_kind','claimed_at')) OR "
+                "(table_name='naxx_challenge_hardcore_death' AND column_name IN ('guid','rule_id','death_level','died_at')) OR "
+                "(table_name='naxx_challenge_semi_pending' AND column_name IN ('guid','rule_id','died_at')) OR "
+                "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')))");
+            if (!columns || columns->Fetch()[0].Get<uint64>() != 30)
+                snapshotSchemaState = SnapshotSchemaState::Unsafe;
+        }
         if (snapshotSchemaState == SnapshotSchemaState::Unsafe)
             LOG_ERROR("mod-challenge-modes", "Partial or unsafe challenge schema: character admission blocked pending repair");
     }
