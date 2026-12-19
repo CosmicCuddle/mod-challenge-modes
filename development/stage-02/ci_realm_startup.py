@@ -79,6 +79,11 @@ configure(core / "src/tools/dbimport/dbimport.conf.dist", dbconf,
 with (logs / "dbimport.stdout").open("w") as output:
     subprocess.run([str(executable("dbimport")), "-c", str(dbconf)], cwd=realm,
                    stdout=output, stderr=subprocess.STDOUT, env=env, check=True, timeout=1800)
+# Verify the compatibility import retained every message and both Spanish locales.
+assert mysql("SELECT COUNT(*) FROM acore_string WHERE entry BETWEEN 100000 AND 100009;", schemas[1]) == "10"
+assert mysql("SELECT COUNT(*) FROM acore_string_locale WHERE entry BETWEEN 100000 AND 100009 AND locale='esES';", schemas[1]) == "10"
+assert mysql("SELECT COUNT(*) FROM acore_string_locale WHERE entry BETWEEN 100000 AND 100009 AND locale='esMX';", schemas[1]) == "10"
+print("PASS: Individual XP normalized locale import (10 messages, 20 translations)", flush=True)
 assert mysql("SELECT COUNT(*) FROM characters;", schemas[2]) == "0"
 schema = core / "modules/mod-challenge-modes/development/stage-02/character_schema.sql"
 mysql(schema.read_text(), schemas[2])
