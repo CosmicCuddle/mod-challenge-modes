@@ -56,11 +56,30 @@ jobs:
           ref: 73d4ad3c379fbfc35c63b5b9b44fba1f7d9e213d
           path: core/modules/mod-autobalance
           persist-credentials: false
+      - name: Checkout exact MultiBot Bridge
+        uses: actions/checkout@v4
+        with:
+          repository: Wishmaster117/mod-multibot-bridge
+          ref: 9f0e8ba767c65f7959a615f70e61ec0980266780
+          path: core/modules/mod-multibot-bridge
+          persist-credentials: false
+      - name: Checkout installed Character Services
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-character-services
+          ref: f43bc2c98aa7a291b673158fd578be304607b5e1
+          path: core/modules/mod-character-services
+          persist-credentials: false
       - name: Checkout challenge candidate
         uses: actions/checkout@v4
         with:
           path: core/modules/mod-challenge-modes
           persist-credentials: false
+      - name: Apply pinned Bridge compatibility patch in disposable checkout
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-02/multibot-bridge-maintenance.patch"
+          git -C core/modules/mod-multibot-bridge apply --check "$patchfile"
+          git -C core/modules/mod-multibot-bridge apply "$patchfile"
       - name: Install build prerequisites
         run: |
           sudo apt-get update
@@ -91,9 +110,9 @@ jobs:
           import json, pathlib, shlex, subprocess
           build = pathlib.Path("build").resolve()
           entries = json.loads((build / "compile_commands.json").read_text())
-          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "PlayerStorage.cpp", "DatabaseWorkerPool.cpp", "Mail.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "Player.cpp", "PlayerScript.cpp", "IndividualProgressionPlayer.cpp", "dynamicxp.cpp", "individual_xp.cpp", "ABPlayerScript.cpp", "AcceptResurrectAction.cpp", "ReviveFromCorpseAction.cpp", "RandomPlayerbotMgr.cpp", "PlayerbotFactory.cpp"}
-          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("mod-challenge-modes" in x["file"] or x["file"].endswith("/Entities/Player/PlayerStorage.cpp") or x["file"].endswith("/Database/DatabaseWorkerPool.cpp") or x["file"].endswith("/Mails/Mail.cpp") or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Entities/Player/Player.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp") or x["file"].endswith("/mod-individual-progression/src/IndividualProgressionPlayer.cpp") or x["file"].endswith("/mod-dynamic-xp/src/dynamicxp.cpp") or x["file"].endswith("/mod-individual-xp/src/individual_xp.cpp") or x["file"].endswith("/mod-autobalance/src/ABPlayerScript.cpp") or ("/mod-playerbots/" in x["file"] and pathlib.Path(x["file"]).name in {"AcceptResurrectAction.cpp", "ReviveFromCorpseAction.cpp", "RandomPlayerbotMgr.cpp", "PlayerbotFactory.cpp"}))]
-          assert len(chosen) == 17 and {pathlib.Path(x["file"]).name for x in chosen} == names, "Expected exactly seventeen integration compile commands"
+          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "PlayerStorage.cpp", "DatabaseWorkerPool.cpp", "Mail.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "Player.cpp", "PlayerScript.cpp", "IndividualProgressionPlayer.cpp", "dynamicxp.cpp", "individual_xp.cpp", "ABPlayerScript.cpp", "AcceptResurrectAction.cpp", "ReviveFromCorpseAction.cpp", "RandomPlayerbotMgr.cpp", "PlayerbotFactory.cpp", "MultiBotBridge.cpp", "CharacterServices.cpp"}
+          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("mod-challenge-modes" in x["file"] or x["file"].endswith("/Entities/Player/PlayerStorage.cpp") or x["file"].endswith("/Database/DatabaseWorkerPool.cpp") or x["file"].endswith("/Mails/Mail.cpp") or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Entities/Player/Player.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp") or x["file"].endswith("/mod-individual-progression/src/IndividualProgressionPlayer.cpp") or x["file"].endswith("/mod-dynamic-xp/src/dynamicxp.cpp") or x["file"].endswith("/mod-individual-xp/src/individual_xp.cpp") or x["file"].endswith("/mod-autobalance/src/ABPlayerScript.cpp") or ("/mod-playerbots/" in x["file"] and pathlib.Path(x["file"]).name in {"AcceptResurrectAction.cpp", "ReviveFromCorpseAction.cpp", "RandomPlayerbotMgr.cpp", "PlayerbotFactory.cpp"}) or x["file"].endswith("/mod-multibot-bridge/src/MultiBotBridge.cpp") or x["file"].endswith("/mod-character-services/src/CharacterServices.cpp"))]
+          assert len(chosen) == 19 and {pathlib.Path(x["file"]).name for x in chosen} == names, "Expected exactly nineteen integration compile commands"
           for x in chosen:
               name = pathlib.Path(x["file"]).name
               args = list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
