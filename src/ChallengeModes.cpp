@@ -482,6 +482,9 @@ void ApplySnapshotMaintenancePolicy(Player* player, NaxxChallenge::StoredRun con
         blocked |= state.status == NaxxChallenge::RuleStatus::Active ||
             (slot == SETTING_HARDCORE && state.status == NaxxChallenge::RuleStatus::Failed);
     player->SetAutomatedMaintenanceBlocked(blocked);
+    auto const pricing = run.lifecycle.find(SETTING_COST_OF_LIVING);
+    player->SetNativeNpcServicePricingRequired(pricing != run.lifecycle.end() &&
+        pricing->second.status == NaxxChallenge::RuleStatus::Active);
 }
 
 void MirrorSnapshot(Player* player, NaxxChallenge::StoredRun const& run)
@@ -1123,7 +1126,7 @@ public:
         ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
     }
 
-    bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* /*trainer*/, uint32 trainerType,
+    bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* trainer, uint32 trainerType,
         uint32 spellId, int32& cost) override
     {
         using namespace NaxxChallenge::CostOfLiving;
@@ -1133,6 +1136,10 @@ public:
         if (!params->costOfLiving || cost < 0)
             return false;
         if (!cost)
+            return true;
+        // Existing approved fixed-price Tauren cultural rite, not generic
+        // class/riding training. Preserve the Naxxramas Core offer contract.
+        if (spellId == 90068 && trainer && trainer->GetEntry() == 3690)
             return true;
 
         TrainerKind kind = TrainerKind::Unknown;

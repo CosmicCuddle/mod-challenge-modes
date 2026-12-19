@@ -1,0 +1,164 @@
+diff --git a/src/Ai/Base/Actions/TrainerAction.cpp b/src/Ai/Base/Actions/TrainerAction.cpp
+--- a/src/Ai/Base/Actions/TrainerAction.cpp
++++ b/src/Ai/Base/Actions/TrainerAction.cpp
+@@ -158,7 +158,29 @@
+             continue;
+ 
+-        if (trainerSpell->SpellId == GreaterPlainsrunning)
+-        {
+-            if (!RiteOffer(bot, creature, trainerSpell))
++        if (bot->RequiresNativeNpcServicePricing())
++        {
++            if (trainerSpell->SpellId == GreaterPlainsrunning && !RiteOffer(bot, creature, trainerSpell))
++                continue;
++            uint32 cost = 0;
++            if (!trainer->QuotePayableSpell(creature, bot, trainerSpell->SpellId, cost))
++                continue;
++            std::ostringstream out;
++            out << chat->FormatSpell(spellInfo) << chat->formatMoney(cost);
++            if (learnSpells)
++            {
++                if (!bot->HasEnoughMoney(cost) || AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::spells) < cost)
++                    out << " - too expensive";
++                else
++                    out << (trainer->TryTeachQuotedSpell(creature, bot, trainerSpell->SpellId, cost) ?
++                        " - purchase accepted" : " - purchase refused");
++            }
++            totalCost += cost;
++            botAI->TellMaster(out);
++            continue;
++        }
++
++        if (trainerSpell->SpellId == GreaterPlainsrunning)
++        {
++            if (!RiteOffer(bot, creature, trainerSpell))
+                 continue;
+             std::ostringstream rite;
+@@ -229,6 +251,11 @@
+ }
+ 
+-bool MaintenanceAction::Execute(Event /*event*/)
+-{
++bool MaintenanceAction::Execute(Event /*event*/)
++{
++    if (bot->RequiresNativeNpcServicePricing())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
+     if (!sPlayerbotAIConfig.MaintenanceCommand)
+     {
+@@ -353,6 +380,11 @@
+ }
+ 
+-bool BisGearAction::Execute(Event event)
+-{
++bool BisGearAction::Execute(Event event)
++{
++    if (bot->RequiresNativeNpcServicePricing())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
+     if (!sPlayerbotAIConfig.AutoGearBisCommand)
+     {
+@@ -610,6 +642,11 @@
+ }
+ 
+-bool AutoGearAction::Execute(Event event)
+-{
++bool AutoGearAction::Execute(Event event)
++{
++    if (bot->RequiresNativeNpcServicePricing())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
+     if (!sPlayerbotAIConfig.AutoGearCommand)
+     {
+diff --git a/src/Ai/Base/Actions/BuyAction.cpp b/src/Ai/Base/Actions/BuyAction.cpp
+--- a/src/Ai/Base/Actions/BuyAction.cpp
++++ b/src/Ai/Base/Actions/BuyAction.cpp
+@@ -12,5 +12,6 @@
+ #include "ItemUsageValue.h"
+ #include "ItemVisitors.h"
+-#include "Playerbots.h"
++#include "Playerbots.h"
++#include "ScriptMgr.h"
+ #include "StatsWeightCalculator.h"
+ 
+@@ -138,6 +139,15 @@
+                         break;
+ 
+-                    uint32 price = proto->BuyPrice;
+-                    price = uint32(floor(price * bot->GetReputationPriceDiscount(pCreature)));
++                    uint32 price = proto->BuyPrice;
++                    price = uint32(floor(price * bot->GetReputationPriceDiscount(pCreature)));
++                    if (bot->RequiresNativeNpcServicePricing())
++                    {
++                        price = tItem->IsGoldRequired(proto) ? price : 0;
++                        bool quoted = false;
++                        if (!sScriptMgr->OnPlayerFinalVendorPrice(bot, pCreature, proto, tItem->ExtendedCost, price, quoted))
++                            break;
++                        if (!bot->HasEnoughMoney(price))
++                            break;
++                    }
+ 
+                     NeedMoneyFor needMoneyFor = NeedMoneyFor::none;
+@@ -263,12 +273,13 @@
+             continue;
+ 
+-        uint32 botMoney = bot->GetMoney();
+-        if (botAI->HasCheat(BotCheatMask::gold))
+-            bot->SetMoney(10000000);
+-
+-        bot->BuyItemFromVendorSlot(vendorguid, slot, itemId, 1, NULL_BAG, NULL_SLOT);
+-
+-        if (botAI->HasCheat(BotCheatMask::gold))
+-            bot->SetMoney(botMoney);
++        uint32 botMoney = bot->GetMoney();
++        bool const goldCheat = !bot->RequiresNativeNpcServicePricing() && botAI->HasCheat(BotCheatMask::gold);
++        if (goldCheat)
++            bot->SetMoney(10000000);
++
++        bot->BuyItemFromVendorSlot(vendorguid, slot, itemId, 1, NULL_BAG, NULL_SLOT);
++
++        if (goldCheat)
++            bot->SetMoney(botMoney);
+ 
+         uint32 newCount = bot->GetItemCount(itemId, false);
+diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/RepairAllAction.cpp
+--- a/src/Ai/Base/Actions/RepairAllAction.cpp
++++ b/src/Ai/Base/Actions/RepairAllAction.cpp
+@@ -25,9 +25,11 @@
+         float discountMod = bot->GetReputationPriceDiscount(unit);
+ 
+-        uint32 botMoney = bot->GetMoney();
+-        if (botAI->HasCheat(BotCheatMask::gold))
+-        {
+-            bot->SetMoney(10000000);
+-        }
++        uint32 botMoney = bot->GetMoney();
++        bool const nativePricing = bot->RequiresNativeNpcServicePricing();
++        bool const goldCheat = !nativePricing && botAI->HasCheat(BotCheatMask::gold);
++        if (goldCheat)
++        {
++            bot->SetMoney(10000000);
++        }
+ 
+         // Repair weapons first.
+@@ -38,8 +40,10 @@
+         totalCost += bot->DurabilityRepairAll(true, discountMod, false);
+ 
+-        if (botAI->HasCheat(BotCheatMask::gold))
+-        {
+-            bot->SetMoney(botMoney);
+-        }
++        if (goldCheat)
++        {
++            bot->SetMoney(botMoney);
++        }
++        else if (nativePricing)
++            totalCost = botMoney > bot->GetMoney() ? botMoney - bot->GetMoney() : 0;
+ 
+         if (totalCost > 0)

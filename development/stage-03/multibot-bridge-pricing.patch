@@ -1,0 +1,106 @@
+diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
+--- a/src/MultiBotBridge.cpp
++++ b/src/MultiBotBridge.cpp
+@@ -5154,6 +5154,13 @@
+         TrainerSpellEntryData entry;
+         entry.spellId = trainerSpell->SpellId;
+-        entry.cost = static_cast<uint32>(floor(trainerSpell->MoneyCost * reputationDiscount));
+-        entry.canAfford = hasGoldCheat || freeMoney >= entry.cost;
++        entry.cost = static_cast<uint32>(floor(trainerSpell->MoneyCost * reputationDiscount));
++        if (bot->RequiresNativeNpcServicePricing())
++        {
++            if (!trainer->QuotePayableSpell(trainerCreature, bot, entry.spellId, entry.cost))
++                continue;
++            entry.canAfford = bot->HasEnoughMoney(entry.cost) && freeMoney >= entry.cost;
++        }
++        else
++            entry.canAfford = hasGoldCheat || freeMoney >= entry.cost;
+         entries.push_back(entry);
+     }
+@@ -5233,13 +5240,29 @@
+ }
+ 
+-bool LearnTrainerSpell(Player* bot, SpellInfo const* spellInfo, uint32 cost, std::string& reason)
+-{
+-    if (!bot || !spellInfo)
+-    {
+-        reason = "NO_SPELL";
+-        return false;
+-    }
+-
+-    if (!BotHasGoldCheat(bot))
++bool LearnTrainerSpell(Player* bot, Creature* trainerCreature, Trainer::Trainer* trainer, SpellInfo const* spellInfo, uint32 cost, std::string& reason)
++{
++    if (!bot || !spellInfo)
++    {
++        reason = "NO_SPELL";
++        return false;
++    }
++
++    if (bot->RequiresNativeNpcServicePricing())
++    {
++        if (!bot->HasEnoughMoney(cost) || GetBotTrainerFreeMoney(bot) < cost)
++        {
++            reason = "TOO_EXPENSIVE";
++            return false;
++        }
++        if (!trainer || !trainer->TryTeachQuotedSpell(trainerCreature, bot, spellInfo->Id, cost))
++        {
++            reason = "PURCHASE_REFUSED";
++            return false;
++        }
++        reason = "OK";
++        return true;
++    }
++
++    if (!BotHasGoldCheat(bot))
+     {
+         if (GetBotTrainerFreeMoney(bot) < cost)
+@@ -5339,7 +5362,7 @@
+             {
+                 SpellInfo const* const spellInfo = sSpellMgr->GetSpellInfo(entry.spellId);
+-                std::string learnReason;
+-                if (LearnTrainerSpell(bot, spellInfo, entry.cost, learnReason))
+-                {
++                std::string learnReason;
++                if (LearnTrainerSpell(bot, trainerCreature, trainer, spellInfo, entry.cost, learnReason))
++                {
+                     ++learnedCount;
+                     ++learnedThisPass;
+@@ -5364,7 +5387,7 @@
+ 
+             SpellInfo const* const spellInfo = sSpellMgr->GetSpellInfo(entry.spellId);
+-            std::string learnReason;
+-            if (LearnTrainerSpell(bot, spellInfo, entry.cost, learnReason))
+-            {
++            std::string learnReason;
++            if (LearnTrainerSpell(bot, trainerCreature, trainer, spellInfo, entry.cost, learnReason))
++            {
+                 ++learnedCount;
+                 spent += entry.cost;
+@@ -6864,6 +6887,23 @@
+     for (uint32 i = 0; i < desired; ++i)
+     {
+-        uint32 const price = uint32(std::floor(proto->BuyPrice * bot->GetReputationPriceDiscount(vendor)));
+-        if (price > 0 && bot->GetMoney() < price)
++        uint32 price = uint32(std::floor(proto->BuyPrice * bot->GetReputationPriceDiscount(vendor)));
++        if (bot->RequiresNativeNpcServicePricing())
++        {
++            auto const* items = vendor->GetVendorItems();
++            auto const* offer = items ? items->GetItem(vendorSlot) : nullptr;
++            if (!offer || offer->item != itemId || offer->ExtendedCost != vendorExtendedCost)
++            {
++                reason = "VENDOR_CHANGED";
++                break;
++            }
++            price = offer->IsGoldRequired(proto) ? price : 0;
++            bool quoted = false;
++            if (!sScriptMgr->OnPlayerFinalVendorPrice(bot, vendor, proto, offer->ExtendedCost, price, quoted))
++            {
++                reason = "PURCHASE_REFUSED";
++                break;
++            }
++        }
++        if (price > 0 && bot->GetMoney() < price)
+         {
+             reason = "NOT_ENOUGH_MONEY";
