@@ -17,6 +17,24 @@ int main()
             CHECK(CanAdd(Bit(a.slot), b.slot) == expected);
         }
 
+    // Exhaustive combinations of the eight existing rule IDs.
+    for (RuleMask mask = 0; mask <= KnownRulesMask(); ++mask)
+    {
+        std::vector<RuleSnapshot> entries;
+        bool expected = mask != 0;
+        for (auto const& rule : Rules)
+            if (mask & Bit(rule.slot))
+            {
+                entries.push_back({rule.slot, rule.handlerVersion, {}});
+                if (rule.conflicts & mask)
+                    expected = false;
+            }
+        CHECK(ValidSelection(mask) == expected);
+        CHECK(RunSnapshot::Create(entries).has_value() == expected);
+    }
+    CHECK(!ValidSelection(1u << 8));
+    CHECK(!ValidSelection(Bit(SETTING_SLOW_XP_GAIN) | (1u << 31)));
+
     RuleParameters parameters;
     parameters.xpMultiplier = 0.5f;
     parameters.disableLevel = 60;
