@@ -68,6 +68,7 @@ struct StoredRuleState
 {
     RuleStatus status;
     std::uint64_t endedAt;
+    std::optional<std::uint8_t> deathLevel = std::nullopt;
 };
 
 struct StoredRun
@@ -91,11 +92,12 @@ inline LoadResult LoadRun(std::uint32_t guid)
     auto result = CharacterDatabase.Query(
         "SELECT h.schema_version,h.activated_at,r.rule_id,r.handler_version,"
         "r.xp_multiplier_bits,r.disable_level,r.item_reward_amount,r.status,r.ended_at,"
-        "m.level,m.reward_kind,m.reward_value "
+        "m.level,m.reward_kind,m.reward_value,d.death_level,d.died_at "
         "FROM (SELECT {} AS guid) requested "
         "LEFT JOIN naxx_challenge_run h ON h.guid=requested.guid "
         "LEFT JOIN naxx_challenge_rule r ON r.guid=h.guid "
-        "LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id", guid);
+        "LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id "
+        "LEFT JOIN naxx_challenge_hardcore_death d ON d.guid=r.guid AND d.rule_id=r.rule_id", guid);
     if (!result)
         return {};
 
@@ -139,6 +141,18 @@ inline LoadResult LoadRun(std::uint32_t guid)
             (ruleStatus != RuleStatus::Active && (f[8].IsNull() || endedAt < activatedAt)))
             return invalid();
 
+        std::optional<std::uint8_t> deathLevel;
+        if (!f[12].IsNull() || !f[13].IsNull())
+        {
+            if (rule->slot != SETTING_HARDCORE || ruleStatus != RuleStatus::Failed ||
+                f[12].IsNull() || f[13].IsNull() || !f[12].Get<std::uint8_t>() ||
+                f[13].Get<std::uint64_t>() != endedAt)
+                return invalid();
+            deathLevel = f[12].Get<std::uint8_t>();
+        }
+        if (rule->slot == SETTING_HARDCORE && ruleStatus == RuleStatus::Failed && !deathLevel)
+            return invalid(); // No recovery or revival based on an unknown death level.
+
         auto [it, fresh] = entries.try_emplace(rule->slot, RuleSnapshot{rule->slot, version, {}});
         auto& p = it->second.parameters;
         if (fresh)
@@ -146,13 +160,14 @@ inline LoadResult LoadRun(std::uint32_t guid)
             p.xpMultiplier = std::bit_cast<float>(bits);
             p.disableLevel = disableLevel;
             p.itemRewardAmount = itemCount;
-            lifecycle.emplace(rule->slot, StoredRuleState{ruleStatus, endedAt});
+            lifecycle.emplace(rule->slot, StoredRuleState{ruleStatus, endedAt, deathLevel});
         }
         else if (it->second.handlerVersion != version ||
             std::bit_cast<std::uint32_t>(p.xpMultiplier) != bits ||
             p.disableLevel != disableLevel || p.itemRewardAmount != itemCount ||
             lifecycle.at(rule->slot).status != ruleStatus ||
-            lifecycle.at(rule->slot).endedAt != endedAt)
+            lifecycle.at(rule->slot).endedAt != endedAt ||
+            lifecycle.at(rule->slot).deathLevel != deathLevel)
             return invalid();
 
         if (f[9].IsNull())
