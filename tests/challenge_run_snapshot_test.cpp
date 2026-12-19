@@ -1,0 +1,104 @@
+#include "ChallengeRunSnapshot.h"
+#include "ChallengeXPPolicy.h"
+#include <limits>
+#include <iostream>
+
+using namespace NaxxChallenge;
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "FAIL line " << __LINE__ << ": " << #expr << '\n'; return 1; } } while (false)
+
+int main()
+{
+    // Existing slots and all pairwise compatibility checks.
+    for (auto const& a : Rules)
+        for (auto const& b : Rules)
+        {
+            auto expected = a.slot == b.slot ? AddResult::Duplicate :
+                ((a.conflicts & Bit(b.slot)) ? AddResult::Conflict : AddResult::Allowed);
+            CHECK(CanAdd(Bit(a.slot), b.slot) == expected);
+        }
+
+    // Exhaustive combinations of the eight existing rule IDs.
+    for (RuleMask mask = 0; mask <= KnownRulesMask(); ++mask)
+    {
+        std::vector<RuleSnapshot> entries;
+        bool expected = mask != 0;
+        for (auto const& rule : Rules)
+            if (mask & Bit(rule.slot))
+            {
+                entries.push_back({rule.slot, rule.handlerVersion, {}});
+                if (rule.conflicts & mask)
+                    expected = false;
+            }
+        CHECK(ValidSelection(mask) == expected);
+        CHECK(RunSnapshot::Create(entries).has_value() == expected);
+    }
+    CHECK(!ValidSelection(1u << 8));
+    CHECK(!ValidSelection(Bit(SETTING_SLOW_XP_GAIN) | (1u << 31)));
+
+    RuleParameters parameters;
+    parameters.xpMultiplier = 0.5f;
+    parameters.disableLevel = 60;
+    parameters.itemRewardAmount = 2;
+    parameters.items.emplace(60, 1234);
+    RuleSnapshot slow{SETTING_SLOW_XP_GAIN, 1, parameters};
+    RuleSnapshot hardcore{SETTING_HARDCORE, 1, {}};
+    auto snapshot = RunSnapshot::Create({slow, hardcore});
+    CHECK(snapshot.has_value());
+    CHECK(snapshot->Entries().size() == 2);
+    CHECK(snapshot->Entries()[0].slot == SETTING_HARDCORE);
+    CHECK(snapshot->Selected() == (Bit(SETTING_HARDCORE) | Bit(SETTING_SLOW_XP_GAIN)));
+    slow.parameters.xpMultiplier = 2.0f;
+    slow.parameters.disableLevel = 70;
+    slow.parameters.items[60] = 5678;
+    auto const* captured = snapshot->Find(SETTING_SLOW_XP_GAIN);
+    CHECK(captured && captured->parameters.xpMultiplier == 0.5f);
+    CHECK(captured->parameters.disableLevel == 60);
+    CHECK(captured->parameters.items.at(60) == 1234);
+    CHECK(captured->parameters.itemRewardAmount == 2);
+    CHECK(snapshot->Find(SETTING_IRON_MAN) == nullptr);
+
+    CHECK(!RunSnapshot::Create({}));
+    CHECK(!RunSnapshot::Create({hardcore, hardcore}));
+    CHECK(!RunSnapshot::Create({hardcore, {SETTING_SEMI_HARDCORE, 1, {}}}));
+    CHECK(!RunSnapshot::Create({slow, {SETTING_VERY_SLOW_XP_GAIN, 1, {}}}));
+    CHECK(!RunSnapshot::Create({{SETTING_SELF_CRAFTED, 1, {}}, {SETTING_IRON_MAN, 1, {}}}));
+    CHECK(!RunSnapshot::Create({{HARDCORE_DEAD, 1, {}}}));
+    CHECK(!RunSnapshot::Create({{SETTING_HARDCORE, 999, {}}}));
+    slow.parameters.xpMultiplier = -1;
+    CHECK(!RunSnapshot::Create({slow}));
+    slow.parameters.xpMultiplier = std::numeric_limits<float>::infinity();
+    CHECK(!RunSnapshot::Create({slow}));
+    slow.parameters.xpMultiplier = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!RunSnapshot::Create({slow}));
+    RuleParameters half; half.xpMultiplier = 0.5f;
+    RuleParameters quarter; quarter.xpMultiplier = 0.25f;
+    auto composed = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN, 1, half}, {SETTING_QUEST_XP_ONLY, 1, {}}});
+    CHECK(composed);
+    auto mask = composed->Selected();
+    CHECK(GuardPersonalXP(mask, "IndividualXP", 100, 1000) == 100);
+    CHECK(GuardPersonalXP(mask, "IndividualXP", 100, 40) == 40);
+    CHECK(GuardPersonalXP(mask, "IndividualXP", 0, 1000) == 0);
+    CHECK(GuardPersonalXP(mask, "spp_dynamic_xp_rate", 100, 300) == 300);
+    CHECK(GuardPersonalXP(mask, "AutoBalance_PlayerScript", 300, 450) == 450);
+    CHECK(GuardPersonalXP(0, "IndividualXP", 100, 1000) == 1000);
+    // Dynamic x3, AutoBalance x1.5, personal x10 (clamped) then Slow x0.5.
+    auto ordinary = GuardPersonalXP(mask, "IndividualXP", 450, 4500);
+    CHECK(FinalChallengeXP(*composed, mask, ordinary, true) == 225);
+    // Same result if the personal modifier runs before the server modifiers.
+    ordinary = GuardPersonalXP(mask, "IndividualXP", 100, 1000) * 3 * 3 / 2;
+    CHECK(FinalChallengeXP(*composed, mask, ordinary, true) == 225);
+    CHECK(FinalChallengeXP(*composed, mask, 40, true) == 20);
+    CHECK(FinalChallengeXP(*composed, mask, 0, true) == 0);
+    CHECK(FinalChallengeXP(*composed, mask, 1000, false) == 0);
+    CHECK(FinalChallengeXP(*composed, Bit(SETTING_SLOW_XP_GAIN), 100, false) == 50);
+    CHECK(FinalChallengeXP(*composed, 0, 1000, true) == 1000);
+    auto verySlow = RunSnapshot::Create({{SETTING_VERY_SLOW_XP_GAIN, 1, quarter}});
+    CHECK(verySlow && FinalChallengeXP(*verySlow, verySlow->Selected(), 100, true) == 25);
+    RuleParameters bonus; bonus.xpMultiplier = 2.0f;
+    auto bonusCombo = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN, 1, half}, {SETTING_HARDCORE, 1, bonus}});
+    CHECK(bonusCombo && FinalChallengeXP(*bonusCombo, bonusCombo->Selected(), 100, true) == 50);
+    auto bonusOnly = RunSnapshot::Create({{SETTING_HARDCORE, 1, bonus}});
+    CHECK(bonusOnly && FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), 100, true) == 200);
+    CHECK(FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), std::numeric_limits<std::uint32_t>::max(), true) == std::numeric_limits<std::uint32_t>::max());
+    std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";
+}

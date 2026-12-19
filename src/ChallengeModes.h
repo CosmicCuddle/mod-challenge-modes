@@ -15,18 +15,8 @@
 #include <map>
 
 
-enum ChallengeModeSettings
-{
-    SETTING_HARDCORE           = 0,
-    SETTING_SEMI_HARDCORE      = 1,
-    SETTING_SELF_CRAFTED       = 2,
-    SETTING_ITEM_QUALITY_LEVEL = 3,
-    SETTING_SLOW_XP_GAIN       = 4,
-    SETTING_VERY_SLOW_XP_GAIN  = 5,
-    SETTING_QUEST_XP_ONLY      = 6,
-    SETTING_IRON_MAN           = 7,
-    HARDCORE_DEAD              = 8
-};
+#include "ChallengeRuleRegistry.h"
+#include "ChallengeRunSnapshot.h"
 
 enum AllowedProfessions
 {
@@ -90,6 +80,7 @@ public:
             };
 
     [[nodiscard]] bool enabled() const { return challengesEnabled; }
+    [[nodiscard]] std::optional<NaxxChallenge::RunSnapshot> captureRunSnapshot(NaxxChallenge::RuleMask selected) const;
     [[nodiscard]] bool challengeEnabled(ChallengeModeSettings setting) const;
     [[nodiscard]] uint32 getDisableLevel(ChallengeModeSettings setting) const;
     [[nodiscard]] float getXpBonusForChallenge(ChallengeModeSettings setting) const;
