@@ -9,7 +9,8 @@ characters without permission, run make install, or merge stable branches.
   SHA-256: `1c693736b771fb481fde2ebdfb5b6bf730b01388bffdf1c3cc32f2f67e86ff90`.
   Binary was not retained as an artifact.
 - [x] Repeat link and CLI smoke checks passed (run 50487801365, core 2630a2c0767e66ff5a991a1ab292748fb4733bb2, workflow 752ffd4ac5c5deda479a5ce13a8154d98631dfe2). SHA-256: `e95accccc160033ace171a01015cd1e75aa3ecd1ff5bc4f9027c70e1aff2a487`.
-- [ ] Disposable realm startup workflow prepared (7499b5b1fcae80499df1aea67e0cbf166afe7e5b). Pinned v20.0 public client-derived data with checksum; fresh local auth/world/characters/Playerbots schemas, limited ephemeral account. Startup and clean shutdown must be observed; this does not exercise client gameplay.
+- [x] Disposable realm fresh import and actual worldserver/Challenge Modes readiness observed in run 50499582324, job 155819716321. v20.0 client data verified, Individual XP normalized locale SQL imported successfully, all 10 English messages and 20 Spanish translations verified. World Initialized in 36 seconds; both readiness markers present in post-shutdown console logs. Playerbots created 50 synthetic AddClass accounts/500 characters; no live data.
+- [ ] Automated startup observation and verified exit status rerun after harness buffering correction (7f0ff9a18125c03d122b48c30c9fe8aeceedca25; workflow e8220d8b0456da9fa067186efebf5d43e6e182c1). Previous run timed out and reported failure despite actual readiness, then logged orderly database pool closure; do not mark automated startup gate passed until rerun succeeds. No client gameplay tested.
 - [ ] Stage 2 supplemental schema applied only to disposable characters; record backup and restore procedure.
 - [ ] Record config, character GUID, scenario, expected/observed outcome, server log and DB before/after. Never publish credentials.
 
