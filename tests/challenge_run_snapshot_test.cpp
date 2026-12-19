@@ -57,19 +57,30 @@ int main()
     auto composed = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN, 1, half}, {SETTING_QUEST_XP_ONLY, 1, {}}});
     CHECK(composed);
     auto mask = composed->Selected();
-    CHECK(FinalChallengeXP(*composed, mask, 100, 1000, true) == 50);
-    CHECK(FinalChallengeXP(*composed, mask, 100, 40, true) == 20);
-    CHECK(FinalChallengeXP(*composed, mask, 100, 0, true) == 0);
-    CHECK(FinalChallengeXP(*composed, mask, 100, 1000, false) == 0);
-    CHECK(FinalChallengeXP(*composed, Bit(SETTING_SLOW_XP_GAIN), 100, 100, false) == 50);
-    CHECK(FinalChallengeXP(*composed, 0, 100, 1000, true) == 1000);
+    CHECK(GuardPersonalXP(mask, "IndividualXP", 100, 1000) == 100);
+    CHECK(GuardPersonalXP(mask, "IndividualXP", 100, 40) == 40);
+    CHECK(GuardPersonalXP(mask, "IndividualXP", 0, 1000) == 0);
+    CHECK(GuardPersonalXP(mask, "spp_dynamic_xp_rate", 100, 300) == 300);
+    CHECK(GuardPersonalXP(mask, "AutoBalance_PlayerScript", 300, 450) == 450);
+    CHECK(GuardPersonalXP(0, "IndividualXP", 100, 1000) == 1000);
+    // Dynamic x3, AutoBalance x1.5, personal x10 (clamped) then Slow x0.5.
+    auto ordinary = GuardPersonalXP(mask, "IndividualXP", 450, 4500);
+    CHECK(FinalChallengeXP(*composed, mask, ordinary, true) == 225);
+    // Same result if the personal modifier runs before the server modifiers.
+    ordinary = GuardPersonalXP(mask, "IndividualXP", 100, 1000) * 3 * 3 / 2;
+    CHECK(FinalChallengeXP(*composed, mask, ordinary, true) == 225);
+    CHECK(FinalChallengeXP(*composed, mask, 40, true) == 20);
+    CHECK(FinalChallengeXP(*composed, mask, 0, true) == 0);
+    CHECK(FinalChallengeXP(*composed, mask, 1000, false) == 0);
+    CHECK(FinalChallengeXP(*composed, Bit(SETTING_SLOW_XP_GAIN), 100, false) == 50);
+    CHECK(FinalChallengeXP(*composed, 0, 1000, true) == 1000);
     auto verySlow = RunSnapshot::Create({{SETTING_VERY_SLOW_XP_GAIN, 1, quarter}});
-    CHECK(verySlow && FinalChallengeXP(*verySlow, verySlow->Selected(), 100, 1000, true) == 25);
+    CHECK(verySlow && FinalChallengeXP(*verySlow, verySlow->Selected(), 100, true) == 25);
     RuleParameters bonus; bonus.xpMultiplier = 2.0f;
     auto bonusCombo = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN, 1, half}, {SETTING_HARDCORE, 1, bonus}});
-    CHECK(bonusCombo && FinalChallengeXP(*bonusCombo, bonusCombo->Selected(), 100, 100, true) == 50);
+    CHECK(bonusCombo && FinalChallengeXP(*bonusCombo, bonusCombo->Selected(), 100, true) == 50);
     auto bonusOnly = RunSnapshot::Create({{SETTING_HARDCORE, 1, bonus}});
-    CHECK(bonusOnly && FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), 100, 100, true) == 200);
-    CHECK(FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), 100, std::numeric_limits<std::uint32_t>::max(), true) == std::numeric_limits<std::uint32_t>::max());
+    CHECK(bonusOnly && FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), 100, true) == 200);
+    CHECK(FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), std::numeric_limits<std::uint32_t>::max(), true) == std::numeric_limits<std::uint32_t>::max());
     std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";
 }
