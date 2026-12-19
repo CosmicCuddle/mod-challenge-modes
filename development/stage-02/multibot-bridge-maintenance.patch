@@ -1,0 +1,16 @@
+diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
+--- a/src/MultiBotBridge.cpp
++++ b/src/MultiBotBridge.cpp
+@@ -16336,6 +16336,12 @@ bool ApplyMaintenanceToBot(Player* bot, PlayerbotAI* botAI, std::string& reason)
+         return false;
+     }
+ 
++    if (bot->IsAutomatedMaintenanceBlocked())
++    {
++        reason = "CHALLENGE_RESTRICTED";
++        return false;
++    }
++
+     if (!PLAYERBOT_CONFIG(MaintenanceCommand, maintenanceCommand))
+     {
+         reason = "DISABLED";
