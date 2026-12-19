@@ -6,12 +6,21 @@
 
 namespace NaxxChallenge
 {
-// Isolated candidate policy, not a published rate configuration.
-// A slow-mode ceiling is measured against the amount entering ordinary
-// module hooks; positive rate modifiers cannot defeat that ceiling.
-// Other frozen multipliers compose once; ordinary zero is irrevocable.
+// Pinned Individual XP script identity; server-wide modifiers remain in
+// original order. This policy is isolated pending owner balance approval.
+inline std::uint32_t GuardPersonalXP(RuleMask active, std::string_view modifier,
+    std::uint32_t before, std::uint32_t after)
+{
+    if (modifier == "IndividualXP" &&
+        (active & (Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN))))
+        return std::min(before, after);
+    return after;
+}
+
+// Apply frozen rules once to the already-modified amount. Lower personal
+// rates, Dynamic XP, AutoBalance and ordinary zero remain respected.
 inline std::uint32_t FinalChallengeXP(RunSnapshot const& snapshot, RuleMask active,
-    std::uint32_t base, std::uint32_t ordinary, bool questSource)
+    std::uint32_t ordinary, bool questSource)
 {
     if (!ordinary || ((active & Bit(SETTING_QUEST_XP_ONLY)) && !questSource))
         return 0;
@@ -29,11 +38,11 @@ inline std::uint32_t FinalChallengeXP(RunSnapshot const& snapshot, RuleMask acti
             slowCeiling = std::min(1.0, static_cast<double>(entry.parameters.xpMultiplier));
         }
     }
-    double scaled = static_cast<double>(ordinary) * factor;
     if (hasSlow)
-        scaled = std::min(scaled, static_cast<double>(base) * slowCeiling);
-    return static_cast<std::uint32_t>(std::min(scaled,
+        factor = std::min(factor, slowCeiling);
+    return static_cast<std::uint32_t>(std::min(static_cast<double>(ordinary) * factor,
         static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
 }
+
 }
 #endif
