@@ -1,0 +1,134 @@
+name: Challenge Modes disposable realm startup
+on:
+  push:
+    branches:
+      - naxxramas/stage-02-composable
+    paths:
+      - '.github/workflows/naxxramas-realm-startup.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - name: Checkout exact core
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: 2630a2c0767e66ff5a991a1ab292748fb4733bb2
+          path: core
+          persist-credentials: false
+      - name: Checkout exact Playerbots
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-playerbots
+          ref: 346243e842e1d32147af2050cfd624ea7c0bfdc6
+          path: core/modules/mod-playerbots
+          persist-credentials: false
+      - name: Checkout exact Individual Progression candidate
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-individual-progression
+          ref: b7403970e618c8e1807e3b2dd54fcf8c6a88ed5a
+          path: core/modules/mod-individual-progression
+          persist-credentials: false
+      - name: Checkout exact Dynamic XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-dynamic-xp
+          ref: 06d5d370aa7d8d8644ed241f03a986e28195c2f4
+          path: core/modules/mod-dynamic-xp
+          persist-credentials: false
+      - name: Checkout exact Individual XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-individual-xp
+          ref: 503471f766bc4f21dca0aa05e6a9d3d40718a780
+          path: core/modules/mod-individual-xp
+          persist-credentials: false
+      - name: Checkout exact AutoBalance
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-autobalance
+          ref: 73d4ad3c379fbfc35c63b5b9b44fba1f7d9e213d
+          path: core/modules/mod-autobalance
+          persist-credentials: false
+      - name: Checkout exact MultiBot Bridge
+        uses: actions/checkout@v4
+        with:
+          repository: Wishmaster117/mod-multibot-bridge
+          ref: 9f0e8ba767c65f7959a615f70e61ec0980266780
+          path: core/modules/mod-multibot-bridge
+          persist-credentials: false
+      - name: Checkout installed Character Services
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-character-services
+          ref: f43bc2c98aa7a291b673158fd578be304607b5e1
+          path: core/modules/mod-character-services
+          persist-credentials: false
+      - name: Checkout challenge candidate
+        uses: actions/checkout@v4
+        with:
+          path: core/modules/mod-challenge-modes
+          persist-credentials: false
+      - name: Apply pinned Bridge compatibility patch in disposable checkout
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-02/multibot-bridge-maintenance.patch"
+          git -C core/modules/mod-multibot-bridge apply --check "$patchfile"
+          git -C core/modules/mod-multibot-bridge apply "$patchfile"
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake build-essential libboost-all-dev libbz2-dev libmysql++-dev libmysqlclient-dev libreadline-dev libssl-dev libncurses-dev libgoogle-perftools-dev zlib1g-dev
+      - name: Configure isolated full worldserver
+        run: |
+          df -h
+          free -h
+          cmake -S core -B full-build \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DCMAKE_CXX_FLAGS=-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 \
+            -DCONF_DIR="$PWD/isolated-realm/etc" \
+            -DAPPS_BUILD=all -DTOOLS_BUILD=db-only -DSCRIPTS=static -DMODULES=static \
+            -DBUILD_TESTING=OFF
+      - name: Compile and link isolated worldserver
+        run: |
+          cmake --build full-build --target worldserver dbimport --parallel 2
+      - name: Verify linked executable
+        run: |
+          mapfile -t files < <(find full-build -type f -name worldserver -executable)
+          test "${#files[@]}" -eq 1
+          file "${files[0]}"
+          sha256sum "${files[0]}"
+          echo 'PASS: isolated worldserver executable linked'
+          # CLI only: both options exit before loading configs or opening DBs.
+          timeout 30s "${files[0]}" --version
+          timeout 30s "${files[0]}" --help
+          echo 'PASS: isolated worldserver CLI smoke checks (not realm startup)'
+
+      - name: Acquire pinned client-derived data on disposable runner
+        run: |
+          mkdir -p isolated-realm/data
+          curl --fail --location --retry 3 --output isolated-realm/Data.zip https://github.com/wowgaming/client-data/releases/download/v20.0/Data.zip
+          echo 'a3d4df635ae6c2c8f08052c32a79e0f806955150ad36b014a823dd08a32a4610  isolated-realm/Data.zip' | sha256sum --check
+          unzip -q isolated-realm/Data.zip -d isolated-realm/data
+          rm isolated-realm/Data.zip
+          df -h
+      - name: Start disposable realm with fresh local schemas
+        run: |
+          sudo systemctl start mysql.service
+          python3 core/modules/mod-challenge-modes/development/stage-02/ci_realm_startup.py
+      - name: Diagnose isolated startup failure
+        if: failure()
+        run: |
+          for log in isolated-realm/logs/dbimport.stdout isolated-realm/logs/worldserver.stdout; do
+            if test -f "$log"; then
+              echo "=== $log ==="
+              tail -n 80 "$log"
+            fi
+          done
