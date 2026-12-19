@@ -1,0 +1,108 @@
+# Stage 3 — Client quote and confirmation decision package
+
+Owner: CosmicCuddle. Status: **proposal only**, no activation or gameplay approval.
+Source: exact core ddb82ca9262829202473ac5be7a343b7e289fafb, pricing audit and approved v1.4 handover.
+
+## Why an additional interface is necessary
+
+- Trainer list and vendor list carry monetary values, so existing native
+  packets can present the adjusted trainer spell or vendor bundle quote.
+- TaxiHandler.cpp SendTaxiMenu (SMSG_SHOWTAXINODES) carries a constant,
+  flightmaster GUID, source node and availability bitmask. No fare field.
+  Actual route is selected by CMSG_ACTIVATETAXI or CMSG_ACTIVATETAXIEXPRESS.
+  We cannot assume the stock client taxi map displays the adjusted charge.
+- NPCHandler.cpp HandleRepairItemOpcode reads NPC GUID, item GUID (zero
+  for all) and guild flag. Server calculates real repair costs from DBC,
+  effective discount, global rate and final hook; this request does not
+  carry the client's quote. Do not assume client repair tooltip agrees.
+- No addon or DBC change has been approved. Do not change shared DBC prices
+  or reputation to make one character's local display look correct.
+
+## Implemented backend, not a UI
+
+QuoteNpcTaxiRoute validates live NPC interaction, source, route nodes and
+  path existence; returns exact per-leg and total candidate through the
+  same final pricing resolver used by activation. No money or flight state
+  changed by the quote implementation itself.
+QuoteDurabilityRepair uses the same pricing resolver and inventory
+  enumeration as repair, checks funding and sums checked copper. Caller
+  must supply effective discount (including existing script adjustments)
+  and validate NPC; it does not execute legacy mutable interaction hooks.
+  Existing hooks require audit before treating repeated quote calls as
+  guaranteed side-effect free.
+Prices are conditional on current data and policy, not purchase promises.
+Both quote APIs are restricted to active native pricing; actual enrollment
+remains disabled.
+
+## Recommended owner decision — no mandatory addon
+
+Use an explicit, server-authoritative confirmation for affected manual
+  NPC flight and repair requests, not a silent surcharge. Show total
+  copper in gold/silver/copper plus the affected service; warn that the
+  stock interface may show an unmodified estimate. First selection
+  only obtains quote, no charge or service. Confirm through a supported
+  3.3.5a UI mechanism (candidate: gossip confirmation or repeat selection
+  with clear instructions; verify actual client UX before choosing).
+  Alternative: a dedicated optional addon may present the quote, but an
+  addon is not necessary if a server-side UI can meet acceptance.
+  Do not publish a new mandatory client requirement without approval.
+
+Confirmation candidate must bind character, service, interacting NPC,
+  route or item selection, funding type, effective price, relevant
+  durability/route state, and a short-lived one-use request. Revalidate
+  eligibility/interaction, current quote and funds before consuming;
+  changed state or price cancels and requests a fresh quote. No client
+  supplied copper is trusted. Cancel on logout, transfer, expiration,
+  changed service or NPC interaction loss. Never use a quote to override
+  Individual Progression or custom travel restrictions. Direct authorized
+  bot calls still require the native price/funds checks; decide how bot
+  command consent and display fit the final UI. Do not add public commands
+  or packet handlers until design accepted.
+
+## Remaining owner decisions (recommendations, not effective rules)
+
+1. Vendor quantities: use displayed effective BuyCount bundle price times
+   quantity for consistency with stock packet and bot quotes. Rare zero
+   per-bundle/positive aggregate mismatch: refuse that multi-bundle request
+   instead of making it free or charging an undisclosed total. Keep true
+   zero-cost offers free.
+2. Mixed currencies: scale only the existing positive copper component;
+   honor, arena points and token requirements untouched. Zero-copper
+   offers unchanged. Replace provisional mixed-cost refusal only once
+   approved and tested.
+3. Flights: use checked sum of individually discounted/scaled leg prices
+   as displayed total; keep scripted/quest transport excluded. Recommend
+   full route debit at confirmed departure (including instant travel)
+   only with a safe startup failure refund and persisted paid-route
+   marker preventing a second debit on resume. Decide whether remaining
+   unused legs are refunded on forced interruption; do not silently
+   change existing staged payment or add refund policy. Existing dormant
+   candidate preserves leg-by-leg payment and is not accepted for rollout.
+4. Repair-all: recommend quote complete eligible inventory cost and refuse
+   if insufficient funds rather than start a partial repair unexpectedly.
+   Preserve single-item repair and legitimate free non-NPC operations.
+   Need all-or-nothing or explicit accepted partial-repair policy,
+   accounting for actual failure/price changes. Guild-funded repair
+   remains prohibited per already approved decision.
+5. Category classification: riding skill grant takes priority, class
+   training otherwise class, profession evidence or tradeskill trainer
+   profession, verified learned mount item mount. Pet-only and
+   independently approved fixed-price Greater Plainsrunning rite excluded
+   pending owner confirmation; ambiguous or malformed metadata held for
+   review. Propose narrowly scoped administrator overrides keyed by
+   trainer NPC + spell or vendor NPC + item, with validated category,
+   explicit exception reason and revision; no silent reclassification
+   of an active run. Confirm whether to capture override revision in the
+   frozen profile or retain a versioned immutable classification table.
+   Do not introduce an unapproved migration/config contract.
+6. Draft name and rates: Cost of Living; riding 2.50x, mount 2.50x,
+   class 3.00x, profession 2.00x, vendor 1.50x, flight 2.00x, repair
+   2.00x. Values from v1.4; still require owner approval for publication.
+
+## Exit requirements
+
+Actual 3.3.5a UI quote/payment tests, interrupted/failed route semantics,
+  quote revalidation, ordinary nonparticipant regression, bot delegation
+  and true learning receipt, standard/custom catalogue and override
+  acceptance, all carried Stage 2 requirements. No activation or stable
+  merge before owner authorization. No Stage 4 progression.
