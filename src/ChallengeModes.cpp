@@ -4,6 +4,7 @@
 
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
+#include "ChallengeXPPolicy.h"
 #include "AchievementMgr.h"
 #include "Mail.h"
 #include "ObjectMgr.h"
@@ -997,6 +998,27 @@ public:
         player->CustomData.Set(SnapshotCacheKey, cache);
     }
 
+    void OnPlayerFinalXP(Player* player, uint32 baseAmount, uint32& amount, Unit* /*victim*/, uint8 xpSource) override
+    {
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run || !amount)
+            return;
+        auto const& run = *cache->loaded.run;
+        NaxxChallenge::RuleMask active = 0;
+        for (auto const& [slot, lifecycle] : run.lifecycle)
+            if (lifecycle.status == NaxxChallenge::RuleStatus::Active)
+                active |= NaxxChallenge::Bit(slot);
+        bool const quest = xpSource == XPSOURCE_QUEST || xpSource == XPSOURCE_QUEST_DF;
+        if ((active & NaxxChallenge::Bit(SETTING_QUEST_XP_ONLY)) && !quest && xpSource == XPSOURCE_KILL)
+        {
+            // Existing KillRewarder sees zero below, so award the pet once.
+            // If IP already zeroed XP and handled pet XP, this hook is not called.
+            if (Pet* pet = player->GetPet())
+                pet->GivePetXP(player->GetGroup() ? amount / 2 : amount);
+        }
+        amount = NaxxChallenge::FinalChallengeXP(run.snapshot, active, baseAmount, amount, quest);
+    }
+
     void OnPlayerCalculateTalentsPoints(Player const* player, uint32& points) override
     {
         if (auto const* cache = GetSnapshotCache(player))
@@ -1159,12 +1181,8 @@ public:
         {
             return;
         }
-        if (auto const* p = GetActiveSnapshotParameters(player, settingName))
-        {
-            double const scaled = static_cast<double>(amount) * p->xpMultiplier;
-            amount = static_cast<uint32>(std::min(scaled, static_cast<double>(std::numeric_limits<uint32>::max())));
-            return;
-        }
+        if (GetSnapshotCache(player))
+            return; // All snapshot XP is composed once in the final hook.
         amount *= sChallengeModes->getXpBonusForChallenge(settingName);
     }
 
@@ -1514,6 +1532,8 @@ public:
 
     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* victim, uint8 xpSource) override
     {
+        if (GetSnapshotCache(player))
+            return; // Final hook handles source filtering and pet XP.
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_QUEST_XP_ONLY, player))
         {
             return;
