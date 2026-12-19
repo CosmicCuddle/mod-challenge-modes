@@ -59,3 +59,17 @@ CREATE TABLE IF NOT EXISTS `naxx_challenge_reward_claim` (
     REFERENCES `naxx_challenge_milestone`
     (`guid`, `rule_id`, `level`, `reward_kind`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Death level is captured at the authoritative death event, never inferred
+-- from the character's later level. Recovery transitions belong to Stage 4.
+CREATE TABLE IF NOT EXISTS `naxx_challenge_hardcore_death` (
+  `guid` INT UNSIGNED NOT NULL,
+  `rule_id` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'hardcore',
+  `death_level` TINYINT UNSIGNED NOT NULL,
+  `died_at` BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (`guid`),
+  CONSTRAINT `naxx_hc_death_rule_fk` FOREIGN KEY (`guid`, `rule_id`)
+    REFERENCES `naxx_challenge_rule` (`guid`, `rule_id`),
+  CONSTRAINT `naxx_hc_death_valid` CHECK
+    (`rule_id` = 'hardcore' AND `death_level` > 0 AND `died_at` > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
