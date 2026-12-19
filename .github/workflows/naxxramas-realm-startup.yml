@@ -5,6 +5,7 @@ on:
       - naxxramas/stage-02-composable
     paths:
       - '.github/workflows/naxxramas-realm-startup.yml'
+      - 'development/stage-02/ci_realm_startup.py'
   workflow_dispatch:
 
 permissions:
