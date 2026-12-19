@@ -63,3 +63,27 @@ execute("INSERT INTO naxx_challenge_cost_override VALUES (104,0,2,2,101,201,4,'N
 execute("INSERT INTO naxx_challenge_cost_override VALUES (104,7,129,2,101,201,4,'Too many');", 3819)
 execute("INSERT INTO naxx_challenge_cost_override VALUES (104,7,2,2,101,201,4,'');", 3819)
 print("PASS: versioned override storage, scoped keys, rollback, protected rite and category constraints")
+
+# Recovery foundation: no service code calls this yet. Separate mysql
+# connections simulate durable visibility rather than an in-memory fence.
+attempt = """INSERT INTO naxx_challenge_payment_attempt
+(guid,service_kind,npc_guid,offer_id,quantity,copper,balance_before,prepared_at)
+VALUES (101,1,999,123,2,75,100,3200);"""
+execute("START TRANSACTION;" + attempt + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_payment_attempt;") == "0"
+execute("START TRANSACTION;" + attempt + "COMMIT;")
+assert execute("SELECT service_kind,npc_guid,offer_id,quantity,copper,balance_before,resolution,open_guid FROM naxx_challenge_payment_attempt WHERE guid=101;") == "1\t999\t123\t2\t75\t100\t0\t101"
+execute(attempt, 1062)
+execute(attempt.replace("101,1,999,123,2,75,100,3200", "101,2,999,123,2,75,100,3200"), 1062)
+execute(attempt.replace("101,1,999,123,2,75,100,3200", "103,1,999,123,2,75,100,3200"), 1452)
+execute(attempt.replace("101,1,999,123,2,75,100,3200", "104,1,999,123,2,101,100,3200"), 3819)
+execute("UPDATE naxx_challenge_payment_attempt SET resolution=1 WHERE guid=101;", 3819)
+execute("UPDATE naxx_challenge_payment_attempt SET resolution=1,resolved_at=3199,reviewer_guid=7,review_note='Verified' WHERE guid=101;", 3819)
+execute("UPDATE naxx_challenge_payment_attempt SET resolution=1,resolved_at=3300,reviewer_guid=7,review_note=' ' WHERE guid=101;", 3819)
+# Simulate a reviewed disposition only; this SQL is a disposable fixture,
+# not a production recovery command or proof of the underlying purchase.
+execute("UPDATE naxx_challenge_payment_attempt SET resolution=2,resolved_at=3300,reviewer_guid=7,review_note='Fixture evidence' WHERE guid=101 AND resolution=0;")
+execute(attempt)
+assert execute("SELECT resolution,COALESCE(open_guid,0) FROM naxx_challenge_payment_attempt WHERE guid=101 ORDER BY attempt_id;") == "2\t0\n0\t101"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_payment_attempt WHERE open_guid=101;") == "1"
+print("PASS: durable payment journal foundation, rollback, cross-service fence, reviewed disposition metadata and retained history")

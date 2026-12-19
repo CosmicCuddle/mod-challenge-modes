@@ -12,6 +12,59 @@
 
 namespace NaxxChallenge
 {
+// Journal foundation: not wired to service admission until durable save
+// ordering, receipts, writer ownership and recovery authority are reviewed.
+enum class PaymentService : uint8 { Vendor = 1, Trainer = 2, Flight = 3, Repair = 4 };
+enum class PaymentFenceState { Clear, Pending, Unknown };
+struct PaymentPreparation
+{
+    uint32 guid;
+    PaymentService service;
+    uint64 npcGuid;
+    uint32 offerId;
+    uint32 quantity;
+    uint32 copper;
+    uint32 balanceBefore;
+    uint64 preparedAt;
+
+    bool Valid() const
+    {
+        auto const kind = uint32(service);
+        return guid && kind >= 1 && kind <= 4 && npcGuid && quantity && preparedAt &&
+            (offerId || service == PaymentService::Repair) &&
+            copper <= balanceBefore && balanceBefore <= 2147483646u;
+    }
+};
+
+inline PaymentFenceState ReadPaymentFence(uint32 guid)
+{
+    if (!guid)
+        return PaymentFenceState::Unknown;
+    // COUNT yields a row even when no matching attempt exists. Never treat
+    // an empty/failed query as an absent journal entry.
+    auto result = CharacterDatabase.Query(
+        "SELECT COUNT(*) FROM naxx_challenge_payment_attempt WHERE open_guid={}", guid);
+    if (!result || result->Fetch()[0].IsNull())
+        return PaymentFenceState::Unknown;
+    auto const count = result->Fetch()[0].Get<uint64>();
+    if (count > 1)
+        return PaymentFenceState::Unknown;
+    return count ? PaymentFenceState::Pending : PaymentFenceState::Clear;
+}
+
+inline bool AppendPaymentPreparation(CharacterDatabaseTransaction const& tx, PaymentPreparation const& record)
+{
+    if (!tx || !record.Valid())
+        return false;
+    tx->Append("INSERT INTO naxx_challenge_payment_attempt "
+        "(guid,service_kind,npc_guid,offer_id,quantity,copper,balance_before,prepared_at) "
+        "VALUES ({},{},{},{},{},{},{},{})", record.guid, uint32(record.service), record.npcGuid,
+        record.offerId, record.quantity, record.copper, record.balanceBefore, record.preparedAt);
+    // Caller must obtain a durable commit receipt and verify the exact
+    // record before proceeding. A queued/asynchronous save is insufficient.
+    return true;
+}
+
 static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559);
 
 // Admission checks the actual loaded native catalogue, not arbitrary IDs
