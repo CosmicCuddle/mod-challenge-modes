@@ -1,0 +1,36 @@
+# Stage 2 isolated runtime acceptance
+
+Owner: CosmicCuddle. This is a development checklist, not deployment approval.
+Do not connect to the production databases, use live credentials, copy live
+characters without permission, run make install, or merge stable branches.
+
+## Evidence gates
+- [ ] Pinned full worldserver build links, exact core/module revisions and binary hash recorded.
+- [ ] Disposable realm with separate character/world/auth/bot schemas and matching 3.3.5a data files. No production connection strings.
+- [ ] Stage 2 supplemental schema applied only to disposable characters; record backup and restore procedure.
+- [ ] Record config, character GUID, scenario, expected/observed outcome, server log and DB before/after. Never publish credentials.
+
+## Functional scenarios
+| Area | Acceptance case |
+|---|---|
+| Ordinary characters | Existing quest/kill XP, equipment, repair, resurrection, character services and bot maintenance unchanged. |
+| Entry | Level 1/55 DK, valid account gate, headless/random-account refusal, pending services, invalid or conflicting selection, stale confirmation, duplicate enrolment. |
+| Snapshots | Confirm selection then change config/restart; original rules/parameters remain. Unmarked legacy rows unchanged; marker-only login refused. Partial schema fails closed. |
+| Hardcore | Creature/PvP/environment death recorded once, exact death level, failure independent of other rules; no corpse/teleport side effects after denied resurrection. No Stage 4 recovery. |
+| Semi-Hardcore | Creature death loses original worn gear/gold only; PvP and ordinary deaths preserve original semantics; replay after interrupted save cannot destroy replacement gear. |
+| Iron Man | Resurrection, talent, gear, enchant, profession, consumable and group restrictions; no prohibited combination silently accepted. |
+| Gear rules | Self-Crafted creator identity, normal quality cap, equip/use paths and relog. |
+| XP | Quest/DF quest versus kill/explore/BG, slow/very slow and combined quest rule; personal rate increase capped, legitimate Dynamic XP and AutoBalance preserved; IP level caps and pet XP; rested/RaF and direct XP paths. |
+| Rewards | Four reward kinds, frozen params, repeated levels/relog/restart, failure/completion, mail claim atomicity and interrupted delivery. |
+| Bot/Bridge | No auto-enrolment; guarded refresh/autogear/maintenance/teleport/resurrection; normal nonparticipant operations unchanged. |
+| Character Services | Pending standard flags reject enrolment; ordinary purchases and prices unchanged; review final separate Alt Progression release pins before combined deployment. |
+| Safety | Simulated DB error/commit uncertainty, disconnect and restart; no false confirmation, duplicate reward, missing-run bypass or unrelated row damage. |
+
+## Open policy decisions
+Temporary Iron Man exclusions and talent reward combinations; final XP rate
+ordering; eligibility for manually played altbots/selfbots; partial-schema
+operational response. Obtain owner approval before finalising policy. Full
+build with pinned relevant modules is not a reproduction of the entire live
+server; compare complete installed module inventory before release.
+
+No progression to Stage 3 until Stage 2 acceptance and owner approval.
