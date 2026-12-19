@@ -79,54 +79,113 @@ diff --git a/src/Ai/Base/Actions/TrainerAction.cpp b/src/Ai/Base/Actions/Trainer
 diff --git a/src/Ai/Base/Actions/BuyAction.cpp b/src/Ai/Base/Actions/BuyAction.cpp
 --- a/src/Ai/Base/Actions/BuyAction.cpp
 +++ b/src/Ai/Base/Actions/BuyAction.cpp
-@@ -12,5 +12,6 @@
- #include "ItemUsageValue.h"
- #include "ItemVisitors.h"
--#include "Playerbots.h"
-+#include "Playerbots.h"
-+#include "ScriptMgr.h"
- #include "StatsWeightCalculator.h"
+@@ -16,6 +16,9 @@
  
-@@ -138,6 +139,15 @@
+ bool BuyAction::Execute(Event event)
+ {
++    if (bot->RequiresNativeNpcServicePricing() && bot->HasDelegatedVendorReconciliationPending())
++        return false;
++
+     bool buyUseful = false;
+     ItemIds itemIds;
+     std::string const link = event.getParam();
+@@ -137,8 +140,15 @@
+                     if (oldScore > newScore)
                          break;
  
 -                    uint32 price = proto->BuyPrice;
 -                    price = uint32(floor(price * bot->GetReputationPriceDiscount(pCreature)));
-+                    uint32 price = proto->BuyPrice;
-+                    price = uint32(floor(price * bot->GetReputationPriceDiscount(pCreature)));
++                    uint32 price = 0;
 +                    if (bot->RequiresNativeNpcServicePricing())
 +                    {
-+                        price = tItem->IsGoldRequired(proto) ? price : 0;
-+                        bool quoted = false;
-+                        if (!sScriptMgr->OnPlayerFinalVendorPrice(bot, pCreature, proto, tItem->ExtendedCost, price, quoted))
-+                            break;
-+                        if (!bot->HasEnoughMoney(price))
++                        if (!bot->ResolveChallengeVendorCopper(pCreature, proto, tItem, 1,
++                            bot->GetReputationPriceDiscount(pCreature), price) || !bot->HasEnoughMoney(price))
 +                            break;
 +                    }
++                    else
++                        price = uint32(floor(proto->BuyPrice * bot->GetReputationPriceDiscount(pCreature)));
  
                      NeedMoneyFor needMoneyFor = NeedMoneyFor::none;
-@@ -263,12 +273,13 @@
+                     switch (usage)
+@@ -171,7 +181,32 @@
+                     if (AI_VALUE2(uint32, "free money for", uint32(needMoneyFor)) < price)
+                         break;
+ 
+-                    if (!BuyItem(tItems, vendorguid, proto))
++                    if (bot->RequiresNativeNpcServicePricing())
++                    {
++                        // Bind budget check to the exact offer, not the first
++                        // slot selling the same item with another currency.
++                        if (!bot->GetSession() || bot->GetSession()->GetCurrentVendor())
++                            break;
++                        uint32 slot = 0;
++                        while (slot < tItems->GetItemCount() && tItems->GetItem(slot) != tItem)
++                            ++slot;
++                        if (slot == tItems->GetItemCount())
++                            break;
++                        auto const receipt = bot->TryBuyQuotedVendorItem(vendorguid, slot, proto->ItemId, 1, NULL_BAG, NULL_SLOT, price);
++                        if (receipt != Player::NpcVendorPurchaseResult::Delivered)
++                        {
++                            if (bot->HasDelegatedVendorReconciliationPending())
++                            {
++                                botAI->TellError("Challenge vendor: reconciliation required. No further delegated purchases.");
++                                return false;
++                            }
++                            break;
++                        }
++                        std::ostringstream out;
++                        out << "Buying " << ChatHelper::FormatItem(proto) << " for " << chat->formatMoney(price);
++                        botAI->TellMaster(out.str());
++                    }
++                    else if (!BuyItem(tItems, vendorguid, proto))
+                         break;
+ 
+                     // Store the best item score per InventoryType
+@@ -196,9 +231,12 @@
+                 if (!proto)
+                     continue;
+ 
+-                result |= BuyItem(pCreature->GetVendorItems(), vendorguid, proto);
++                bool const purchased = BuyItem(pCreature->GetVendorItems(), vendorguid, proto);
++                if (bot->RequiresNativeNpcServicePricing() && bot->HasDelegatedVendorReconciliationPending())
++                    return false;
++                result |= purchased;
+ 
+-                if (!result)
++                if (bot->RequiresNativeNpcServicePricing() ? !purchased : !result)
+                 {
+                     std::ostringstream out;
+                     out << "Nobody sells " << ChatHelper::FormatItem(proto) << " nearby";
+@@ -262,6 +300,29 @@
+         if (tItems->GetItem(slot)->item != itemId)
              continue;
  
--        uint32 botMoney = bot->GetMoney();
--        if (botAI->HasCheat(BotCheatMask::gold))
--            bot->SetMoney(10000000);
--
--        bot->BuyItemFromVendorSlot(vendorguid, slot, itemId, 1, NULL_BAG, NULL_SLOT);
--
--        if (botAI->HasCheat(BotCheatMask::gold))
--            bot->SetMoney(botMoney);
-+        uint32 botMoney = bot->GetMoney();
-+        bool const goldCheat = !bot->RequiresNativeNpcServicePricing() && botAI->HasCheat(BotCheatMask::gold);
-+        if (goldCheat)
-+            bot->SetMoney(10000000);
++        if (bot->RequiresNativeNpcServicePricing())
++        {
++            auto* vendor = bot->GetNPCIfCanInteractWith(vendorguid, UNIT_NPC_FLAG_VENDOR);
++            if (!vendor || !bot->GetSession() || bot->GetSession()->GetCurrentVendor() ||
++                vendor->GetVendorItems() != tItems)
++                return false;
++            uint32 copper = 0;
++            if (!bot->ResolveChallengeVendorCopper(vendor, proto, tItems->GetItem(slot), 1,
++                bot->GetReputationPriceDiscount(vendor), copper) || !bot->HasEnoughMoney(copper))
++                return false;
++            auto const receipt = bot->TryBuyQuotedVendorItem(vendorguid, slot, itemId, 1, NULL_BAG, NULL_SLOT, copper);
++            if (receipt != Player::NpcVendorPurchaseResult::Delivered)
++            {
++                if (bot->HasDelegatedVendorReconciliationPending())
++                    botAI->TellError("Challenge vendor: reconciliation required. No further delegated purchases.");
++                return false;
++            }
++            std::ostringstream out;
++            out << "Buying " << ChatHelper::FormatItem(proto) << " for " << chat->formatMoney(copper);
++            botAI->TellMaster(out.str());
++            return true;
++        }
 +
-+        bot->BuyItemFromVendorSlot(vendorguid, slot, itemId, 1, NULL_BAG, NULL_SLOT);
-+
-+        if (goldCheat)
-+            bot->SetMoney(botMoney);
- 
-         uint32 newCount = bot->GetItemCount(itemId, false);
+         uint32 botMoney = bot->GetMoney();
+         if (botAI->HasCheat(BotCheatMask::gold))
+             bot->SetMoney(10000000);
 diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/RepairAllAction.cpp
 --- a/src/Ai/Base/Actions/RepairAllAction.cpp
 +++ b/src/Ai/Base/Actions/RepairAllAction.cpp

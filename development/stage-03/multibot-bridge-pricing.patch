@@ -78,14 +78,22 @@ diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
 +            {
                  ++learnedCount;
                  spent += entry.cost;
-@@ -6864,6 +6887,23 @@
+@@ -6864,6 +6887,48 @@
      for (uint32 i = 0; i < desired; ++i)
      {
--        uint32 const price = uint32(std::floor(proto->BuyPrice * bot->GetReputationPriceDiscount(vendor)));
--        if (price > 0 && bot->GetMoney() < price)
-+        uint32 price = uint32(std::floor(proto->BuyPrice * bot->GetReputationPriceDiscount(vendor)));
 +        if (bot->RequiresNativeNpcServicePricing())
 +        {
++            if (bot->HasDelegatedVendorReconciliationPending())
++            {
++                reason = "VENDOR_RECONCILIATION_REQUIRED";
++                break;
++            }
++            if (!bot->GetSession() || bot->GetSession()->GetCurrentVendor() ||
++                bot->GetNPCIfCanInteractWith(vendor->GetGUID(), UNIT_NPC_FLAG_VENDOR) != vendor)
++            {
++                reason = "VENDOR_CHANGED";
++                break;
++            }
 +            auto const* items = vendor->GetVendorItems();
 +            auto const* offer = items ? items->GetItem(vendorSlot) : nullptr;
 +            if (!offer || offer->item != itemId || offer->ExtendedCost != vendorExtendedCost)
@@ -93,14 +101,36 @@ diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
 +                reason = "VENDOR_CHANGED";
 +                break;
 +            }
-+            price = offer->IsGoldRequired(proto) ? price : 0;
-+            bool quoted = false;
-+            if (!sScriptMgr->OnPlayerFinalVendorPrice(bot, vendor, proto, offer->ExtendedCost, price, quoted))
++            uint32 copper = 0;
++            if (!bot->ResolveChallengeVendorCopper(vendor, proto, offer, 1,
++                bot->GetReputationPriceDiscount(vendor), copper))
 +            {
 +                reason = "PURCHASE_REFUSED";
 +                break;
 +            }
++            if (!bot->HasEnoughMoney(copper))
++            {
++                reason = "NOT_ENOUGH_MONEY";
++                break;
++            }
++            uint32 const quantity = proto->BuyCount;
++            auto const receipt = bot->TryBuyQuotedVendorItem(vendor->GetGUID(), vendorSlot, itemId, 1, NULL_BAG, NULL_SLOT, copper);
++            if (receipt != Player::NpcVendorPurchaseResult::Delivered)
++            {
++                reason = bot->HasDelegatedVendorReconciliationPending() ? "VENDOR_RECONCILIATION_REQUIRED" : "PURCHASE_REFUSED";
++                break;
++            }
++            bought += quantity;
++            continue;
 +        }
-+        if (price > 0 && bot->GetMoney() < price)
+         uint32 const price = uint32(std::floor(proto->BuyPrice * bot->GetReputationPriceDiscount(vendor)));
+         if (price > 0 && bot->GetMoney() < price)
          {
              reason = "NOT_ENOUGH_MONEY";
+@@ -9429,4 +9429,5 @@
+-    bool const ok = moved > 0;
++    // Preserve verified partial count, but never mask an uncertain purchase.
++    bool const ok = moved > 0 && !(action == "BUY_ITEM" && reason == "VENDOR_RECONCILIATION_REQUIRED");
+     if (ok)
+         reason = "OK";
+     else if (reason.empty())
