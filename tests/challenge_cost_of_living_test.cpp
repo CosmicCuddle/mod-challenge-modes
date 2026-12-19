@@ -1,0 +1,54 @@
+#include "ChallengeCostOfLivingPolicy.h"
+#include <cstdint>
+#include <iostream>
+#include <limits>
+
+using namespace NaxxChallenge::CostOfLiving;
+#define CHECK(x) do { if (!(x)) { std::cerr << "FAIL line " << __LINE__ << ": " << #x << '\n'; return 1; } } while(false)
+
+int main()
+{
+    constexpr std::uint32_t cap = std::numeric_limits<std::int32_t>::max();
+    Profile draft;
+    draft.quarters = {10, 10, 12, 8, 6, 8, 8}; // Spec draft; test only.
+    CHECK(draft.Valid());
+    for (std::size_t i = 0; i < CategoryCount; ++i)
+    {
+        auto cat = static_cast<Category>(i);
+        CHECK(EffectiveCopper(nullptr, cat, 100, cap) == 100);
+        CHECK(EffectiveCopper(&draft, cat, 100, cap) == 25u * draft.quarters[i]);
+        CHECK(EffectiveCopper(&draft, cat, 0, cap) == 0);
+        CHECK(EffectiveCopper(&draft, cat, 1, cap).value() >= 1);
+        for (unsigned rate = MinQuarters; rate <= MaxQuarters; ++rate)
+        {
+            Profile p;
+            p.quarters[i] = rate;
+            CHECK(p.Valid());
+            CHECK(EffectiveCopper(&p, cat, 7, cap) == 7u * rate / 4);
+            CHECK(EffectiveCopper(&p, cat, 123, cap) == 123u * rate / 4);
+            auto other = static_cast<Category>((i+1)%CategoryCount);
+            CHECK(EffectiveCopper(&p, other, 123, cap) == 123);
+        }
+    }
+    CHECK(EffectiveCopper(&draft, Category::Flight, 800000, cap) == 1600000);
+    CHECK(!EffectiveCopper(&draft, Category::ClassTraining, cap, cap));
+    CHECK(!EffectiveCopper(nullptr, Category::Vendor, cap+1u, cap));
+    CHECK(!EffectiveCopper(&draft, Category::Count, 1, cap));
+    Profile invalid; invalid.quarters[0] = 3;
+    CHECK(!invalid.Valid());
+    CHECK(!EffectiveCopper(&invalid, Category::Repair, 100, cap));
+    invalid.quarters[0] = 21;
+    CHECK(!invalid.Valid());
+    CHECK(!EffectiveCopper(&invalid, Category::Riding, 0, cap));
+    CHECK(QuotedQuantityCopper(7, 3, cap) == 21);
+    CHECK(QuotedQuantityCopper(0, 3, cap) == 0);
+    CHECK(!QuotedQuantityCopper(7, 0, cap));
+    CHECK(!QuotedQuantityCopper(cap, 2, cap));
+    CHECK(RepairFundingAllowed(nullptr, true));
+    CHECK(RepairFundingAllowed(&draft, false));
+    CHECK(!RepairFundingAllowed(&draft, true));
+    Profile neutral;
+    CHECK(!RepairFundingAllowed(&neutral, true));
+    CHECK(!RepairFundingAllowed(&invalid, false));
+    std::cout << "PASS: seven independent pricing categories, 17 quarter rates, exact copper, quantity, overflow and repair funding\n";
+}
