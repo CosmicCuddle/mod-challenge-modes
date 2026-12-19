@@ -15,7 +15,31 @@
 
 namespace
 {
-bool snapshotReadEnabled = false;
+enum class SnapshotSchemaState { Unchecked, Absent, Ready, Unsafe };
+SnapshotSchemaState snapshotSchemaState = SnapshotSchemaState::Unchecked;
+constexpr char SnapshotMarkerSource[] = "naxx-challenge-enrolled";
+
+bool DevelopmentEnrollmentRequested()
+{
+    return sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentSnapshotRead", false);
+}
+
+bool LegacyEnrollmentAvailable()
+{
+    return snapshotSchemaState == SnapshotSchemaState::Absent && !DevelopmentEnrollmentRequested();
+}
+
+// A separate source survives ordinary compatibility-mirror updates. Presence
+// is a fence, not a reward or an authoritative copy of the selection.
+std::optional<bool> HasSnapshotMarker(uint32 guid)
+{
+    auto result = CharacterDatabase.Query(
+        "SELECT COUNT(*) FROM character_settings WHERE guid={} AND source='{}'",
+        guid, SnapshotMarkerSource);
+    if (!result)
+        return std::nullopt;
+    return result->Fetch()[0].Get<uint64>() != 0;
+}
 constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
 
 struct ChallengeSnapshotCache final : DataMap::Base
@@ -627,7 +651,8 @@ bool EmptyLegacySelection(Player* player)
 bool CanUseDevelopmentEnrollment(Player* player)
 {
     // Staff-only isolated fixture; no bots, DK entry exception or public activation.
-    return snapshotReadEnabled && player && !GetSnapshotCache(player) &&
+    return snapshotSchemaState == SnapshotSchemaState::Ready && DevelopmentEnrollmentRequested() &&
+        player && !GetSnapshotCache(player) &&
         sChallengeModes->enabled() && sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED) &&
         player->GetSession() && player->GetSession()->GetSecurity() >= SEC_GAMEMASTER &&
         !player->GetSession()->IsSocketClosed() && !player->GetSession()->IsLoggingOut() &&
@@ -681,7 +706,8 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
     }
 
     auto const guid = player->GetGUID().GetCounter();
-    if (LoadRun(guid).state != LoadState::Absent)
+    auto marker = HasSnapshotMarker(guid);
+    if (!marker || *marker || LoadRun(guid).state != LoadState::Absent)
         return;
     auto const now = static_cast<std::uint64_t>(GameTime::GetGameTime().count());
     auto tx = CharacterDatabase.BeginTransaction();
@@ -695,13 +721,16 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
         mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
     mirror[HARDCORE_DEAD].value = 0;
     tx->Append(PlayerSettingsStore::PrepareReplaceStatement(guid, "mod-challenge-modes", mirror));
+    tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
+        guid, SnapshotMarkerSource);
 
     // Rare staff-only isolated action; synchronous receipt avoids a gameplay
     // interval between confirmation and enforcement. Production latency and
     // map/session execution model require later integration review.
     bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
     auto durable = LoadRun(guid);
-    if (!acknowledged || durable.state != LoadState::Loaded || !durable.run ||
+    auto durableMarker = HasSnapshotMarker(guid);
+    if (!acknowledged || !durableMarker || !*durableMarker || durable.state != LoadState::Loaded || !durable.run ||
         durable.run->activatedAt != now || durable.run->snapshot.Selected() != selected ||
         !SupportedDevelopmentSnapshot(*durable.run))
     {
@@ -979,13 +1008,24 @@ public:
 
     void OnPlayerLoadFromDB(Player* player) override
     {
-        if (!snapshotReadEnabled)
+        auto const guid = player->GetGUID().GetCounter();
+        auto marker = HasSnapshotMarker(guid);
+        // Partial/unknown schema is unsafe even for unmarked characters:
+        // older development snapshots might not have the new marker yet.
+        if (!marker || snapshotSchemaState == SnapshotSchemaState::Unsafe ||
+            snapshotSchemaState == SnapshotSchemaState::Unchecked ||
+            (snapshotSchemaState == SnapshotSchemaState::Absent && *marker))
+        {
+            LOG_ERROR("mod-challenge-modes", "Challenge persistence unavailable for character {}", guid);
+            player->RejectLoadFromDB();
+            return;
+        }
+        if (snapshotSchemaState == SnapshotSchemaState::Absent)
             return;
 
-        // Player-owned lifetime; load before inventory/spell restrictions.
-        // No writes, no activation or mutation of legacy settings.
-        auto result = NaxxChallenge::LoadRun(player->GetGUID().GetCounter());
-        if (result.state == NaxxChallenge::LoadState::Absent)
+        // Existing runs load regardless of the new-enrollment switches.
+        auto result = NaxxChallenge::LoadRun(guid);
+        if (result.state == NaxxChallenge::LoadState::Absent && !*marker)
             return;
         if (result.state != NaxxChallenge::LoadState::Loaded || !result.run ||
             !SupportedDevelopmentSnapshot(*result.run))
@@ -993,6 +1033,19 @@ public:
             LOG_ERROR("mod-challenge-modes", "Development snapshot cannot be enforced for character {}", player->GetGUID().GetCounter());
             player->RejectLoadFromDB();
             return;
+        }
+        // Commission a marker for an existing, verified development snapshot
+        // only; never infer a snapshot from historical legacy flags.
+        if (!*marker)
+        {
+            auto tx = CharacterDatabase.BeginTransaction();
+            tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
+                guid, SnapshotMarkerSource);
+            if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
+            {
+                player->RejectLoadFromDB();
+                return;
+            }
         }
         if (!ReconcileDevelopmentEntitlements(player, *result.run) || !ReconcileDevelopmentCompletion(player, result, true))
         {
@@ -1093,21 +1146,25 @@ public:
 
     void OnStartup() override
     {
-        if (!sChallengeModes->enabled() ||
-            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentSnapshotRead", false))
-            return;
-
+        // Inspect even with challenge enrollment disabled; existing runs
+        // must never fall back to mutable legacy settings after restart.
         auto result = CharacterDatabase.Query(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+            "SELECT COUNT(*),SUM(engine='InnoDB') FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
             "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death',"
             "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item')");
-        if (!result || result->Fetch()[0].Get<uint64>() != 7)
+        snapshotSchemaState = SnapshotSchemaState::Unsafe;
+        if (result)
         {
-            LOG_ERROR("mod-challenge-modes", "Development snapshot reading disabled: supplemental schema absent");
-            return;
+            auto const count = result->Fetch()[0].Get<uint64>();
+            if (!count)
+                snapshotSchemaState = SnapshotSchemaState::Absent;
+            else if (count == 7 && !result->Fetch()[1].IsNull() &&
+                result->Fetch()[1].Get<uint64>() == 7)
+                snapshotSchemaState = SnapshotSchemaState::Ready;
         }
-        snapshotReadEnabled = true;
+        if (snapshotSchemaState == SnapshotSchemaState::Unsafe)
+            LOG_ERROR("mod-challenge-modes", "Partial or unsafe challenge schema: character admission blocked pending repair");
     }
 
 private:
@@ -1796,10 +1853,11 @@ public:
 
     bool OnGossipHello(Player* player, GameObject* go) override
     {
-        if (snapshotReadEnabled)
+        if (!LegacyEnrollmentAvailable())
         {
             if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
                 return false;
+            ClearGossipMenuFor(player);
             auto* draft = player->CustomData.GetDefault<SnapshotDraft>(SnapshotDraftKey);
             for (auto const& rule : NaxxChallenge::Rules)
             {
@@ -1837,7 +1895,7 @@ public:
     {
         if (!player)
             return false;
-        if (snapshotReadEnabled)
+        if (!LegacyEnrollmentAvailable())
         {
             auto* draft = player->CustomData.Get<SnapshotDraft>(SnapshotDraftKey);
             if (!CanUseDevelopmentEnrollment(player) || !draft || sender != 0)
