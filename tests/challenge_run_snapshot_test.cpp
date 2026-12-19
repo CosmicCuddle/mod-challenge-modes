@@ -17,15 +17,18 @@ int main()
             CHECK(CanAdd(Bit(a.slot), b.slot) == expected);
         }
 
-    // Exhaustive combinations of the eight existing rule IDs.
+    // Exhaustive combinations of nine selectable rules, including the reserved death-marker gap.
     for (RuleMask mask = 0; mask <= KnownRulesMask(); ++mask)
     {
         std::vector<RuleSnapshot> entries;
-        bool expected = mask != 0;
+        bool expected = mask != 0 && !(mask & ~KnownRulesMask());
         for (auto const& rule : Rules)
             if (mask & Bit(rule.slot))
             {
-                entries.push_back({rule.slot, rule.handlerVersion, {}});
+                RuleParameters parameters;
+                if (rule.slot == SETTING_COST_OF_LIVING)
+                    parameters.costOfLiving.emplace();
+                entries.push_back({rule.slot, rule.handlerVersion, parameters});
                 if (rule.conflicts & mask)
                     expected = false;
             }
@@ -100,5 +103,23 @@ int main()
     auto bonusOnly = RunSnapshot::Create({{SETTING_HARDCORE, 1, bonus}});
     CHECK(bonusOnly && FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), 100, true) == 200);
     CHECK(FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), std::numeric_limits<std::uint32_t>::max(), true) == std::numeric_limits<std::uint32_t>::max());
+    // Old snapshots keep their on-disk version; new immutable profiles cannot
+    // appear on an unrelated rule or be inferred from current configuration.
+    CHECK(snapshot->SchemaVersion() == RunSnapshot::LegacySchemaVersion);
+    RuleParameters pricing;
+    pricing.costOfLiving.emplace();
+    pricing.costOfLiving->quarters = {10,10,12,8,6,8,8};
+    auto priced = RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,pricing}, hardcore});
+    CHECK(priced && priced->SchemaVersion() == RunSnapshot::PricingSchemaVersion);
+    pricing.costOfLiving->quarters[0] = 4;
+    CHECK(priced->Find(SETTING_COST_OF_LIVING)->parameters.costOfLiving->quarters[0] == 10);
+    CHECK(!RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,{}}}));
+    CHECK(!RunSnapshot::Create({{SETTING_HARDCORE,1,pricing}}));
+    CHECK(!RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,pricing},{SETTING_COST_OF_LIVING,1,pricing}}));
+    pricing.costOfLiving->quarters[1] = 21;
+    CHECK(!RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,pricing}}));
+    pricing.costOfLiving->quarters[1] = 10;
+    pricing.talents.emplace(10,1);
+    CHECK(!RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,pricing}}));
     std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";
 }
