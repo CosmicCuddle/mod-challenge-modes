@@ -5,6 +5,8 @@
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
 #include "AchievementMgr.h"
+#include "Mail.h"
+#include "ObjectMgr.h"
 #include "GameTime.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -52,7 +54,7 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
     for (auto const& entry : run.snapshot.Entries())
     {
         auto const& p = entry.parameters;
-        if (p.disableLevel > 255 || !p.items.empty())
+        if (p.disableLevel > 255)
             return false;
         for (auto const& [level, title] : p.titles)
             if (level < 2 || !sCharTitlesStore.LookupEntry(title))
@@ -65,6 +67,13 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
         }
         if (totalTalents > 255)
             return false;
+        for (auto const& [level, id] : p.items)
+        {
+            auto const* proto = sObjectMgr->GetItemTemplate(id);
+            if (level < 2 || !proto || !p.itemRewardAmount ||
+                p.itemRewardAmount > proto->GetMaxStackSize())
+                return false; // Initial fixture supports one stack per milestone.
+        }
         for (auto const& [level, id] : p.achievements)
             if (level < 2 || !SupportedDevelopmentAchievement(sAchievementStore.LookupEntry(id)))
                 return false;
@@ -272,11 +281,79 @@ std::optional<uint32> ReadDevelopmentTalentClaims(Player* player, NaxxChallenge:
     return static_cast<uint32>(total);
 }
 
+// Item claims are NOT inserted by the replayable entitlement path. A
+// plain unique insert and its newly created mail/item share one transaction.
+bool DeliverDevelopmentItemClaims(Player* player, NaxxChallenge::StoredRun const& run)
+{
+    using namespace NaxxChallenge;
+    bool hasItems = false;
+    for (auto const& entry : run.snapshot.Entries())
+        hasItems |= !entry.parameters.items.empty();
+    if (!hasItems)
+        return true;
+
+    auto const guid = player->GetGUID().GetCounter();
+    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
+    if (now < run.activatedAt)
+        return false;
+    for (auto const& entry : run.snapshot.Entries())
+    {
+        if (run.lifecycle.at(entry.slot).status != RuleStatus::Active)
+            continue;
+        auto const* rule = FindRule(entry.slot);
+        for (auto const& [level, id] : entry.parameters.items)
+        {
+            if (level > player->GetLevel() ||
+                (entry.parameters.disableLevel && level > entry.parameters.disableLevel))
+                continue;
+            auto eligible = CharacterDatabase.Query(
+                "SELECT COUNT(*) FROM naxx_challenge_milestone m "
+                "JOIN naxx_challenge_rule r ON r.guid=m.guid AND r.rule_id=m.rule_id "
+                "JOIN characters c ON c.guid=m.guid "
+                "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=m.guid AND q.rule_id=m.rule_id "
+                "AND q.level=m.level AND q.reward_kind=m.reward_kind "
+                "WHERE m.guid={} AND m.rule_id='{}' AND m.level={} AND m.reward_kind='item' "
+                "AND m.reward_value={} AND r.status='active' AND c.level>=m.level AND q.guid IS NULL",
+                guid, rule->id, static_cast<unsigned>(level), id);
+            if (!eligible)
+                return false;
+            if (!eligible->Fetch()[0].Get<uint64>())
+                continue;
+
+            auto tx = CharacterDatabase.BeginTransaction();
+            // Scalar subquery returns NULL if eligibility is lost before
+            // commit; the NOT NULL key aborts the transaction instead of
+            // silently inserting zero rows and delivering unclaimed mail.
+            tx->Append("INSERT INTO naxx_challenge_reward_claim "
+                "(guid,rule_id,level,reward_kind,claimed_at) VALUES ({},"
+                "(SELECT m.rule_id FROM naxx_challenge_milestone m "
+                "JOIN naxx_challenge_rule r ON r.guid=m.guid AND r.rule_id=m.rule_id "
+                "JOIN characters c ON c.guid=m.guid WHERE m.guid={} AND m.rule_id='{}' "
+                "AND m.level={} AND m.reward_kind='item' AND m.reward_value={} "
+                "AND r.status='active' AND c.level>=m.level),{},'item',{})",
+                guid, guid, rule->id, static_cast<unsigned>(level), id, static_cast<unsigned>(level), now);
+            auto const* proto = sObjectMgr->GetItemTemplate(id);
+            if (!proto || !entry.parameters.itemRewardAmount ||
+                entry.parameters.itemRewardAmount > proto->GetMaxStackSize())
+                return false;
+            Item* item = Item::CreateItem(id, entry.parameters.itemRewardAmount, player);
+            if (!item)
+                return false;
+            item->SaveToDB(tx);
+            MailDraft draft("Challenge milestone reward", "Your earned challenge reward.");
+            draft.AddItem(item);
+            if (!draft.SendMailToWithCommit(tx, MailReceiver(player), MailSender(34337), MAIL_CHECK_MASK_COPIED))
+                return false; // Caller disconnects and reconciles; never blindly retry.
+        }
+    }
+    return true;
+}
+
 // Complete supported test snapshots only when the character's
 // level is durable. A crash before the normal level save cannot end a run.
 // The login path calls this before loading equipment; the level hook may
 // also reconcile if a level was already saved by another approved path.
-bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& loaded)
+bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& loaded, bool beforeMailLoad = false)
 {
     using namespace NaxxChallenge;
     if (loaded.state != LoadState::Loaded || !loaded.run ||
@@ -287,6 +364,8 @@ bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& l
     auto const guid = player->GetGUID().GetCounter();
     for (auto const& entry : loaded.run->snapshot.Entries())
     {
+        if (beforeMailLoad && !entry.parameters.items.empty())
+            continue; // Deliver item milestones only after the mailbox has loaded.
         auto const threshold = entry.parameters.disableLevel;
         if (threshold && player->GetLevel() >= threshold &&
             loaded.run->lifecycle.at(entry.slot).status == RuleStatus::Active)
@@ -735,7 +814,7 @@ public:
             player->RejectLoadFromDB();
             return;
         }
-        if (!ReconcileDevelopmentEntitlements(player, *result.run) || !ReconcileDevelopmentCompletion(player, result))
+        if (!ReconcileDevelopmentEntitlements(player, *result.run) || !ReconcileDevelopmentCompletion(player, result, true))
         {
             player->RejectLoadFromDB();
             return;
@@ -761,9 +840,15 @@ public:
     {
         // Legacy settings load after the snapshot load hook. Repair only the
         // enrolled character's compatibility mirror once that cache is ready.
-        auto const* cache = GetSnapshotCache(player);
+        auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
         if (cache && cache->loaded.run)
         {
+            if (!DeliverDevelopmentItemClaims(player, *cache->loaded.run) ||
+                !ReconcileDevelopmentCompletion(player, cache->loaded))
+            {
+                player->GetSession()->KickPlayer("Challenge item delivery requires reconciliation");
+                return;
+            }
             MirrorSnapshot(player, *cache->loaded.run);
             if (!ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
                 !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
@@ -918,9 +1003,11 @@ void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
         if (p && ((!p->titles.empty() && p->titles.begin()->first <= player->GetLevel()) ||
             (!p->talents.empty() && p->talents.begin()->first <= player->GetLevel()) ||
             (!p->achievements.empty() && p->achievements.begin()->first <= player->GetLevel()) ||
+            (!p->items.empty() && p->items.begin()->first <= player->GetLevel()) ||
             (p->disableLevel && player->GetLevel() >= p->disableLevel)))
         {
             if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
+                !DeliverDevelopmentItemClaims(player, *cache->loaded.run) ||
                 !ReconcileDevelopmentCompletion(player, cache->loaded) ||
                 !ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
                 !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
