@@ -90,6 +90,24 @@ constexpr bool ValidRegistry()
     return true;
 }
 
+constexpr RuleMask KnownRulesMask()
+{
+    RuleMask mask = 0;
+    for (auto const& rule : Rules)
+        mask |= Bit(rule.slot);
+    return mask;
+}
+
+constexpr bool ValidSelection(RuleMask mask)
+{
+    if (!mask || (mask & ~KnownRulesMask()))
+        return false;
+    for (auto const& rule : Rules)
+        if ((mask & Bit(rule.slot)) && (mask & rule.conflicts))
+            return false;
+    return true;
+}
+
 enum class AddResult { Allowed, Unknown, Duplicate, Conflict };
 
 constexpr AddResult CanAdd(RuleMask active, ChallengeModeSettings id)
