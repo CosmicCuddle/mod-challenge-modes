@@ -4,6 +4,7 @@
 
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
+#include "AchievementMgr.h"
 #include "GameTime.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -28,6 +29,16 @@ ChallengeSnapshotCache const* GetSnapshotCache(Player const* player)
     return player ? player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey) : nullptr;
 }
 
+// Ordinary achievements only until chained rewards and realm-first effects
+// have been reviewed. Do not bypass the core or progression award hooks.
+bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
+{
+    return achievement &&
+        !(achievement->flags & (ACHIEVEMENT_FLAG_COUNTER | ACHIEVEMENT_FLAG_REALM_FIRST_REACH |
+            ACHIEVEMENT_FLAG_REALM_FIRST_KILL)) &&
+        !sAchievementMgr->GetAchievementReward(achievement);
+}
+
 // Only the rules whose runtime paths are implemented for the isolated test.
 // This is not a player-facing eligibility rule or a published catalogue.
 bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
@@ -41,8 +52,7 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
     for (auto const& entry : run.snapshot.Entries())
     {
         auto const& p = entry.parameters;
-        if (p.disableLevel > 255 ||
-            !p.items.empty() || !p.achievements.empty())
+        if (p.disableLevel > 255 || !p.items.empty())
             return false;
         for (auto const& [level, title] : p.titles)
             if (level < 2 || !sCharTitlesStore.LookupEntry(title))
@@ -55,6 +65,9 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
         }
         if (totalTalents > 255)
             return false;
+        for (auto const& [level, id] : p.achievements)
+            if (level < 2 || !SupportedDevelopmentAchievement(sAchievementStore.LookupEntry(id)))
+                return false;
     }
     return true;
 }
@@ -80,7 +93,8 @@ bool ReconcileDevelopmentEntitlements(Player* player, NaxxChallenge::StoredRun c
     auto const guid = player->GetGUID().GetCounter();
     bool hasEntitlements = false;
     for (auto const& entry : run.snapshot.Entries())
-        hasEntitlements |= !entry.parameters.titles.empty() || !entry.parameters.talents.empty();
+        hasEntitlements |= !entry.parameters.titles.empty() || !entry.parameters.talents.empty() ||
+            !entry.parameters.achievements.empty();
     if (!hasEntitlements)
         return true;
 
@@ -115,6 +129,7 @@ bool ReconcileDevelopmentEntitlements(Player* player, NaxxChallenge::StoredRun c
         };
         appendClaims("title", entry.parameters.titles);
         appendClaims("talent", entry.parameters.talents);
+        appendClaims("achievement", entry.parameters.achievements);
     }
     if (tx->GetSize() && !CharacterDatabase.DirectCommitTransactionWithResult(tx))
         return false;
@@ -158,6 +173,57 @@ bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const&
 
     for (auto const* title : titles)
         player->SetTitle(title);
+    return true;
+}
+
+// Claims record earned entitlements. Replay through the normal achievement
+// manager after its character data is loaded. A denied award remains pending;
+// never force completion or bypass any existing module's restrictions.
+bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun const& run)
+{
+    using namespace NaxxChallenge;
+    bool hasAchievements = false;
+    for (auto const& entry : run.snapshot.Entries())
+        hasAchievements |= !entry.parameters.achievements.empty();
+    if (!hasAchievements)
+        return true;
+
+    auto result = CharacterDatabase.Query(
+        "SELECT q.rule_id,q.level,m.reward_value FROM (SELECT {} AS guid) requested "
+        "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=requested.guid AND q.reward_kind='achievement' "
+        "LEFT JOIN naxx_challenge_milestone m ON m.guid=q.guid AND m.rule_id=q.rule_id "
+        "AND m.level=q.level AND m.reward_kind=q.reward_kind", player->GetGUID().GetCounter());
+    if (!result)
+        return false;
+    std::vector<AchievementEntry const*> achievements;
+    do
+    {
+        auto const* f = result->Fetch();
+        if (f[0].IsNull())
+            return result->GetRowCount() == 1 && f[1].IsNull() && f[2].IsNull();
+        auto const* rule = FindRule(f[0].Get<std::string>());
+        auto const* entry = rule ? run.snapshot.Find(rule->slot) : nullptr;
+        if (!entry || f[1].IsNull() || f[2].IsNull())
+            return false;
+        auto const level = f[1].Get<uint8>();
+        auto const id = f[2].Get<uint32>();
+        auto const found = entry->parameters.achievements.find(level);
+        auto const* achievement = sAchievementStore.LookupEntry(id);
+        if (found == entry->parameters.achievements.end() || found->second != id ||
+            !SupportedDevelopmentAchievement(achievement))
+            return false;
+        achievements.push_back(achievement);
+    } while (result->NextRow());
+
+    for (auto const* achievement : achievements)
+    {
+        if (player->HasAchieved(achievement->ID))
+            continue;
+        player->CompletedAchievement(achievement);
+        if (!player->HasAchieved(achievement->ID))
+            LOG_DEBUG("mod-challenge-modes", "Development achievement entitlement {} remains pending for character {}",
+                achievement->ID, player->GetGUID().GetCounter());
+    }
     return true;
 }
 
@@ -699,8 +765,9 @@ public:
         if (cache && cache->loaded.run)
         {
             MirrorSnapshot(player, *cache->loaded.run);
-            if (!ApplyDevelopmentTitleClaims(player, *cache->loaded.run))
-                player->GetSession()->KickPlayer("Challenge title claims require reconciliation");
+            if (!ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
+                !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
+                player->GetSession()->KickPlayer("Challenge reward claims require reconciliation");
         }
     }
 };
@@ -850,11 +917,13 @@ void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
         auto const* p = GetActiveSnapshotParameters(player, settingName);
         if (p && ((!p->titles.empty() && p->titles.begin()->first <= player->GetLevel()) ||
             (!p->talents.empty() && p->talents.begin()->first <= player->GetLevel()) ||
+            (!p->achievements.empty() && p->achievements.begin()->first <= player->GetLevel()) ||
             (p->disableLevel && player->GetLevel() >= p->disableLevel)))
         {
             if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
                 !ReconcileDevelopmentCompletion(player, cache->loaded) ||
-                !ApplyDevelopmentTitleClaims(player, *cache->loaded.run))
+                !ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
+                !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
             {
                 player->GetSession()->KickPlayer("Challenge completion requires durable-state reconciliation");
                 return;
