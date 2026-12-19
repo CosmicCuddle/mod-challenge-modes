@@ -1041,62 +1041,80 @@ class ChallengeSnapshotLoginScript final : public PlayerScript
 public:
     ChallengeSnapshotLoginScript() : PlayerScript("ChallengeSnapshotLoginScript") {}
 
-    void OnPlayerLoadFromDB(Player* player) override
+    bool OnPlayerCanLoadPersistentState(Player* player, uint32 savedHealth, uint32 savedFlags) override
     {
         auto const guid = player->GetGUID().GetCounter();
         auto marker = HasSnapshotMarker(guid);
-        // Partial/unknown schema is unsafe even for unmarked characters:
-        // older development snapshots might not have the new marker yet.
+        // Partial/unknown schema is unsafe even for unmarked characters.
         if (!marker || snapshotSchemaState == SnapshotSchemaState::Unsafe ||
             snapshotSchemaState == SnapshotSchemaState::Unchecked ||
             (snapshotSchemaState == SnapshotSchemaState::Absent && *marker))
         {
             LOG_ERROR("mod-challenge-modes", "Challenge persistence unavailable for character {}", guid);
-            player->RejectLoadFromDB();
-            return;
+            return false;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Absent)
-            return;
+            return true;
 
-        // Existing runs load regardless of the new-enrollment switches.
+        // Read and validate before any automatic map/login resurrection.
         auto result = NaxxChallenge::LoadRun(guid);
         if (result.state == NaxxChallenge::LoadState::Absent && !*marker)
-            return;
+            return true;
         if (result.state != NaxxChallenge::LoadState::Loaded || !result.run ||
             !SupportedDevelopmentSnapshot(*result.run))
         {
-            LOG_ERROR("mod-challenge-modes", "Development snapshot cannot be enforced for character {}", player->GetGUID().GetCounter());
-            player->RejectLoadFromDB();
-            return;
+            LOG_ERROR("mod-challenge-modes", "Development snapshot cannot be enforced for character {}", guid);
+            return false;
         }
-        // Commission a marker for an existing, verified development snapshot
-        // only; never infer a snapshot from historical legacy flags.
+
+        auto const hc = result.run->lifecycle.find(SETTING_HARDCORE);
+        if (hc != result.run->lifecycle.end())
+        {
+            bool const savedDead = !savedHealth || (savedFlags & PLAYER_FLAGS_GHOST);
+            if ((hc->second.status == NaxxChallenge::RuleStatus::Active && savedDead) ||
+                (hc->second.status == NaxxChallenge::RuleStatus::Failed && !savedDead))
+            {
+                LOG_ERROR("mod-challenge-modes", "Hardcore saved death-state mismatch for {}; manual reconciliation required", guid);
+                return false; // Never infer a missing death level or fabricate a corpse.
+            }
+        }
+
+        // Commission a marker only for an existing validated snapshot.
         if (!*marker)
         {
             auto tx = CharacterDatabase.BeginTransaction();
             tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
                 guid, SnapshotMarkerSource);
             if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
-            {
-                player->RejectLoadFromDB();
-                return;
-            }
+                return false;
         }
-        if (!ReconcileDevelopmentEntitlements(player, *result.run) || !ReconcileDevelopmentCompletion(player, result, true))
+        auto* cache = new ChallengeSnapshotCache(std::move(result));
+        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
+        player->CustomData.Set(SnapshotCacheKey, cache);
+        return true;
+    }
+
+    void OnPlayerLoadFromDB(Player* player) override
+    {
+        // Identity and snapshot were checked before map recovery. Reconcile
+        // captured rewards only at the original pre-inventory load point.
+        auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
+        if (!cache || !cache->loaded.run)
+            return;
+        if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
+            !ReconcileDevelopmentCompletion(player, cache->loaded, true))
         {
             player->RejectLoadFromDB();
             return;
         }
-        auto points = ReadDevelopmentTalentClaims(player, *result.run);
+        auto points = ReadDevelopmentTalentClaims(player, *cache->loaded.run);
         if (!points)
         {
             player->RejectLoadFromDB();
             return;
         }
-        auto* cache = new ChallengeSnapshotCache(std::move(result));
         cache->claimedTalents = *points;
         ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
-        player->CustomData.Set(SnapshotCacheKey, cache);
     }
 
     void OnPlayerAfterXPModifier(Player* player, std::string const& modifier,
