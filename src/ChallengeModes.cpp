@@ -1228,17 +1228,38 @@ public:
             path.pop_back();
             return true;
         };
-        for (auto const& spell : item->Spells)
+        // Match ObjectMgr's special item-learning format: spell slot 0
+        // is the generic learner; slot 1 supplies the actual taught spell.
+        // The generic spell itself has no item-specific mount evidence.
+        bool const genericLearner = item->Spells[0].SpellId == 483 || item->Spells[0].SpellId == 55884;
+        if (genericLearner)
         {
-            bool const learned = spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID;
-            bool const used = spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE ||
-                spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_NO_DELAY_USE;
-            if ((!learned && !used) || !spell.SpellId)
-                continue;
-            if (spell.SpellId < 0 || !inspect(inspect, static_cast<uint32>(spell.SpellId), learned))
+            auto const& taught = item->Spells[1];
+            unresolved = item->Spells[0].SpellTrigger != ITEM_SPELLTRIGGER_ON_USE ||
+                taught.SpellTrigger != ITEM_SPELLTRIGGER_LEARN_SPELL_ID || taught.SpellId <= 0 ||
+                taught.SpellId == 483 || taught.SpellId == 55884 ||
+                !inspect(inspect, static_cast<uint32>(taught.SpellId), true);
+            for (std::size_t i = 2; i < MAX_ITEM_PROTO_SPELLS; ++i)
+                unresolved |= item->Spells[i].SpellId != 0;
+        }
+        else
+        {
+            for (auto const& spell : item->Spells)
             {
-                unresolved = true;
-                break;
+                bool const used = spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE ||
+                    spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_NO_DELAY_USE;
+                if (spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID)
+                {
+                    unresolved = true;
+                    break;
+                }
+                if (!used || !spell.SpellId || spell.SpellId == -1)
+                    continue; // Core permits the ordinary -1 placeholder.
+                if (spell.SpellId < 0 || !inspect(inspect, static_cast<uint32>(spell.SpellId), false))
+                {
+                    unresolved = true;
+                    break;
+                }
             }
         }
         auto const category = ClassifyVendor(mountTag, verifiedMount, unresolved);
