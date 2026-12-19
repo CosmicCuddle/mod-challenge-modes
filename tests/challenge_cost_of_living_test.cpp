@@ -98,5 +98,46 @@ int main()
     // Both display and charge paths consume the final effective copper, not
     // the original base cost. Refunds use the resulting actual debit.
     CHECK(EffectiveCopper(&draft, Category::ClassTraining, 85, cap) == 255);
+    Profile revised = draft;
+    revised.classificationRevision = 7;
+    revised.overrides = {
+        {OfferKind::Trainer, 101, 200, Category::Riding, "Reviewed custom riding wrapper"},
+        {OfferKind::Vendor, 101, 200, Category::Mount, "Reviewed custom mount item"}
+    };
+    CHECK(revised.Valid());
+    CHECK(!draft.FindOverride(OfferKind::Trainer, 101, 200));
+    CHECK(revised.FindOverride(OfferKind::Trainer, 101, 200) == Category::Riding);
+    CHECK(revised.FindOverride(OfferKind::Vendor, 101, 200) == Category::Mount);
+    CHECK(!revised.FindOverride(OfferKind::Vendor, 102, 200));
+    CHECK(!revised.FindOverride(OfferKind::Vendor, 101, 201));
+    auto malformed = revised;
+    malformed.classificationRevision = 0;
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides.clear();
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides.push_back(malformed.overrides.back());
+    CHECK(!malformed.Valid());
+    malformed = revised; std::swap(malformed.overrides[0], malformed.overrides[1]);
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].npcEntry = 0;
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].offerId = 0;
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].category = Category::Vendor;
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[1].category = Category::Repair;
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].npcEntry = 3690; malformed.overrides[0].offerId = 90068;
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].reason = " ";
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].reason = "unreviewed' SQL";
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].reason = std::string(97, 'a');
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides[0].kind = static_cast<OfferKind>(99);
+    CHECK(!malformed.Valid());
+    malformed = revised; malformed.overrides.resize(MaxClassificationOverrides + 1, malformed.overrides.front());
+    CHECK(!malformed.Valid());
     std::cout << "PASS: seven independent pricing categories, 17 quarter rates, exact copper, quantity, overflow and repair funding\n";
 }

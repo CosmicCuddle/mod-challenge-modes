@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace NaxxChallenge::CostOfLiving
@@ -17,6 +19,47 @@ enum class Category : std::uint8_t
 inline constexpr std::size_t CategoryCount = static_cast<std::size_t>(Category::Count);
 inline constexpr std::uint8_t MinQuarters = 4;
 inline constexpr std::uint8_t MaxQuarters = 20;
+inline constexpr std::size_t MaxClassificationOverrides = 128;
+
+// Stable persisted values, scoped to an exact NPC template and offer ID.
+enum class OfferKind : std::uint8_t { Trainer = 1, Vendor = 2 };
+struct ClassificationOverride
+{
+    OfferKind kind;
+    std::uint32_t npcEntry;
+    std::uint32_t offerId;
+    Category category;
+    std::string reason;
+
+    constexpr auto Key() const { return std::tuple{kind, npcEntry, offerId}; }
+    constexpr bool Valid() const
+    {
+        if (!npcEntry || !offerId || reason.empty() || reason.size() > 96)
+            return false;
+        // Deliberately narrow ASCII audit text, safe for the storage contract.
+        bool hasText = false;
+        for (char c : reason)
+        {
+            bool const alnum = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+            if (!alnum && c != ' ' && c != '-' && c != '_' && c != '.')
+                return false;
+            hasText |= alnum;
+        }
+        if (!hasText)
+            return false;
+        if (kind == OfferKind::Trainer)
+        {
+            // Never reclassify the established fixed cultural rite.
+            if (npcEntry == 3690 && offerId == 90068)
+                return false;
+            return category == Category::Riding || category == Category::ClassTraining || category == Category::ProfessionTraining;
+        }
+        if (kind == OfferKind::Vendor)
+            return category == Category::Mount || category == Category::Vendor;
+        return false;
+    }
+    bool operator==(ClassificationOverride const&) const = default;
+};
 
 // Exact quarter steps, not floats. Default construction is intentionally
 // neutral for internal storage validation. The approved preset is explicit;
@@ -24,13 +67,32 @@ inline constexpr std::uint8_t MaxQuarters = 20;
 struct Profile
 {
     std::array<std::uint8_t, CategoryCount> quarters{4, 4, 4, 4, 4, 4, 4};
+    // Revision 0 is the existing automatic-classification-only profile.
+    // Positive revisions capture a complete reviewed, sorted override set.
+    std::uint32_t classificationRevision = 0;
+    std::vector<ClassificationOverride> overrides{};
 
     constexpr bool Valid() const
     {
         for (auto value : quarters)
             if (value < MinQuarters || value > MaxQuarters)
                 return false;
+        if (overrides.size() > MaxClassificationOverrides ||
+            ((classificationRevision == 0) != overrides.empty()))
+            return false;
+        for (std::size_t i = 0; i < overrides.size(); ++i)
+            if (!overrides[i].Valid() || (i && !(overrides[i-1].Key() < overrides[i].Key())))
+                return false;
         return true;
+    }
+
+    constexpr std::optional<Category> FindOverride(OfferKind kind, std::uint32_t npc, std::uint32_t offer) const
+    {
+        auto const key = std::tuple{kind, npc, offer};
+        for (auto const& entry : overrides)
+            if (entry.Key() == key)
+                return entry.category;
+        return std::nullopt;
     }
 };
 

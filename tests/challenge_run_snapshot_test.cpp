@@ -124,5 +124,19 @@ int main()
     pricing.costOfLiving->quarters[1] = 10;
     pricing.talents.emplace(10,1);
     CHECK(!RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,pricing}}));
+    RuleParameters versioned;
+    versioned.costOfLiving = CostOfLiving::ApprovedPreset;
+    versioned.costOfLiving->classificationRevision = 1;
+    versioned.costOfLiving->overrides = {{CostOfLiving::OfferKind::Vendor, 123, 456,
+        CostOfLiving::Category::Mount, "Reviewed custom mount"}};
+    auto frozen = RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,versioned}, hardcore});
+    CHECK(frozen && frozen->SchemaVersion() == RunSnapshot::OverrideSchemaVersion);
+    versioned.costOfLiving->classificationRevision = 2;
+    versioned.costOfLiving->overrides[0].category = CostOfLiving::Category::Vendor;
+    CHECK(frozen->Find(SETTING_COST_OF_LIVING)->parameters.costOfLiving->classificationRevision == 1);
+    CHECK(frozen->Find(SETTING_COST_OF_LIVING)->parameters.costOfLiving->FindOverride(CostOfLiving::OfferKind::Vendor, 123, 456) == CostOfLiving::Category::Mount);
+    CHECK(priced->SchemaVersion() == RunSnapshot::PricingSchemaVersion);
+    versioned.costOfLiving->classificationRevision = 0;
+    CHECK(!RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,versioned}}));
     std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";
 }

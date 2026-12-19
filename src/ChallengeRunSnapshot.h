@@ -36,8 +36,14 @@ class RunSnapshot
 public:
     static constexpr std::uint32_t LegacySchemaVersion = 1;
     static constexpr std::uint32_t PricingSchemaVersion = 2;
+    static constexpr std::uint32_t OverrideSchemaVersion = 3;
     [[nodiscard]] std::uint32_t SchemaVersion() const
-    { return (_mask & Bit(SETTING_COST_OF_LIVING)) ? PricingSchemaVersion : LegacySchemaVersion; }
+    {
+        auto const* pricing = Find(SETTING_COST_OF_LIVING);
+        if (!pricing)
+            return LegacySchemaVersion;
+        return pricing->parameters.costOfLiving->classificationRevision ? OverrideSchemaVersion : PricingSchemaVersion;
+    }
 
     // Inputs are copied, validated against the supported catalogue and ordered
     // by stable slot; the resulting value exposes no mutable rule references.
