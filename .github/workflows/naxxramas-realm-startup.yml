@@ -81,6 +81,11 @@ jobs:
           patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-02/multibot-bridge-maintenance.patch"
           git -C core/modules/mod-multibot-bridge apply --check "$patchfile"
           git -C core/modules/mod-multibot-bridge apply "$patchfile"
+      - name: Apply pinned Individual XP SQL compatibility patch in disposable checkout
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-02/individual-xp-string-locale.patch"
+          git -C core/modules/mod-individual-xp apply --check "$patchfile"
+          git -C core/modules/mod-individual-xp apply "$patchfile"
       - name: Install build prerequisites
         run: |
           sudo apt-get update
