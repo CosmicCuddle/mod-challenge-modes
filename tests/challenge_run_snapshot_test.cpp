@@ -1,4 +1,5 @@
 #include "ChallengeRunSnapshot.h"
+#include "ChallengeXPPolicy.h"
 #include <limits>
 #include <iostream>
 
@@ -51,5 +52,24 @@ int main()
     CHECK(!RunSnapshot::Create({slow}));
     slow.parameters.xpMultiplier = std::numeric_limits<float>::quiet_NaN();
     CHECK(!RunSnapshot::Create({slow}));
-    std::cout << "PASS: registry pairs, snapshot ownership/order and invalid inputs\n";
+    RuleParameters half; half.xpMultiplier = 0.5f;
+    RuleParameters quarter; quarter.xpMultiplier = 0.25f;
+    auto composed = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN, 1, half}, {SETTING_QUEST_XP_ONLY, 1, {}}});
+    CHECK(composed);
+    auto mask = composed->Selected();
+    CHECK(FinalChallengeXP(*composed, mask, 100, 1000, true) == 50);
+    CHECK(FinalChallengeXP(*composed, mask, 100, 40, true) == 20);
+    CHECK(FinalChallengeXP(*composed, mask, 100, 0, true) == 0);
+    CHECK(FinalChallengeXP(*composed, mask, 100, 1000, false) == 0);
+    CHECK(FinalChallengeXP(*composed, Bit(SETTING_SLOW_XP_GAIN), 100, 100, false) == 50);
+    CHECK(FinalChallengeXP(*composed, 0, 100, 1000, true) == 1000);
+    auto verySlow = RunSnapshot::Create({{SETTING_VERY_SLOW_XP_GAIN, 1, quarter}});
+    CHECK(verySlow && FinalChallengeXP(*verySlow, verySlow->Selected(), 100, 1000, true) == 25);
+    RuleParameters bonus; bonus.xpMultiplier = 2.0f;
+    auto bonusCombo = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN, 1, half}, {SETTING_HARDCORE, 1, bonus}});
+    CHECK(bonusCombo && FinalChallengeXP(*bonusCombo, bonusCombo->Selected(), 100, 100, true) == 50);
+    auto bonusOnly = RunSnapshot::Create({{SETTING_HARDCORE, 1, bonus}});
+    CHECK(bonusOnly && FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), 100, 100, true) == 200);
+    CHECK(FinalChallengeXP(*bonusOnly, bonusOnly->Selected(), 100, std::numeric_limits<std::uint32_t>::max(), true) == std::numeric_limits<std::uint32_t>::max());
+    std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";
 }
