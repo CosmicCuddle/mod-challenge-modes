@@ -1,6 +1,6 @@
 # Stage 3 — Client quote and confirmation decision package
 
-Owner: CosmicCuddle. Status: **proposal only**, no activation or gameplay approval.
+Owner: CosmicCuddle. Status: **owner-approved policies for isolated implementation, 19 December 2026**. Final confirmation interface and flight interruption refunds remain subject to review. No activation, stable merge or deployment.
 Source: exact core ddb82ca9262829202473ac5be7a343b7e289fafb, pricing audit and approved v1.4 handover.
 
 ## Why an additional interface is necessary
@@ -59,7 +59,7 @@ Confirmation candidate must bind character, service, interacting NPC,
   command consent and display fit the final UI. Do not add public commands
   or packet handlers until design accepted.
 
-## Remaining owner decisions (recommendations, not effective rules)
+## Approved gameplay policies (isolated implementation only)
 
 1. Vendor quantities: use displayed effective BuyCount bundle price times
    quantity for consistency with stock packet and bot quotes. Rare zero
@@ -97,7 +97,7 @@ Confirmation candidate must bind character, service, interacting NPC,
    Do not introduce an unapproved migration/config contract.
 6. Draft name and rates: Cost of Living; riding 2.50x, mount 2.50x,
    class 3.00x, profession 2.00x, vendor 1.50x, flight 2.00x, repair
-   2.00x. Values from v1.4; still require owner approval for publication.
+   2.00x. Values from v1.4 approved for isolated implementation. Public release is not authorised.
 
 ## Exit requirements
 
@@ -106,3 +106,7 @@ Actual 3.3.5a UI quote/payment tests, interrupted/failed route semantics,
   and true learning receipt, standard/custom catalogue and override
   acceptance, all carried Stage 2 requirements. No activation or stable
   merge before owner authorization. No Stage 4 progression.
+
+## Owner approval record
+CosmicCuddle: "I approve the seven proposed Stage 3 gameplay policies, Cost of Living name and draft multipliers for isolated implementation. Preserve all existing custom modifications and outstanding testing obligations. Flight interruption refunds and the final confirmation interface remain subject to review. No production deployment, stable merges or Stage 4 commencement. Please continue."
+Implementation may proceed under the above scope; precise override persistence, startup refund integrity, repair atomicity, and client interface validation remain engineering acceptance gates. No final interface or interrupted-flight refund choice implied.

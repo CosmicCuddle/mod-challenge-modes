@@ -130,7 +130,7 @@ diff --git a/src/Ai/Base/Actions/BuyAction.cpp b/src/Ai/Base/Actions/BuyAction.c
 diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/RepairAllAction.cpp
 --- a/src/Ai/Base/Actions/RepairAllAction.cpp
 +++ b/src/Ai/Base/Actions/RepairAllAction.cpp
-@@ -25,9 +25,11 @@
+@@ -25,21 +25,29 @@
          float discountMod = bot->GetReputationPriceDiscount(unit);
  
 -        uint32 botMoney = bot->GetMoney();
@@ -138,27 +138,42 @@ diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/Repai
 -        {
 -            bot->SetMoney(10000000);
 -        }
-+        uint32 botMoney = bot->GetMoney();
-+        bool const nativePricing = bot->RequiresNativeNpcServicePricing();
-+        bool const goldCheat = !nativePricing && botAI->HasCheat(BotCheatMask::gold);
-+        if (goldCheat)
-+        {
-+            bot->SetMoney(10000000);
-+        }
- 
-         // Repair weapons first.
-@@ -38,8 +40,10 @@
-         totalCost += bot->DurabilityRepairAll(true, discountMod, false);
- 
+-
+-        // Repair weapons first.
+-        uint32 totalCost = bot->DurabilityRepair(EQUIPMENT_SLOT_MAINHAND, true, discountMod, false);
+-        totalCost += bot->DurabilityRepair(EQUIPMENT_SLOT_RANGED, true, discountMod, false);
+-        totalCost += bot->DurabilityRepair(EQUIPMENT_SLOT_OFFHAND, true, discountMod, false);
+-
+-        totalCost += bot->DurabilityRepairAll(true, discountMod, false);
+-
 -        if (botAI->HasCheat(BotCheatMask::gold))
 -        {
 -            bot->SetMoney(botMoney);
 -        }
-+        if (goldCheat)
++        uint32 totalCost = 0;
++        if (bot->RequiresNativeNpcServicePricing())
 +        {
-+            bot->SetMoney(botMoney);
++            uint32 quote = 0;
++            if (!bot->QuoteDurabilityRepair(ObjectGuid::Empty, discountMod, false, quote) || !bot->HasEnoughMoney(quote))
++                return false;
++            totalCost = bot->DurabilityRepairAll(true, discountMod, false);
++            if (totalCost != quote)
++                return false;
 +        }
-+        else if (nativePricing)
-+            totalCost = botMoney > bot->GetMoney() ? botMoney - bot->GetMoney() : 0;
++        else
++        {
++            uint32 botMoney = bot->GetMoney();
++            if (botAI->HasCheat(BotCheatMask::gold))
++                bot->SetMoney(10000000);
++
++            // Preserve ordinary weapons-first repair and gold-cheat behavior.
++            totalCost = bot->DurabilityRepair(EQUIPMENT_SLOT_MAINHAND, true, discountMod, false);
++            totalCost += bot->DurabilityRepair(EQUIPMENT_SLOT_RANGED, true, discountMod, false);
++            totalCost += bot->DurabilityRepair(EQUIPMENT_SLOT_OFFHAND, true, discountMod, false);
++            totalCost += bot->DurabilityRepairAll(true, discountMod, false);
++
++            if (botAI->HasCheat(BotCheatMask::gold))
++                bot->SetMoney(botMoney);
++        }
  
          if (totalCost > 0)

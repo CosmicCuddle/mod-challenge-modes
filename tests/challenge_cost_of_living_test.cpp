@@ -9,8 +9,9 @@ using namespace NaxxChallenge::CostOfLiving;
 int main()
 {
     constexpr std::uint32_t cap = std::numeric_limits<std::int32_t>::max();
-    Profile draft;
-    draft.quarters = {10, 10, 12, 8, 6, 8, 8}; // Spec draft; test only.
+    Profile draft = ApprovedPreset;
+    CHECK(PresetName == "Cost of Living");
+    CHECK((draft.quarters == std::array<std::uint8_t, CategoryCount>{10, 10, 12, 8, 6, 8, 8}));
     CHECK(draft.Valid());
     for (std::size_t i = 0; i < CategoryCount; ++i)
     {
@@ -78,6 +79,11 @@ int main()
     CHECK(EffectiveCopper(&draft, *ClassifyVendor(false, false, false), 7, cap) == 10);
     CHECK(QuotedQuantityCopper(17, 3, cap) == 51);
     CHECK(QuotedQuantityCopper(10, 3, cap) == 30);
+    // Positive copper is scaled independently of the untouched extended
+    // currency requirements; token-only native price stays zero.
+    CHECK(EffectiveCopper(&draft, Category::Vendor, 0, cap) == 0);
+    CHECK(EffectiveCopper(&draft, Category::Vendor, 101, cap) == 151);
+    CHECK(QuotedQuantityCopper(151, 3, cap) == 453);
     auto const flight = QuoteFlightRoute(draft, {7, 0, 13}, cap);
     CHECK(flight && flight->size() == 3);
     CHECK((*flight)[0] == 14 && (*flight)[1] == 0 && (*flight)[2] == 26);

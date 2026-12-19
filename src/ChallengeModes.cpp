@@ -1198,7 +1198,7 @@ public:
     }
 
     bool OnPlayerFinalVendorPrice(Player const* player, Creature const* /*vendor*/,
-        ItemTemplate const* item, uint32 extendedCost, uint32& bundlePrice, bool& useBundlePrice) override
+        ItemTemplate const* item, uint32 /*extendedCost*/, uint32& bundlePrice, bool& useBundlePrice) override
     {
         using namespace NaxxChallenge::CostOfLiving;
         auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
@@ -1208,10 +1208,8 @@ public:
             return false;
         if (!bundlePrice)
             return true; // No copper charge; preserve other currencies.
-        // Mixed-cost scope remains an owner decision. Do not expose the
-        // incomplete profile to players; a paid mixed offer is unresolved.
-        if (extendedCost)
-            return false;
+        // Approved: adjust only the positive copper component. The core
+        // retains all extended-currency requirements and deductions.
 
         bool const mountTag = item->Class == ITEM_CLASS_MISC && item->SubClass == ITEM_SUBCLASS_JUNK_MOUNT;
         bool verifiedMount = false;
@@ -1277,7 +1275,7 @@ public:
         if (!price)
             return false;
         bundlePrice = *price;
-        useBundlePrice = true; // Provisional quote-times-quantity rule; no enrollment yet.
+        useBundlePrice = true; // Approved quote-times-quantity; no enrollment yet.
         return true;
     }
 

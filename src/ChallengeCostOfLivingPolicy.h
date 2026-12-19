@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace NaxxChallenge::CostOfLiving
@@ -18,7 +19,8 @@ inline constexpr std::uint8_t MinQuarters = 4;
 inline constexpr std::uint8_t MaxQuarters = 20;
 
 // Exact quarter steps, not floats. Default construction is intentionally
-// neutral and is NOT a published preset or an enrollment authorization.
+// neutral for internal storage validation. The approved preset is explicit;
+// default construction is not an enrollment authorization.
 struct Profile
 {
     std::array<std::uint8_t, CategoryCount> quarters{4, 4, 4, 4, 4, 4, 4};
@@ -31,6 +33,10 @@ struct Profile
         return true;
     }
 };
+
+inline constexpr std::string_view PresetName = "Cost of Living";
+inline constexpr Profile ApprovedPreset{{10, 10, 12, 8, 6, 8, 8}};
+static_assert(ApprovedPreset.Valid());
 
 // The caller supplies the existing effective, already discounted copper
 // amount and a single classified category. Null profile means nonparticipant.
@@ -50,9 +56,8 @@ constexpr std::optional<std::uint32_t> EffectiveCopper(
 }
 
 // A vendor packet exposes a unit (BuyCount bundle) quote, not a separately
-// rounded multi-bundle total. Use the same quote for the debit and reject
-// unrepresentable totals. The final integration must explicitly review
-// this rounding choice against the pricing contract.
+// rounded multi-bundle total. Owner approved quote times quantity; reject
+// unrepresentable totals and the zero-bundle/positive aggregate mismatch.
 constexpr std::optional<std::uint32_t> QuotedQuantityCopper(
     std::uint32_t bundleQuote, std::uint32_t quantity, std::uint32_t maxCopper)
 {
@@ -67,7 +72,7 @@ constexpr std::optional<std::uint32_t> QuotedQuantityCopper(
 // Core Trainer::Type values are adapted explicitly at the call site.
 // Riding skill grants take precedence over the trainer's nominal type;
 // ambiguous riding+profession grants and unknown mount offers need review.
-// Pet training is outside the seven-category draft and remains unchanged.
+// Pet-only training is excluded by the owner-approved scope.
 enum class TrainerKind { Class, Mount, Tradeskill, Pet, Unknown };
 struct TrainerClassification
 {
@@ -99,7 +104,7 @@ constexpr std::optional<Category> ClassifyVendor(bool mountItemTag, bool verifie
 
 // Each leg is a native effective discounted copper price. Freeze the
 // complete route once; instant and normal flight must use the same sum.
-// Per-leg rounding is a provisional candidate, not an approved preset.
+// Owner approved checked sum of individually discounted/scaled legs.
 inline std::optional<std::vector<std::uint32_t>> QuoteFlightRoute(
     Profile const& profile, std::vector<std::uint32_t> const& effectiveLegs, std::uint32_t cap)
 {
