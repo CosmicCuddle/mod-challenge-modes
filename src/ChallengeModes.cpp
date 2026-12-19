@@ -632,6 +632,8 @@ bool CanUseDevelopmentEnrollment(Player* player)
         player->GetSession() && player->GetSession()->GetSecurity() >= SEC_GAMEMASTER &&
         !player->GetSession()->IsSocketClosed() && !player->GetSession()->IsLoggingOut() &&
         player->IsInWorld() && player->IsAlive() && !player->IsInCombat() &&
+        !player->HasAtLoginFlag(AT_LOGIN_RENAME) && !player->HasAtLoginFlag(AT_LOGIN_CUSTOMIZE) &&
+        !player->HasAtLoginFlag(AT_LOGIN_CHANGE_RACE) && !player->HasAtLoginFlag(AT_LOGIN_CHANGE_FACTION) &&
         !player->HasPendingTeleport() && player->getClass() != CLASS_DEATH_KNIGHT &&
         player->GetLevel() == 1;
 }
