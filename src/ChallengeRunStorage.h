@@ -3,6 +3,10 @@
 
 #include "ChallengeRunSnapshot.h"
 #include "DatabaseEnv.h"
+#include "ObjectMgr.h"
+#include "SpellMgr.h"
+#include "Trainer.h"
+#include <algorithm>
 #include <bit>
 #include <limits>
 
@@ -10,12 +14,59 @@ namespace NaxxChallenge
 {
 static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559);
 
+// Admission checks the actual loaded native catalogue, not arbitrary IDs
+// in a proposed revision. Do not re-admit an already frozen run at login:
+// catalogue changes must not silently replace its captured classification.
+inline bool ValidateNewRunOverrideCatalogue(RunSnapshot const& snapshot)
+{
+    auto const* rule = snapshot.Find(SETTING_COST_OF_LIVING);
+    if (!rule)
+        return true;
+    if (!rule->parameters.costOfLiving || !rule->parameters.costOfLiving->Valid())
+        return false;
+    using namespace CostOfLiving;
+    for (auto const& row : rule->parameters.costOfLiving->overrides)
+    {
+        auto const* npc = sObjectMgr->GetCreatureTemplate(row.npcEntry);
+        if (!npc)
+            return false;
+        if (row.kind == OfferKind::Trainer)
+        {
+            auto const* trainer = sObjectMgr->GetTrainer(row.npcEntry);
+            if (!trainer || !(npc->npcflag & UNIT_NPC_FLAG_TRAINER) ||
+                !sSpellMgr->GetSpellInfo(row.offerId) || !trainer->GetSpell(row.offerId))
+                return false;
+            switch (trainer->GetTrainerType())
+            {
+                case Trainer::Type::Class:
+                case Trainer::Type::Mount:
+                case Trainer::Type::Tradeskill:
+                    break;
+                default:
+                    return false; // No pet or unrecognised trainer overrides.
+            }
+        }
+        else if (row.kind == OfferKind::Vendor)
+        {
+            auto const* list = sObjectMgr->GetNpcVendorItemList(row.npcEntry);
+            if (!(npc->npcflag & UNIT_NPC_FLAG_VENDOR) || !sObjectMgr->GetItemTemplate(row.offerId) ||
+                !list || !std::any_of(list->m_items.begin(), list->m_items.end(), [&](VendorItem const* item)
+                    { return item && item->item == row.offerId; }))
+                return false;
+        }
+        else
+            return false;
+    }
+    return true;
+}
+
 // Append only; caller owns transaction, legacy settings mirror and commit receipt.
 // Never call from a recurring gameplay hook. No automatic activation yet.
 inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t guid,
     std::uint64_t activatedAt, RunSnapshot const& snapshot)
 {
-    if (!tx || !guid || !activatedAt || snapshot.Entries().empty())
+    if (!tx || !guid || !activatedAt || snapshot.Entries().empty() ||
+        !ValidateNewRunOverrideCatalogue(snapshot))
         return false;
 
     tx->Append("INSERT INTO naxx_challenge_run (guid,schema_version,activated_at) VALUES ({},{},{})",
