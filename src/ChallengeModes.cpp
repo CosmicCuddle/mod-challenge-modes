@@ -734,7 +734,7 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
         durable.run->activatedAt != now || durable.run->snapshot.Selected() != selected ||
         !SupportedDevelopmentSnapshot(*durable.run))
     {
-        if (durable.state != LoadState::Absent || acknowledged)
+        if (durable.state != LoadState::Absent || acknowledged || !durableMarker || *durableMarker)
             player->GetSession()->KickPlayer("Challenge enrollment requires durable-state reconciliation");
         return;
     }
