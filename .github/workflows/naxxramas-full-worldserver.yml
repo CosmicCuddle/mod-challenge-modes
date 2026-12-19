@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CosmicCuddle/azerothcore-wotlk
-          ref: db94df1bc84844124f971e550fc6b14c222d3952
+          ref: 2630a2c0767e66ff5a991a1ab292748fb4733bb2
           path: core
           persist-credentials: false
       - name: Checkout exact Playerbots
@@ -105,3 +105,7 @@ jobs:
           file "${files[0]}"
           sha256sum "${files[0]}"
           echo 'PASS: isolated worldserver executable linked'
+          # CLI only: both options exit before loading configs or opening DBs.
+          timeout 30s "${files[0]}" --version
+          timeout 30s "${files[0]}" --help
+          echo 'PASS: isolated worldserver CLI smoke checks (not realm startup)'
