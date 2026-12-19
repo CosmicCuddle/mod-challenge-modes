@@ -210,3 +210,39 @@ AND q.level=m.level AND q.reward_kind=m.reward_kind
 WHERE q.guid=13 AND q.reward_kind='achievement';
 """) == "1500\t1234"
 print("PASS: achievement entitlement rollback, persistence and duplicate protection")
+
+# Synthetic transaction proves a unique item claim and its delivery rows
+# cannot be committed independently. It is not a native mail test.
+execute("""
+INSERT INTO naxx_challenge_run VALUES (14,1,1000);
+INSERT INTO characters (guid,level) VALUES (14,19);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (14,'slow-xp',1,1056964608,20,2);
+INSERT INTO naxx_challenge_milestone VALUES (14,'slow-xp',20,'item',1234);
+CREATE TABLE fixture_reward_mail (id INT PRIMARY KEY, guid INT UNSIGNED NOT NULL) ENGINE=InnoDB;
+CREATE TABLE fixture_reward_item (id INT PRIMARY KEY, mail_id INT NOT NULL,
+  FOREIGN KEY (mail_id) REFERENCES fixture_reward_mail(id)) ENGINE=InnoDB;
+""")
+item_claim = """
+INSERT INTO naxx_challenge_reward_claim
+(guid,rule_id,level,reward_kind,claimed_at) VALUES (14,
+(SELECT m.rule_id FROM naxx_challenge_milestone m
+JOIN naxx_challenge_rule r ON r.guid=m.guid AND r.rule_id=m.rule_id
+JOIN characters c ON c.guid=m.guid WHERE m.guid=14 AND m.rule_id='slow-xp'
+AND m.level=20 AND m.reward_kind='item' AND m.reward_value=1234
+AND r.status='active' AND c.level>=m.level),20,'item',1700);
+"""
+delivery = "INSERT INTO fixture_reward_mail VALUES (1,14); INSERT INTO fixture_reward_item VALUES (1,1);"
+execute(item_claim, 1048)
+execute("UPDATE characters SET level=20 WHERE guid=14;")
+execute("START TRANSACTION;" + item_claim + delivery + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim WHERE guid=14;") == "0"
+assert execute("SELECT COUNT(*) FROM fixture_reward_mail;") == "0"
+assert execute("SELECT COUNT(*) FROM fixture_reward_item;") == "0"
+execute("START TRANSACTION;" + item_claim + delivery + "COMMIT;")
+execute("START TRANSACTION;" + item_claim + delivery.replace("1,14","2,14").replace("1,1","2,2") + "COMMIT;", 1062)
+assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim WHERE guid=14;") == "1"
+assert execute("SELECT COUNT(*) FROM fixture_reward_mail;") == "1"
+assert execute("SELECT COUNT(*) FROM fixture_reward_item;") == "1"
+print("PASS: item claim eligibility, atomic synthetic delivery and duplicate protection")
