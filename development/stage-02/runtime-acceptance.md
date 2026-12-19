@@ -5,7 +5,10 @@ Do not connect to the production databases, use live credentials, copy live
 characters without permission, run make install, or merge stable branches.
 
 ## Evidence gates
-- [ ] Pinned full worldserver build links, exact core/module revisions and binary hash recorded.
+- [x] Prior candidate full worldserver build linked (run 50482729634, candidate af7e257c54705a4b13be2dfd99a695f1306c56a9, core db94df1bc84844124f971e550fc6b14c222d3952; exact remaining pins in that workflow).
+  SHA-256: `1c693736b771fb481fde2ebdfb5b6bf730b01388bffdf1c3cc32f2f67e86ff90`.
+  Binary was not retained as an artifact.
+- [ ] Repeat link and CLI smoke checks after early saved-state admission correction (core 2630a2c0767e66ff5a991a1ab292748fb4733bb2, workflow 752ffd4ac5c5deda479a5ce13a8154d98631dfe2).
 - [ ] Disposable realm with separate character/world/auth/bot schemas and matching 3.3.5a data files. No production connection strings.
 - [ ] Stage 2 supplemental schema applied only to disposable characters; record backup and restore procedure.
 - [ ] Record config, character GUID, scenario, expected/observed outcome, server log and DB before/after. Never publish credentials.
