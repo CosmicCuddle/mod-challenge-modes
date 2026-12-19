@@ -11,6 +11,8 @@
 #include "GameTime.h"
 #include "World.h"
 #include "WorldSession.h"
+#include "Trainer.h"
+#include <limits>
 
 // Playerbots is optional for the module, but the Naxxramas integration
 // must reject random-account enrollment even with a real client socket.
@@ -1118,6 +1120,73 @@ public:
         }
         cache->claimedTalents = *points;
         ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
+    }
+
+    bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* /*trainer*/, uint32 trainerType,
+        uint32 spellId, int32& cost) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true; // Ordinary and existing Stage 2 participants are unchanged.
+        if (!params->costOfLiving || cost < 0)
+            return false;
+        if (!cost)
+            return true;
+
+        TrainerKind kind = TrainerKind::Unknown;
+        switch (static_cast<Trainer::Type>(trainerType))
+        {
+            case Trainer::Type::Class: kind = TrainerKind::Class; break;
+            case Trainer::Type::Mount: kind = TrainerKind::Mount; break;
+            case Trainer::Type::Tradeskill: kind = TrainerKind::Tradeskill; break;
+            case Trainer::Type::Pet: kind = TrainerKind::Pet; break;
+        }
+
+        bool riding = false;
+        bool profession = false;
+        // Inspect the actual taught spell and learn-spell wrappers. Bound
+        // recursion; reject missing/cyclic/unsupported wrapper graphs.
+        std::vector<uint32> path;
+        auto inspect = [&](auto&& self, uint32 id) -> bool
+        {
+            if (path.size() >= 4 || std::find(path.begin(), path.end(), id) != path.end())
+                return false;
+            auto const* spell = sSpellMgr->GetSpellInfo(id);
+            if (!spell)
+                return false;
+            path.push_back(id);
+            auto const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(id);
+            for (auto it = bounds.first; it != bounds.second; ++it)
+                if (it->second && IsProfessionSkill(it->second->SkillLine))
+                    profession = true;
+            for (auto const& effect : spell->GetEffects())
+            {
+                if (effect.IsEffect(SPELL_EFFECT_SKILL))
+                {
+                    riding |= effect.MiscValue == SKILL_RIDING;
+                    profession |= IsProfessionSkill(static_cast<uint32>(effect.MiscValue));
+                }
+                else if (effect.IsEffect(SPELL_EFFECT_LEARN_SPELL) &&
+                    !self(self, effect.TriggerSpell))
+                    return false;
+            }
+            path.pop_back();
+            return true;
+        };
+        if (!inspect(inspect, spellId))
+            return false;
+        auto const category = ClassifyTrainer(kind, riding, profession);
+        if (!category.valid)
+            return false;
+        if (!category.category)
+            return true;
+        auto const price = EffectiveCopper(&*params->costOfLiving, *category.category,
+            static_cast<uint32>(cost), std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!price)
+            return false;
+        cost = static_cast<int32>(*price);
+        return true;
     }
 
     void OnPlayerAfterXPModifier(Player* player, std::string const& modifier,
