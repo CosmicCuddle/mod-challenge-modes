@@ -50,5 +50,18 @@ int main()
     Profile neutral;
     CHECK(!RepairFundingAllowed(&neutral, true));
     CHECK(!RepairFundingAllowed(&invalid, false));
+    CHECK(ClassifyTrainer(TrainerKind::Mount, true, false).category == Category::Riding);
+    CHECK(ClassifyTrainer(TrainerKind::Class, true, false).category == Category::Riding);
+    CHECK(ClassifyTrainer(TrainerKind::Class, false, false).category == Category::ClassTraining);
+    CHECK(ClassifyTrainer(TrainerKind::Class, false, true).category == Category::ProfessionTraining);
+    CHECK(ClassifyTrainer(TrainerKind::Tradeskill, false, false).category == Category::ProfessionTraining);
+    CHECK(!ClassifyTrainer(TrainerKind::Class, true, true).valid);
+    CHECK(!ClassifyTrainer(TrainerKind::Mount, false, false).valid);
+    CHECK(!ClassifyTrainer(TrainerKind::Unknown, false, false).valid);
+    CHECK(ClassifyTrainer(TrainerKind::Pet, false, false).valid);
+    CHECK(!ClassifyTrainer(TrainerKind::Pet, false, false).category);
+    // Both display and charge paths consume the final effective copper, not
+    // the original base cost. Refunds use the resulting actual debit.
+    CHECK(EffectiveCopper(&draft, Category::ClassTraining, 85, cap) == 255);
     std::cout << "PASS: seven independent pricing categories, 17 quarter rates, exact copper, quantity, overflow and repair funding\n";
 }
