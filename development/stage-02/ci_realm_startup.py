@@ -5,6 +5,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import time
 
@@ -88,7 +89,8 @@ assert mysql("SELECT COUNT(*) FROM characters;", schemas[2]) == "0"
 schema = core / "modules/mod-challenge-modes/development/stage-02/character_schema.sql"
 mysql(schema.read_text(), schemas[2])
 assert mysql("SELECT COUNT(*) FROM naxx_challenge_run;", schemas[2]) == "0"
-# Explicit, local-only test realm, no account creation or bot population.
+# Explicit, local-only test realm, no manual account creation or random-bot autologin.
+# Playerbots may initialize its own synthetic AddClass account pool.
 mysql("UPDATE realmlist SET name='Naxx Stage 2 CI',address='127.0.0.1',localAddress='127.0.0.1',port=18085 WHERE id=1;", schemas[0])
 assert mysql("SELECT COUNT(*) FROM realmlist WHERE id=1 AND port=18085;", schemas[0]) == "1"
 module_files = {}
@@ -123,7 +125,10 @@ assert any("playerbots" in k.lower() for k in module_files)
 assert any("challenge" in k.lower() for k in module_files)
 out = logs / "worldserver.stdout"
 with out.open("w") as stream:
-    proc = subprocess.Popen([str(executable("worldserver")), "-c", str(world)], cwd=realm,
+    # The core console appender uses stdio without fflush; redirected stdout
+    # may retain the readiness lines until shutdown. Line-buffer it and also
+    # inspect the core file appender, which flushes every message.
+    proc = subprocess.Popen(["stdbuf", "-oL", "-eL", str(executable("worldserver")), "-c", str(world)], cwd=realm,
                             stdout=stream, stderr=subprocess.STDOUT, env=env)
     try:
         end = time.monotonic() + 1800
@@ -131,12 +136,19 @@ with out.open("w") as stream:
             if proc.poll() is not None:
                 raise RuntimeError("Worldserver exited before startup: " + str(proc.returncode))
             log = out.read_text(errors="replace")
+            server_log = logs / "Server.log"
+            if server_log.is_file():
+                log += "\n" + server_log.read_text(errors="replace")
             if "(worldserver-daemon) ready..." in log and "Naxxramas Challenge Modes persistent schema ready" in log:
                 time.sleep(10)
                 if proc.poll() is not None:
                     raise RuntimeError("Worldserver exited after startup")
+                # A live local listener confirms the process is accepting TCP.
+                # This does not establish login or gameplay success.
+                with socket.create_connection(("127.0.0.1", 18085), timeout=5):
+                    pass
                 assert mysql("SELECT COUNT(*) FROM naxx_challenge_run;", schemas[2]) == "0"
-                print("PASS: disposable worldserver startup and challenge schema readiness", flush=True)
+                print("PASS: disposable worldserver startup, challenge schema readiness and loopback listener", flush=True)
                 break
             time.sleep(5)
         else:
