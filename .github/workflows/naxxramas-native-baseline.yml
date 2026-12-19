@@ -89,6 +89,7 @@ jobs:
           cmake -S core -B build \
             -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DCMAKE_CXX_FLAGS=-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 \
             -DAPPS_BUILD=all -DTOOLS_BUILD=none -DSCRIPTS=static -DMODULES=static \
             -DBUILD_TESTING=OFF -DUSE_SCRIPTPCH=OFF -DUSE_COREPCH=OFF -DNOPCH=true
       - name: Test disposable MySQL persistence schema
