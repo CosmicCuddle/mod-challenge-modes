@@ -436,8 +436,18 @@ struct SnapshotDraft final : DataMap::Base
 
 // Compatibility mirror only; durable snapshots are authoritative. A stale
 // autosave after enrollment is repaired from the snapshot on next login.
+void ApplySnapshotMaintenancePolicy(Player* player, NaxxChallenge::StoredRun const& run)
+{
+    bool blocked = false;
+    for (auto const& [slot, state] : run.lifecycle)
+        blocked |= state.status == NaxxChallenge::RuleStatus::Active ||
+            (slot == SETTING_HARDCORE && state.status == NaxxChallenge::RuleStatus::Failed);
+    player->SetAutomatedMaintenanceBlocked(blocked);
+}
+
 void MirrorSnapshot(Player* player, NaxxChallenge::StoredRun const& run)
 {
+    ApplySnapshotMaintenancePolicy(player, run);
     for (auto const& rule : NaxxChallenge::Rules)
     {
         auto const state = run.lifecycle.find(rule.slot);
@@ -995,6 +1005,7 @@ public:
         }
         auto* cache = new ChallengeSnapshotCache(std::move(result));
         cache->claimedTalents = *points;
+        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
         player->CustomData.Set(SnapshotCacheKey, cache);
     }
 
