@@ -37,6 +37,13 @@ inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t g
             tx->Append("INSERT INTO naxx_challenge_cost_profile (guid,rule_id,riding_quarters,mount_quarters,class_quarters,profession_quarters,vendor_quarters,flight_quarters,repair_quarters) "
                 "VALUES ({},'cost-of-living',{},{},{},{},{},{},{})", guid,
                 uint32(q[0]), uint32(q[1]), uint32(q[2]), uint32(q[3]), uint32(q[4]), uint32(q[5]), uint32(q[6]));
+            auto const& profile = *p.costOfLiving;
+            for (auto const& row : profile.overrides)
+                tx->Append("INSERT INTO naxx_challenge_cost_override "
+                    "(guid,revision,entry_count,offer_kind,npc_entry,offer_id,category,reason) "
+                    "VALUES ({},{},{},{},{},{},{},'{}')", guid, profile.classificationRevision,
+                    uint32(profile.overrides.size()), uint32(row.kind), row.npcEntry, row.offerId,
+                    uint32(row.category), row.reason); // Validated narrow ASCII by RunSnapshot::Create.
         }
 
         auto append = [&](std::string_view kind, MilestoneMap const& rewards)
@@ -119,10 +126,11 @@ inline LoadResult LoadRun(std::uint32_t guid)
     auto invalid = []() -> LoadResult { return {LoadState::Invalid, std::nullopt}; };
     std::uint64_t activatedAt = 0;
     auto const schemaVersion = result->Fetch()[0].Get<std::uint32_t>();
-    if (schemaVersion != RunSnapshot::LegacySchemaVersion && schemaVersion != RunSnapshot::PricingSchemaVersion)
+    if (schemaVersion != RunSnapshot::LegacySchemaVersion && schemaVersion != RunSnapshot::PricingSchemaVersion &&
+        schemaVersion != RunSnapshot::OverrideSchemaVersion)
         return invalid();
     bool const hasPricingRow = !result->Fetch()[14].IsNull();
-    if (hasPricingRow != (schemaVersion == RunSnapshot::PricingSchemaVersion))
+    if (hasPricingRow != (schemaVersion != RunSnapshot::LegacySchemaVersion))
         return invalid();
     std::map<ChallengeModeSettings, RuleSnapshot> entries;
     std::map<ChallengeModeSettings, StoredRuleState> lifecycle;
@@ -224,6 +232,50 @@ inline LoadResult LoadRun(std::uint32_t guid)
         if (!target->emplace(f[9].Get<std::uint8_t>(), f[11].Get<std::uint32_t>()).second)
             return invalid();
     } while (result->NextRow());
+
+    // Query separately to avoid a milestone x override Cartesian product.
+    // The sentinel distinguishes a genuinely empty set from a failed query.
+    auto overrides = CharacterDatabase.Query(
+        "SELECT o.guid,o.revision,o.entry_count,o.offer_kind,o.npc_entry,o.offer_id,o.category,o.reason "
+        "FROM (SELECT {} AS guid) requested LEFT JOIN naxx_challenge_cost_override o ON o.guid=requested.guid "
+        "ORDER BY o.offer_kind,o.npc_entry,o.offer_id", guid);
+    if (!overrides)
+        return {};
+    bool const hasOverrides = !overrides->Fetch()[0].IsNull();
+    if (hasOverrides != (schemaVersion == RunSnapshot::OverrideSchemaVersion))
+        return invalid();
+    if (hasOverrides)
+    {
+        auto it = entries.find(SETTING_COST_OF_LIVING);
+        if (it == entries.end() || !it->second.parameters.costOfLiving ||
+            overrides->GetRowCount() > CostOfLiving::MaxClassificationOverrides)
+            return invalid();
+        auto& profile = *it->second.parameters.costOfLiving;
+        auto const count = overrides->GetRowCount();
+        do
+        {
+            auto const* f = overrides->Fetch();
+            for (std::size_t i = 0; i < 8; ++i)
+                if (f[i].IsNull())
+                    return invalid();
+            auto const revision = f[1].Get<std::uint32_t>();
+            auto const kind = f[3].Get<std::uint32_t>();
+            auto const category = f[6].Get<std::uint32_t>();
+            if (f[0].Get<std::uint32_t>() != guid || !revision ||
+                f[2].Get<std::uint32_t>() != count ||
+                (profile.classificationRevision && profile.classificationRevision != revision) ||
+                (kind != 1 && kind != 2) || category >= CostOfLiving::CategoryCount)
+                return invalid();
+            profile.classificationRevision = revision;
+            profile.overrides.push_back({static_cast<CostOfLiving::OfferKind>(kind),
+                f[4].Get<std::uint32_t>(), f[5].Get<std::uint32_t>(),
+                static_cast<CostOfLiving::Category>(category), f[7].Get<std::string>()});
+        } while (overrides->NextRow());
+        if (!profile.Valid() || profile.overrides.size() != count)
+            return invalid();
+    }
+    else if (overrides->GetRowCount() != 1)
+        return invalid();
 
     std::vector<RuleSnapshot> ordered;
     for (auto& [slot, entry] : entries)

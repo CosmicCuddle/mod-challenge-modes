@@ -41,3 +41,25 @@ execute("INSERT INTO naxx_challenge_run VALUES (103,2,3000); INSERT INTO naxx_ch
 assert execute("SELECT h.schema_version,p.guid FROM naxx_challenge_run h LEFT JOIN naxx_challenge_cost_profile p ON p.guid=h.guid WHERE h.guid=103;") == "2\tNULL"
 assert execute("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='naxx_challenge_cost_profile';") == "9"
 print("PASS: additive pricing schema, v1 preservation, atomic profile creation, constraints and independent lifecycle")
+
+# Version 3 uses copied override rows, not mutable global configuration.
+versioned = """
+INSERT INTO naxx_challenge_run VALUES (104,3,3000);
+INSERT INTO naxx_challenge_rule (guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount) VALUES (104,'cost-of-living',1,1065353216,0,1);
+INSERT INTO naxx_challenge_cost_profile VALUES (104,'cost-of-living',10,10,12,8,6,8,8);
+INSERT INTO naxx_challenge_cost_override VALUES (104,7,2,1,101,200,0,'Reviewed riding'),(104,7,2,2,101,200,1,'Reviewed mount');
+"""
+execute("START TRANSACTION;" + versioned + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_cost_override WHERE guid=104;") == "0"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_run WHERE guid=104;") == "0"
+execute("START TRANSACTION;" + versioned + "COMMIT;")
+assert execute("SELECT revision,entry_count,offer_kind,npc_entry,offer_id,category,reason FROM naxx_challenge_cost_override WHERE guid=104 ORDER BY offer_kind;") == "7\t2\t1\t101\t200\t0\tReviewed riding\n7\t2\t2\t101\t200\t1\tReviewed mount"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_cost_override WHERE guid=101;") == "0"
+execute("INSERT INTO naxx_challenge_cost_override VALUES (104,7,2,1,101,200,2,'Duplicate');", 1062)
+execute("INSERT INTO naxx_challenge_cost_override VALUES (105,7,1,1,101,200,0,'Orphan');", 1452)
+execute("INSERT INTO naxx_challenge_cost_override VALUES (104,7,2,1,3690,90068,0,'Fixed rite');", 3819)
+execute("INSERT INTO naxx_challenge_cost_override VALUES (104,7,2,2,101,201,2,'Wrong category');", 3819)
+execute("INSERT INTO naxx_challenge_cost_override VALUES (104,0,2,2,101,201,4,'No revision');", 3819)
+execute("INSERT INTO naxx_challenge_cost_override VALUES (104,7,129,2,101,201,4,'Too many');", 3819)
+execute("INSERT INTO naxx_challenge_cost_override VALUES (104,7,2,2,101,201,4,'');", 3819)
+print("PASS: versioned override storage, scoped keys, rollback, protected rite and category constraints")

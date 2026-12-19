@@ -1410,15 +1410,15 @@ public:
             "SELECT COUNT(*),SUM(engine='InnoDB') FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
             "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death',"
-            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile')");
+            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile','naxx_challenge_cost_override')");
         snapshotSchemaState = SnapshotSchemaState::Unsafe;
         if (result)
         {
             auto const count = result->Fetch()[0].Get<uint64>();
             if (!count)
                 snapshotSchemaState = SnapshotSchemaState::Absent;
-            else if (count == 8 && !result->Fetch()[1].IsNull() &&
-                result->Fetch()[1].Get<uint64>() == 8)
+            else if (count == 9 && !result->Fetch()[1].IsNull() &&
+                result->Fetch()[1].Get<uint64>() == 9)
                 snapshotSchemaState = SnapshotSchemaState::Ready;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Ready)
@@ -1433,8 +1433,9 @@ public:
                 "(table_name='naxx_challenge_hardcore_death' AND column_name IN ('guid','rule_id','death_level','died_at')) OR "
                 "(table_name='naxx_challenge_semi_pending' AND column_name IN ('guid','rule_id','died_at')) OR "
                 "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')) OR "
-                "(table_name='naxx_challenge_cost_profile' AND column_name IN ('guid','rule_id','riding_quarters','mount_quarters','class_quarters','profession_quarters','vendor_quarters','flight_quarters','repair_quarters')))");
-            if (!columns || columns->Fetch()[0].Get<uint64>() != 39)
+                "(table_name='naxx_challenge_cost_profile' AND column_name IN ('guid','rule_id','riding_quarters','mount_quarters','class_quarters','profession_quarters','vendor_quarters','flight_quarters','repair_quarters')) OR "
+                "(table_name='naxx_challenge_cost_override' AND column_name IN ('guid','revision','entry_count','offer_kind','npc_entry','offer_id','category','reason')))");
+            if (!columns || columns->Fetch()[0].Get<uint64>() != 47)
                 snapshotSchemaState = SnapshotSchemaState::Unsafe;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Unsafe)
