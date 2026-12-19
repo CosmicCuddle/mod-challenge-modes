@@ -486,6 +486,8 @@ void MirrorSnapshot(Player* player, NaxxChallenge::StoredRun const& run)
     ApplySnapshotMaintenancePolicy(player, run);
     for (auto const& rule : NaxxChallenge::Rules)
     {
+        if (!NaxxChallenge::IsLegacyRule(rule.slot))
+            continue; // New rules never expand or repurpose the old settings vector.
         auto const state = run.lifecycle.find(rule.slot);
         bool const active = state != run.lifecycle.end() &&
             state->second.status == NaxxChallenge::RuleStatus::Active;
@@ -753,7 +755,8 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
     // mutation before acknowledged commit, and never replace a non-empty run.
     PlayerSettingVector mirror(HARDCORE_DEAD + 1);
     for (auto const& rule : Rules)
-        mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
+        if (IsLegacyRule(rule.slot))
+            mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
     mirror[HARDCORE_DEAD].value = 0;
     tx->Append(PlayerSettingsStore::PrepareReplaceStatement(guid, "mod-challenge-modes", mirror));
     tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
@@ -803,11 +806,11 @@ bool ChallengeModes::challengeEnabledForPlayer(ChallengeModeSettings setting, Pl
 bool ChallengeModes::challengeEnabled(ChallengeModeSettings setting) const
 {
     auto const* rule = NaxxChallenge::FindRule(setting);
-    if (!rule)
-        return false;
+    if (!rule || !NaxxChallenge::IsLegacyRule(setting))
+        return false; // Cost of Living enrollment remains disabled until all pricing paths are wired.
 
     // Retain the original configuration fields and keys.
-    static constexpr std::array<bool ChallengeModes::*, NaxxChallenge::Rules.size()> enabledFields{{
+    static constexpr std::array<bool ChallengeModes::*, NaxxChallenge::LegacyRuleCount> enabledFields{{
         &ChallengeModes::hardcoreEnable, &ChallengeModes::semiHardcoreEnable,
         &ChallengeModes::selfCraftedEnable, &ChallengeModes::itemQualityLevelEnable,
         &ChallengeModes::slowXpGainEnable, &ChallengeModes::verySlowXpGainEnable,
@@ -1205,15 +1208,15 @@ public:
             "SELECT COUNT(*),SUM(engine='InnoDB') FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
             "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death',"
-            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item')");
+            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile')");
         snapshotSchemaState = SnapshotSchemaState::Unsafe;
         if (result)
         {
             auto const count = result->Fetch()[0].Get<uint64>();
             if (!count)
                 snapshotSchemaState = SnapshotSchemaState::Absent;
-            else if (count == 7 && !result->Fetch()[1].IsNull() &&
-                result->Fetch()[1].Get<uint64>() == 7)
+            else if (count == 8 && !result->Fetch()[1].IsNull() &&
+                result->Fetch()[1].Get<uint64>() == 8)
                 snapshotSchemaState = SnapshotSchemaState::Ready;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Ready)
@@ -1227,8 +1230,9 @@ public:
                 "(table_name='naxx_challenge_reward_claim' AND column_name IN ('guid','rule_id','level','reward_kind','claimed_at')) OR "
                 "(table_name='naxx_challenge_hardcore_death' AND column_name IN ('guid','rule_id','death_level','died_at')) OR "
                 "(table_name='naxx_challenge_semi_pending' AND column_name IN ('guid','rule_id','died_at')) OR "
-                "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')))");
-            if (!columns || columns->Fetch()[0].Get<uint64>() != 30)
+                "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')) OR "
+                "(table_name='naxx_challenge_cost_profile' AND column_name IN ('guid','rule_id','riding_quarters','mount_quarters','class_quarters','profession_quarters','vendor_quarters','flight_quarters','repair_quarters')))");
+            if (!columns || columns->Fetch()[0].Get<uint64>() != 39)
                 snapshotSchemaState = SnapshotSchemaState::Unsafe;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Unsafe)
@@ -1910,7 +1914,7 @@ public:
     {
         NaxxChallenge::RuleMask active = 0;
         for (auto const& rule : NaxxChallenge::Rules)
-            if (playerSettingEnabled(player, rule.slot))
+            if (NaxxChallenge::IsLegacyRule(rule.slot) && playerSettingEnabled(player, rule.slot))
                 active |= NaxxChallenge::Bit(rule.slot);
         return active;
     }
@@ -1943,7 +1947,7 @@ public:
             return true;
         }
 
-        static constexpr std::array<char const*, NaxxChallenge::Rules.size()> labels{{
+        static constexpr std::array<char const*, NaxxChallenge::LegacyRuleCount> labels{{
             "启用极限模式", "启用半极限模式", "启用自制装备模式", "启用低品质装备模式",
             "启用慢速经验模式", "启用极慢经验模式", "启用任务经验专属模式", "启用铁人模式"
         }};
@@ -1953,7 +1957,7 @@ public:
 
         auto const active = ActiveLegacyRules(player);
         for (auto const& rule : NaxxChallenge::Rules)
-            if (sChallengeModes->challengeEnabled(rule.slot) &&
+            if (NaxxChallenge::IsLegacyRule(rule.slot) && sChallengeModes->challengeEnabled(rule.slot) &&
                 NaxxChallenge::CanAdd(active, rule.slot) == NaxxChallenge::AddResult::Allowed)
                 AddGossipItemFor(player, GOSSIP_ICON_CHAT, labels[static_cast<std::size_t>(rule.slot)], 0, rule.slot);
 
@@ -1980,7 +1984,7 @@ public:
                 ConfirmDevelopmentEnrollment(player, selected);
                 return true;
             }
-            if (action < NaxxChallenge::Rules.size())
+            if (action < NaxxChallenge::LegacyRuleCount)
             {
                 auto const bit = NaxxChallenge::Bit(static_cast<ChallengeModeSettings>(action));
                 auto const candidate = draft->selected ^ bit;
@@ -1992,7 +1996,7 @@ public:
             return true;
         }
         if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
-            !ChallengeEntryAccountAllowed(player) || sender != 0 || action >= NaxxChallenge::Rules.size())
+            !ChallengeEntryAccountAllowed(player) || sender != 0 || action >= NaxxChallenge::LegacyRuleCount)
         {
             CloseGossipMenuFor(player);
             return true;
