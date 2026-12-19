@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace NaxxChallenge::CostOfLiving
 {
@@ -94,6 +95,30 @@ constexpr std::optional<Category> ClassifyVendor(bool mountItemTag, bool verifie
     if (unresolvedEvidence || (mountItemTag && !verifiedMountSpell))
         return std::nullopt;
     return verifiedMountSpell ? Category::Mount : Category::Vendor;
+}
+
+// Each leg is a native effective discounted copper price. Freeze the
+// complete route once; instant and normal flight must use the same sum.
+// Per-leg rounding is a provisional candidate, not an approved preset.
+inline std::optional<std::vector<std::uint32_t>> QuoteFlightRoute(
+    Profile const& profile, std::vector<std::uint32_t> const& effectiveLegs, std::uint32_t cap)
+{
+    if (!profile.Valid() || effectiveLegs.empty())
+        return std::nullopt;
+    std::vector<std::uint32_t> quoted;
+    quoted.reserve(effectiveLegs.size());
+    std::uint64_t total = 0;
+    for (auto leg : effectiveLegs)
+    {
+        auto const price = EffectiveCopper(&profile, Category::Flight, leg, cap);
+        if (!price)
+            return std::nullopt;
+        total += *price;
+        if (total > cap)
+            return std::nullopt;
+        quoted.push_back(*price);
+    }
+    return quoted;
 }
 
 // Enrollment itself blocks guild funding, including a neutral 1x repair

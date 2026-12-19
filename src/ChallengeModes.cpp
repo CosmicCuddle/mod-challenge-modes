@@ -1274,6 +1274,24 @@ public:
         return true;
     }
 
+    bool OnPlayerFinalTaxiFares(Player const* player, Creature const* flightmaster,
+        std::vector<uint32>& legCosts, bool& useQuotedFares) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        if (!flightmaster || !params->costOfLiving)
+            return false;
+        auto quote = QuoteFlightRoute(*params->costOfLiving, legCosts,
+            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!quote)
+            return false;
+        legCosts = std::move(*quote);
+        useQuotedFares = true;
+        return true;
+    }
+
     void OnPlayerAfterXPModifier(Player* player, std::string const& modifier,
         uint32 before, uint32& amount) override
     {

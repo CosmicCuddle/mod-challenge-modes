@@ -70,6 +70,17 @@ int main()
     CHECK(EffectiveCopper(&draft, *ClassifyVendor(false, false, false), 7, cap) == 10);
     CHECK(QuotedQuantityCopper(17, 3, cap) == 51);
     CHECK(QuotedQuantityCopper(10, 3, cap) == 30);
+    auto const flight = QuoteFlightRoute(draft, {7, 0, 13}, cap);
+    CHECK(flight && flight->size() == 3);
+    CHECK((*flight)[0] == 14 && (*flight)[1] == 0 && (*flight)[2] == 26);
+    CHECK(QuoteFlightRoute(neutral, {7, 0, 13}, cap) == (std::vector<std::uint32_t>{7, 0, 13}));
+    CHECK(!QuoteFlightRoute(draft, {}, cap));
+    CHECK(!QuoteFlightRoute(invalid, {1}, cap));
+    CHECK(!QuoteFlightRoute(draft, {cap}, cap));
+    CHECK(!QuoteFlightRoute(draft, {cap / 2, 2}, cap));
+    Profile quarter;
+    quarter.quarters[static_cast<std::size_t>(Category::Flight)] = 5;
+    CHECK(QuoteFlightRoute(quarter, {3, 3}, cap) == (std::vector<std::uint32_t>{3, 3}));
     // Both display and charge paths consume the final effective copper, not
     // the original base cost. Refunds use the resulting actual debit.
     CHECK(EffectiveCopper(&draft, Category::ClassTraining, 85, cap) == 255);
