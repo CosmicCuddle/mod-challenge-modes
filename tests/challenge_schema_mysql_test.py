@@ -246,3 +246,33 @@ assert execute("SELECT COUNT(*) FROM naxx_challenge_reward_claim WHERE guid=14;"
 assert execute("SELECT COUNT(*) FROM fixture_reward_mail;") == "1"
 assert execute("SELECT COUNT(*) FROM fixture_reward_item;") == "1"
 print("PASS: item claim eligibility, atomic synthetic delivery and duplicate protection")
+
+# Hardcore's first death records the observed level, not a later character
+# level. Its failure is independent of other active challenges.
+execute("""
+INSERT INTO naxx_challenge_run VALUES (15,1,1000);
+INSERT INTO characters (guid,level) VALUES (15,11);
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (15,'hardcore',1,1065353216,0,1),(15,'slow-xp',1,1056964608,0,1);
+""")
+death = """
+INSERT INTO naxx_challenge_hardcore_death (guid,rule_id,death_level,died_at)
+VALUES (15,(SELECT rule_id FROM naxx_challenge_rule WHERE guid=15
+AND rule_id='hardcore' AND status='active'),11,1800);
+UPDATE naxx_challenge_rule SET status='failed',ended_at=1800
+WHERE guid=15 AND rule_id='hardcore' AND status='active';
+"""
+execute("START TRANSACTION;" + death + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_hardcore_death WHERE guid=15;") == "0"
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=15 AND rule_id='hardcore';") == "active"
+execute("START TRANSACTION;" + death + "COMMIT;")
+execute("START TRANSACTION;" + death.replace(",11,1800", ",12,1900") + "COMMIT;", 1048)
+execute("UPDATE characters SET level=12 WHERE guid=15;")
+assert execute("""
+SELECT r.status,r.ended_at,d.death_level,d.died_at FROM naxx_challenge_rule r
+JOIN naxx_challenge_hardcore_death d ON d.guid=r.guid AND d.rule_id=r.rule_id
+WHERE r.guid=15 AND r.rule_id='hardcore';
+""") == "failed\t1800\t11\t1800"
+assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=15 AND rule_id='slow-xp';") == "active"
+print("PASS: first Hardcore death integrity, rollback, repeat rejection, independent lifecycle")
