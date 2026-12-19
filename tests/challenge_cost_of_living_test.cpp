@@ -60,6 +60,16 @@ int main()
     CHECK(!ClassifyTrainer(TrainerKind::Unknown, false, false).valid);
     CHECK(ClassifyTrainer(TrainerKind::Pet, false, false).valid);
     CHECK(!ClassifyTrainer(TrainerKind::Pet, false, false).category);
+    CHECK(ClassifyVendor(false, false, false) == Category::Vendor);
+    CHECK(ClassifyVendor(true, true, false) == Category::Mount);
+    CHECK(ClassifyVendor(false, true, false) == Category::Mount);
+    CHECK(!ClassifyVendor(true, false, false));
+    CHECK(!ClassifyVendor(false, false, true));
+    CHECK(!ClassifyVendor(true, true, true));
+    CHECK(EffectiveCopper(&draft, *ClassifyVendor(true, true, false), 7, cap) == 17);
+    CHECK(EffectiveCopper(&draft, *ClassifyVendor(false, false, false), 7, cap) == 10);
+    CHECK(QuotedQuantityCopper(17, 3, cap) == 51);
+    CHECK(QuotedQuantityCopper(10, 3, cap) == 30);
     // Both display and charge paths consume the final effective copper, not
     // the original base cost. Refunds use the resulting actual debit.
     CHECK(EffectiveCopper(&draft, Category::ClassTraining, 85, cap) == 255);

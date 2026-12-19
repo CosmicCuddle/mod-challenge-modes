@@ -88,6 +88,14 @@ constexpr TrainerClassification ClassifyTrainer(TrainerKind kind, bool ridingSki
     return {false, std::nullopt}; // Do not guess that every mount trainer spell grants riding.
 }
 
+// Use item and taught-spell evidence rather than the vendor's name.
+constexpr std::optional<Category> ClassifyVendor(bool mountItemTag, bool verifiedMountSpell, bool unresolvedEvidence)
+{
+    if (unresolvedEvidence || (mountItemTag && !verifiedMountSpell))
+        return std::nullopt;
+    return verifiedMountSpell ? Category::Mount : Category::Vendor;
+}
+
 // Enrollment itself blocks guild funding, including a neutral 1x repair
 // setting. Never silently convert a guild-funded request to personal debit.
 constexpr bool RepairFundingAllowed(Profile const* profile, bool guildFunded)

@@ -12,6 +12,7 @@
 #include "World.h"
 #include "WorldSession.h"
 #include "Trainer.h"
+#include "ItemTemplate.h"
 #include <limits>
 
 // Playerbots is optional for the module, but the Naxxramas integration
@@ -1186,6 +1187,69 @@ public:
         if (!price)
             return false;
         cost = static_cast<int32>(*price);
+        return true;
+    }
+
+    bool OnPlayerFinalVendorPrice(Player const* player, Creature const* /*vendor*/,
+        ItemTemplate const* item, uint32 extendedCost, uint32& bundlePrice, bool& useBundlePrice) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        if (!params->costOfLiving || !item)
+            return false;
+        if (!bundlePrice)
+            return true; // No copper charge; preserve other currencies.
+        // Mixed-cost scope remains an owner decision. Do not expose the
+        // incomplete profile to players; a paid mixed offer is unresolved.
+        if (extendedCost)
+            return false;
+
+        bool const mountTag = item->Class == ITEM_CLASS_MISC && item->SubClass == ITEM_SUBCLASS_JUNK_MOUNT;
+        bool verifiedMount = false;
+        bool unresolved = false;
+        std::vector<uint32> path;
+        auto inspect = [&](auto&& self, uint32 id, bool taught) -> bool
+        {
+            if (path.size() >= 4 || std::find(path.begin(), path.end(), id) != path.end())
+                return false;
+            auto const* spell = sSpellMgr->GetSpellInfo(id);
+            if (!spell)
+                return false;
+            path.push_back(id);
+            // Direct-use mount effects only count for a mount-tagged item;
+            // an unrelated temporary mount effect is not a learned mount.
+            if ((taught || mountTag) && spell->HasAura(SPELL_AURA_MOUNTED))
+                verifiedMount = true;
+            for (auto const& effect : spell->GetEffects())
+                if (effect.IsEffect(SPELL_EFFECT_LEARN_SPELL) && !self(self, effect.TriggerSpell, true))
+                    return false;
+            path.pop_back();
+            return true;
+        };
+        for (auto const& spell : item->Spells)
+        {
+            bool const learned = spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID;
+            bool const used = spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE ||
+                spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_NO_DELAY_USE;
+            if ((!learned && !used) || !spell.SpellId)
+                continue;
+            if (spell.SpellId < 0 || !inspect(inspect, static_cast<uint32>(spell.SpellId), learned))
+            {
+                unresolved = true;
+                break;
+            }
+        }
+        auto const category = ClassifyVendor(mountTag, verifiedMount, unresolved);
+        if (!category)
+            return false;
+        auto const price = EffectiveCopper(&*params->costOfLiving, *category, bundlePrice,
+            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!price)
+            return false;
+        bundlePrice = *price;
+        useBundlePrice = true; // Provisional quote-times-quantity rule; no enrollment yet.
         return true;
     }
 
