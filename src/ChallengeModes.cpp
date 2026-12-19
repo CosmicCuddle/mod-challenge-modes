@@ -998,7 +998,20 @@ public:
         player->CustomData.Set(SnapshotCacheKey, cache);
     }
 
-    void OnPlayerFinalXP(Player* player, uint32 baseAmount, uint32& amount, Unit* /*victim*/, uint8 xpSource) override
+    void OnPlayerAfterXPModifier(Player* player, std::string const& modifier,
+        uint32 before, uint32& amount) override
+    {
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run || modifier != "IndividualXP")
+            return;
+        NaxxChallenge::RuleMask active = 0;
+        for (auto const& [slot, lifecycle] : cache->loaded.run->lifecycle)
+            if (lifecycle.status == NaxxChallenge::RuleStatus::Active)
+                active |= NaxxChallenge::Bit(slot);
+        amount = NaxxChallenge::GuardPersonalXP(active, modifier, before, amount);
+    }
+
+    void OnPlayerFinalXP(Player* player, uint32 /*baseAmount*/, uint32& amount, Unit* /*victim*/, uint8 xpSource) override
     {
         auto const* cache = GetSnapshotCache(player);
         if (!cache || !cache->loaded.run || !amount)
@@ -1016,7 +1029,7 @@ public:
             if (Pet* pet = player->GetPet())
                 pet->GivePetXP(player->GetGroup() ? amount / 2 : amount);
         }
-        amount = NaxxChallenge::FinalChallengeXP(run.snapshot, active, baseAmount, amount, quest);
+        amount = NaxxChallenge::FinalChallengeXP(run.snapshot, active, amount, quest);
     }
 
     void OnPlayerCalculateTalentsPoints(Player const* player, uint32& points) override
