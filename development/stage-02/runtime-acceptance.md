@@ -75,3 +75,7 @@ Stage 7 (and relevant intermediate stage checks). No testing obligations are
 waived. Alternatively complete character-level testing before Stage 3. Until
 explicit approval, Stage 2 remains active; no Stage 3 implementation, public
 enrollment, stable merge or production installation is authorized.
+
+## Owner decision — scoped acceptance
+CosmicCuddle approved: "I approve the five proposed gameplay policies, scoped acceptance of Stage 2 and commencement of Stage 3 — Cost of Living. Carry forward all outstanding gameplay and regression testing without waiving any requirements. Preserve all existing custom modifications. No production deployment or stable merges."
+Stage 2 development baseline accepted within this scope. In-game scenarios, migration, full installed-stack validation, backup/rollback, and final release acceptance remain mandatory. Public enrollment remains disabled. No change to proposed Cost of Living rates or name approval status.
