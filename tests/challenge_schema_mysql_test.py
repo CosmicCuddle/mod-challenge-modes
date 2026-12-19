@@ -276,3 +276,42 @@ WHERE r.guid=15 AND r.rule_id='hardcore';
 """) == "failed\t1800\t11\t1800"
 assert execute("SELECT status FROM naxx_challenge_rule WHERE guid=15 AND rule_id='slow-xp';") == "active"
 print("PASS: first Hardcore death integrity, rollback, repeat rejection, independent lifecycle")
+
+# Semi-Hardcore: only captured item GUIDs are removed. A rollback must retain
+# the pending penalty, and retry cannot remove a replacement in the same slot.
+execute("""
+INSERT INTO naxx_challenge_run VALUES (16,1,1000);
+INSERT INTO characters (guid,level) VALUES (16,20);
+ALTER TABLE characters ADD COLUMN money INT UNSIGNED NOT NULL DEFAULT 0;
+UPDATE characters SET money=5000 WHERE guid=16;
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (16,'semi-hardcore',1,1065353216,0,1);
+CREATE TABLE fixture_semi_inventory (item_guid INT UNSIGNED PRIMARY KEY,
+  guid INT UNSIGNED NOT NULL, slot INT UNSIGNED NOT NULL) ENGINE=InnoDB;
+INSERT INTO fixture_semi_inventory VALUES (101,16,0),(102,16,1),(103,16,23),(104,17,0);
+INSERT INTO naxx_challenge_semi_pending VALUES (16,'semi-hardcore',1800);
+INSERT INTO naxx_challenge_semi_pending_item VALUES (16,101),(16,102);
+""")
+# Simulate prior removal and a replacement: the SQL fixture targets identity,
+# while the runtime conservatively refuses a captured item moved out of worn gear.
+execute("DELETE FROM fixture_semi_inventory WHERE item_guid=101; INSERT INTO fixture_semi_inventory VALUES (105,16,0);")
+penalty = """
+DELETE i FROM fixture_semi_inventory i JOIN naxx_challenge_semi_pending_item p
+ON p.guid=i.guid AND p.item_guid=i.item_guid WHERE p.guid=16;
+UPDATE characters c JOIN naxx_challenge_semi_pending p ON p.guid=c.guid
+SET c.money=0 WHERE c.guid=16;
+DELETE FROM naxx_challenge_semi_pending WHERE guid=16 AND died_at=1800;
+"""
+execute("START TRANSACTION;" + penalty + "ROLLBACK;")
+assert execute("SELECT money FROM characters WHERE guid=16;") == "5000"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_semi_pending_item WHERE guid=16;") == "2"
+assert execute("SELECT COUNT(*) FROM fixture_semi_inventory WHERE item_guid=102;") == "1"
+execute("START TRANSACTION;" + penalty + "COMMIT;")
+assert execute("SELECT money FROM characters WHERE guid=16;") == "0"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_semi_pending_item WHERE guid=16;") == "0"
+assert execute("SELECT item_guid FROM fixture_semi_inventory ORDER BY item_guid;") == "103\n104\n105"
+execute("UPDATE characters SET money=200 WHERE guid=16;")
+execute("START TRANSACTION;" + penalty + "COMMIT;")
+assert execute("SELECT money FROM characters WHERE guid=16;") == "200"
+print("PASS: pending Semi-Hardcore penalty rollback, exact item identity, independent inventory and replay protection")
