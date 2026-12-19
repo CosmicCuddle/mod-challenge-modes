@@ -1,7 +1,16 @@
 diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
 --- a/src/MultiBotBridge.cpp
 +++ b/src/MultiBotBridge.cpp
-@@ -16336,6 +16336,12 @@ bool ApplyMaintenanceToBot(Player* bot, PlayerbotAI* botAI, std::string& reason)
+@@ -15520,6 +15520,8 @@
+         reason = "NO_BOT";
+     else if (!requester->IsInWorld() || !bot->IsInWorld() || !bot->GetSession())
+         reason = "NOT_IN_WORLD";
++    else if (bot->IsAutomatedMaintenanceBlocked())
++        reason = "CHALLENGE_RESTRICTED";
+     else if (!bot->IsAlive())
+         reason = "DEAD";
+     else if (bot->IsInCombat())
+@@ -16336,6 +16338,12 @@
          return false;
      }
  
@@ -14,3 +23,12 @@ diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
      if (!PLAYERBOT_CONFIG(MaintenanceCommand, maintenanceCommand))
      {
          reason = "DISABLED";
+@@ -16671,6 +16679,8 @@
+         {
+             if (!argument.empty())
+                 reason = "BAD_ARGUMENT";
++            else if (requester->IsAutomatedMaintenanceBlocked())
++                reason = "CHALLENGE_RESTRICTED";
+             else if (!PLAYERBOT_CONFIG(AutoGearCommand, autoGearCommand))
+                 reason = "DISABLED";
+             else if (!PLAYERBOT_CONFIG(AutoGearCommandAltBots, autoGearCommandAltBots) &&
