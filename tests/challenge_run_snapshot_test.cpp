@@ -33,7 +33,10 @@ int main()
                     expected = false;
             }
         CHECK(ValidSelection(mask) == expected);
-        CHECK(RunSnapshot::Create(entries).has_value() == expected);
+        // A list of known entries cannot represent the reserved mask bit.
+        // Test raw invalid masks above, and construction only for representable masks.
+        if (!(mask & ~KnownRulesMask()))
+            CHECK(RunSnapshot::Create(entries).has_value() == expected);
     }
     CHECK(!ValidSelection(1u << 8));
     CHECK(!ValidSelection(Bit(SETTING_SLOW_XP_GAIN) | (1u << 31)));
