@@ -130,7 +130,11 @@ diff --git a/src/Ai/Base/Actions/BuyAction.cpp b/src/Ai/Base/Actions/BuyAction.c
 diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/RepairAllAction.cpp
 --- a/src/Ai/Base/Actions/RepairAllAction.cpp
 +++ b/src/Ai/Base/Actions/RepairAllAction.cpp
-@@ -25,21 +25,29 @@
+@@ -12,2 +12,2 @@
+-bool RepairAllAction::Execute(Event /*event*/)
++bool RepairAllAction::Execute(Event event)
+ {
+@@ -25,21 +25,41 @@
          float discountMod = bot->GetReputationPriceDiscount(unit);
  
 -        uint32 botMoney = bot->GetMoney();
@@ -153,12 +157,24 @@ diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/Repai
 +        uint32 totalCost = 0;
 +        if (bot->RequiresNativeNpcServicePricing())
 +        {
++            // Candidate: only an existing explicit master chat command.
++            // Automatic repair consent is not yet approved.
++            if (!event.getOwner() || event.getOwner() != botAI->GetMaster() ||
++                event.GetSource() != "repair" || !event.getPacket().empty())
++                return false;
++            uint64 requestId = 0;
 +            uint32 quote = 0;
-+            if (!bot->QuoteDurabilityRepair(ObjectGuid::Empty, discountMod, false, quote) || !bot->HasEnoughMoney(quote))
++            if (!bot->PrepareNpcRepairConfirmation(guid, ObjectGuid::Empty, false, requestId, quote))
 +                return false;
-+            totalCost = bot->DurabilityRepairAll(true, discountMod, false);
-+            if (totalCost != quote)
++            if (!bot->HasEnoughMoney(quote))
++            {
++                bot->CancelNpcServiceConfirmation();
++                botAI->TellError("Challenge repair: insufficient funds.");
 +                return false;
++            }
++            if (!bot->ConfirmNpcRepair(requestId))
++                return false;
++            totalCost = quote;
 +        }
 +        else
 +        {
@@ -177,3 +193,100 @@ diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/Repai
 +        }
  
          if (totalCost > 0)
+diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction.cpp
+--- a/src/Ai/Base/Actions/TaxiAction.cpp
++++ b/src/Ai/Base/Actions/TaxiAction.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "TaxiAction.h"
++#include "ChatHelper.h"
+ #include "Config.h"
+ #include "Event.h"
+ #include "LastMovementValue.h"
+@@ -23,6 +24,8 @@
+     if ((!p.empty() && (p.GetOpcode() == CMSG_TAXICLEARALLNODES || p.GetOpcode() == CMSG_TAXICLEARNODE)) ||
+         param == "clear")
+     {
++        if (bot->RequiresNativeNpcServicePricing())
++            bot->CancelNpcServiceConfirmation();
+         movement.taxiNodes.clear();
+         movement.Set(nullptr);
+         botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
+@@ -59,9 +62,19 @@
+                 }
+         }
+ 
+-        // Only for follower bots
+-        if (botAI->HasGameClientMaster())
++        // A follower packet is not explicit spending consent. Keep this
++        // candidate fail-closed pending review; ordinary scheduling is unchanged.
++        if (bot->RequiresNativeNpcServicePricing() && param != "?" &&
++            (!p.empty() || !event.getOwner() || event.getOwner() != botAI->GetMaster() ||
++             event.GetSource() != "taxi" || param.empty()))
+         {
++            botAI->TellError("Challenge taxi: explicit route selection required.");
++            return false;
++        }
++
++        // Only for follower bots on the legacy path
++        if (botAI->HasGameClientMaster() && !bot->RequiresNativeNpcServicePricing())
++        {
+             uint32 index = botAI->GetGroupSlotIndex(bot);
+             uint32 delay = sPlayerbotAIConfig.BotTaxiDelayMin +
+                           index * sPlayerbotAIConfig.BotTaxiGapMs +
+@@ -102,6 +115,15 @@
+ 
+                 std::ostringstream out;
+                 out << index++ << ": " << dest->name[0];
++                if (bot->RequiresNativeNpcServicePricing())
++                {
++                    uint32 copper = 0;
++                    std::vector<uint32> fares;
++                    if (bot->QuoteNpcTaxiRoute(npc, {entry->from, entry->to}, copper, fares))
++                        out << " - " << chat->formatMoney(copper);
++                    else
++                        out << " - unavailable";
++                }
+                 botAI->TellMasterNoFacing(out.str());
+             }
+ 
+@@ -111,14 +133,38 @@
+         uint32 selected = atoi(param.c_str());
+         if (selected)
+         {
++            if (selected > nodes.size())
++                return false;
+             uint32 path = nodes[selected - 1];
+             TaxiPathEntry const* entry = sTaxiPathStore.LookupEntry(path);
+             if (!entry)
+                 return false;
+ 
++            if (bot->RequiresNativeNpcServicePricing())
++            {
++                uint64 requestId = 0;
++                uint32 copper = 0;
++                if (!bot->PrepareNpcTaxiConfirmation(npc->GetGUID(), {entry->from, entry->to}, requestId, copper))
++                    return false;
++                if (!bot->HasEnoughMoney(copper))
++                {
++                    bot->CancelNpcServiceConfirmation();
++                    botAI->TellError("Challenge taxi: insufficient funds.");
++                    return false;
++                }
++                if (!bot->ConfirmNpcTaxiRoute(requestId))
++                    return false;
++                std::ostringstream receipt;
++                receipt << "Challenge taxi paid: " << chat->formatMoney(copper);
++                botAI->TellMasterNoFacing(receipt.str());
++                return true;
++            }
+             return bot->ActivateTaxiPathTo({entry->from, entry->to}, npc, 0);
+         }
+ 
++        if (bot->RequiresNativeNpcServicePricing())
++            return false; // No implicit saved-route or delayed follower debit.
++
+         if (!movement.taxiNodes.empty() && !bot->ActivateTaxiPathTo(movement.taxiNodes, npc, 0))
+         {
+             movement.taxiNodes.clear();
