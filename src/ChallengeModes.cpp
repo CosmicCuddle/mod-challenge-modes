@@ -47,14 +47,18 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
     constexpr RuleMask supported = Bit(SETTING_HARDCORE) | Bit(SETTING_SELF_CRAFTED) | Bit(SETTING_ITEM_QUALITY_LEVEL) |
-        Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN) | Bit(SETTING_QUEST_XP_ONLY);
+        Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN) | Bit(SETTING_QUEST_XP_ONLY) | Bit(SETTING_IRON_MAN);
     if (run.snapshot.Selected() & ~supported)
+        return false;
+    bool const ironMan = (run.snapshot.Selected() & Bit(SETTING_IRON_MAN)) != 0;
+    // Isolated fixture only: hold overlapping death/equipment selections until approved.
+    if (ironMan && (run.snapshot.Selected() & (Bit(SETTING_HARDCORE) | Bit(SETTING_ITEM_QUALITY_LEVEL))))
         return false;
     uint64 totalTalents = 0;
     for (auto const& entry : run.snapshot.Entries())
     {
         auto const& p = entry.parameters;
-        if (p.disableLevel > 255)
+        if (p.disableLevel > 255 || (ironMan && !p.talents.empty()))
             return false;
         for (auto const& [level, title] : p.titles)
             if (level < 2 || !sCharTitlesStore.LookupEntry(title))
@@ -555,6 +559,28 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
     auto snapshot = CaptureDevelopmentSelection(selected);
     if (!snapshot)
         return;
+
+    // Existing equipment must already comply. No automatic destruction,
+    // unequip, talent reset or group removal on enrollment.
+    using NaxxChallenge::Bit;
+    if ((selected & Bit(SETTING_IRON_MAN)) &&
+        (player->GetGroup() || !player->GetTalentMap().empty()))
+        return;
+    for (uint8 slot = 0; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        Item const* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!item)
+            continue;
+        auto const* proto = item->GetTemplate();
+        if (!proto)
+            return;
+        if ((selected & Bit(SETTING_SELF_CRAFTED)) &&
+            (!proto->HasSignature() || item->GetGuidValue(ITEM_FIELD_CREATOR) != player->GetGUID()))
+            return;
+        if ((selected & (Bit(SETTING_ITEM_QUALITY_LEVEL) | Bit(SETTING_IRON_MAN))) &&
+            proto->Quality > ITEM_QUALITY_NORMAL)
+            return;
+    }
 
     auto const guid = player->GetGUID().GetCounter();
     if (LoadRun(guid).state != LoadState::Absent)
@@ -1407,8 +1433,27 @@ class ChallengeMode_IronMan : public ChallengeMode
 public:
     ChallengeMode_IronMan() : ChallengeMode("ChallengeMode_IronMan", SETTING_IRON_MAN) {}
 
+    bool OnPlayerCanResurrect(Player* player) override
+    {
+        return !GetActiveSnapshotParameters(player, SETTING_IRON_MAN);
+    }
+
+    bool OnPlayerCanLearnTalent(Player* player, TalentEntry const* /*talent*/, uint32 /*rank*/) override
+    {
+        return !GetActiveSnapshotParameters(player, SETTING_IRON_MAN);
+    }
+
+    void OnPlayerCalculateTalentsPoints(Player const* player, uint32& points) override
+    {
+        if (GetActiveSnapshotParameters(player, SETTING_IRON_MAN))
+            points = 0;
+    }
+
+
     void OnPlayerResurrect(Player* player, float /*restore_percent*/, bool& /*applySickness*/) override
     {
+        if (GetSnapshotCache(player))
+            return; // Snapshot runs use the pre-resurrection veto.
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_IRON_MAN, player))
         {
             return;
@@ -1450,8 +1495,10 @@ public:
         return pItem->GetTemplate()->Quality <= ITEM_QUALITY_NORMAL;
     }
 
-    bool OnPlayerCanApplyEnchantment(Player* player, Item* /*item*/, EnchantmentSlot /*slot*/, bool /*apply*/, bool /*apply_dur*/, bool /*ignore_condition*/) override
+    bool OnPlayerCanApplyEnchantment(Player* player, Item* /*item*/, EnchantmentSlot /*slot*/, bool apply, bool /*apply_dur*/, bool /*ignore_condition*/) override
     {
+        if (GetSnapshotCache(player) && !apply)
+            return true; // Removing an existing effect must remain possible.
         if (!sChallengeModes->challengeEnabledForPlayer(SETTING_IRON_MAN, player))
         {
             return true;
