@@ -73,3 +73,24 @@ CREATE TABLE IF NOT EXISTS `naxx_challenge_hardcore_death` (
   CONSTRAINT `naxx_hc_death_valid` CHECK
     (`rule_id` = 'hardcore' AND `death_level` > 0 AND `died_at` > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Pending Semi-Hardcore creature-death penalty; only the original worn
+-- item GUIDs are eligible for removal. Cleared with inventory/gold save.
+CREATE TABLE IF NOT EXISTS `naxx_challenge_semi_pending` (
+  `guid` INT UNSIGNED NOT NULL,
+  `rule_id` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'semi-hardcore',
+  `died_at` BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (`guid`),
+  CONSTRAINT `naxx_semi_pending_rule_fk` FOREIGN KEY (`guid`, `rule_id`)
+    REFERENCES `naxx_challenge_rule` (`guid`, `rule_id`),
+  CONSTRAINT `naxx_semi_pending_valid` CHECK (`rule_id` = 'semi-hardcore' AND `died_at` > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `naxx_challenge_semi_pending_item` (
+  `guid` INT UNSIGNED NOT NULL,
+  `item_guid` INT UNSIGNED NOT NULL,
+  PRIMARY KEY (`guid`, `item_guid`),
+  CONSTRAINT `naxx_semi_pending_item_fk` FOREIGN KEY (`guid`)
+    REFERENCES `naxx_challenge_semi_pending` (`guid`) ON DELETE CASCADE,
+  CONSTRAINT `naxx_semi_pending_item_valid` CHECK (`item_guid` > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
