@@ -315,3 +315,45 @@ execute("UPDATE characters SET money=200 WHERE guid=16;")
 execute("START TRANSACTION;" + penalty + "COMMIT;")
 assert execute("SELECT money FROM characters WHERE guid=16;") == "200"
 print("PASS: pending Semi-Hardcore penalty rollback, exact item identity, independent inventory and replay protection")
+
+# A separate durable enrollment fence survives changes to the legacy mirror.
+# A missing snapshot for a marked GUID must never become an ordinary login.
+marker = "INSERT INTO character_settings VALUES (17,'naxx-challenge-enrolled','1');"
+run17 = "INSERT INTO naxx_challenge_run VALUES (17,1,2000);"
+execute("START TRANSACTION;" + marker + run17 + "ROLLBACK;")
+assert execute("SELECT COUNT(*) FROM character_settings WHERE guid=17;") == "0"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_run WHERE guid=17;") == "0"
+execute("START TRANSACTION;" + marker + run17 + """
+INSERT INTO naxx_challenge_rule
+(guid,rule_id,handler_version,xp_multiplier_bits,disable_level,item_reward_amount)
+VALUES (17,'slow-xp',1,1056964608,0,1);
+INSERT INTO character_settings VALUES (17,'mod-challenge-modes','0 0 0 0 1 0 0 0');
+COMMIT;""")
+execute("UPDATE character_settings SET data='0' WHERE guid=17 AND source='mod-challenge-modes';")
+assert execute("SELECT COUNT(*) FROM character_settings WHERE guid=17 AND source='naxx-challenge-enrolled';") == "1"
+assert execute("SELECT COUNT(*) FROM naxx_challenge_rule WHERE guid=17 AND status='active';") == "1"
+execute(marker, 1062)
+assert execute("SELECT COUNT(*) FROM character_settings WHERE guid=8 AND source='naxx-challenge-enrolled';") == "0"
+assert execute("SELECT data FROM character_settings WHERE guid=8 AND source='unrelated';") == "42"
+# Reproduce the missing-run case on a separate marker-only fixture.
+execute("INSERT INTO character_settings VALUES (18,'naxx-challenge-enrolled','1');")
+assert execute("SELECT COUNT(*) FROM naxx_challenge_run WHERE guid=18;") == "0"
+assert execute("SELECT COUNT(*) FROM character_settings WHERE guid=18 AND source='naxx-challenge-enrolled';") == "1"
+assert execute("""
+SELECT COUNT(*),SUM(engine='InnoDB') FROM information_schema.tables
+WHERE table_schema=DATABASE() AND table_name IN
+('naxx_challenge_run','naxx_challenge_rule','naxx_challenge_milestone',
+'naxx_challenge_reward_claim','naxx_challenge_hardcore_death',
+'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item');
+""") == "7\t7"
+assert execute("""
+SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND
+(table_name='naxx_challenge_run' AND column_name IN ('guid','schema_version','activated_at')
+OR table_name='naxx_challenge_rule' AND column_name IN ('guid','rule_id','handler_version','xp_multiplier_bits','disable_level','item_reward_amount','status','ended_at')
+OR table_name='naxx_challenge_milestone' AND column_name IN ('guid','rule_id','level','reward_kind','reward_value')
+OR table_name='naxx_challenge_reward_claim' AND column_name IN ('guid','rule_id','level','reward_kind','claimed_at')
+OR table_name='naxx_challenge_hardcore_death' AND column_name IN ('guid','rule_id','death_level','died_at')
+OR table_name='naxx_challenge_semi_pending' AND column_name IN ('guid','rule_id','died_at')
+OR table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid'));
+""") == "30"
+print("PASS: enrollment marker atomicity, mirror independence, missing-run detection inputs and schema presence")
