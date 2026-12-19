@@ -1233,6 +1233,8 @@ public:
         }
         if (snapshotSchemaState == SnapshotSchemaState::Unsafe)
             LOG_ERROR("mod-challenge-modes", "Partial or unsafe challenge schema: character admission blocked pending repair");
+        else if (snapshotSchemaState == SnapshotSchemaState::Ready)
+            LOG_INFO("server.worldserver", "Naxxramas Challenge Modes persistent schema ready");
     }
 
 private:
