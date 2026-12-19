@@ -53,6 +53,9 @@ public:
             mask |= Bit(entry.slot);
         }
 
+        if (!ValidSelection(mask))
+            return std::nullopt;
+
         std::vector<RuleSnapshot> ordered;
         ordered.reserve(rules.size());
         for (auto const& definition : Rules)
