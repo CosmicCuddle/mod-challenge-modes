@@ -50,6 +50,14 @@ int main()
     Profile neutral;
     CHECK(!RepairFundingAllowed(&neutral, true));
     CHECK(!RepairFundingAllowed(&invalid, false));
+    CHECK(QuoteRepairCopper(nullptr, true, 7, cap) == 7);
+    CHECK(QuoteRepairCopper(&draft, false, 7, cap) == 14);
+    CHECK(QuoteRepairCopper(&neutral, false, 7, cap) == 7);
+    CHECK(QuoteRepairCopper(&draft, false, 0, cap) == 0);
+    CHECK(!QuoteRepairCopper(&draft, true, 7, cap));
+    CHECK(!QuoteRepairCopper(&neutral, true, 0, cap));
+    CHECK(!QuoteRepairCopper(&invalid, false, 7, cap));
+    CHECK(!QuoteRepairCopper(&draft, false, cap, cap));
     CHECK(ClassifyTrainer(TrainerKind::Mount, true, false).category == Category::Riding);
     CHECK(ClassifyTrainer(TrainerKind::Class, true, false).category == Category::Riding);
     CHECK(ClassifyTrainer(TrainerKind::Class, false, false).category == Category::ClassTraining);

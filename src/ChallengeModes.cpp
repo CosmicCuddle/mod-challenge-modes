@@ -1292,6 +1292,31 @@ public:
         return true;
     }
 
+    bool OnPlayerCanUseRepairFunding(Player const* player, bool guildBank) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        return params->costOfLiving && RepairFundingAllowed(&*params->costOfLiving, guildBank);
+    }
+
+    bool OnPlayerFinalRepairPrice(Player const* player, Item const* item, bool guildBank, uint32& copper) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        if (!item || !params->costOfLiving)
+            return false;
+        auto quote = QuoteRepairCopper(&*params->costOfLiving, guildBank, copper,
+            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!quote)
+            return false;
+        copper = *quote;
+        return true;
+    }
+
     void OnPlayerAfterXPModifier(Player* player, std::string const& modifier,
         uint32 before, uint32& amount) override
     {

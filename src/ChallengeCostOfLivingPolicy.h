@@ -127,4 +127,12 @@ constexpr bool RepairFundingAllowed(Profile const* profile, bool guildFunded)
 {
     return !profile || (profile->Valid() && !guildFunded);
 }
+
+constexpr std::optional<std::uint32_t> QuoteRepairCopper(
+    Profile const* profile, bool guildFunded, std::uint32_t effectiveCopper, std::uint32_t cap)
+{
+    if (!RepairFundingAllowed(profile, guildFunded))
+        return std::nullopt;
+    return EffectiveCopper(profile, Category::Repair, effectiveCopper, cap);
+}
 }

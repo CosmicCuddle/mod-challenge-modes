@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CosmicCuddle/azerothcore-wotlk
-          ref: 4a27ade8e938b3b899004c064212d07465bae688
+          ref: 348b03c8a7354bdd262542980b902685d3879997
           path: core
           persist-credentials: false
       - name: Checkout exact Playerbots
