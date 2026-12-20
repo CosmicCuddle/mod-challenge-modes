@@ -216,11 +216,18 @@ execute("DELETE FROM naxx_challenge_level_evidence WHERE guid=501 AND rule_id='h
 assert all(rows(t) == v for t,v in before_read.items())
 print("PASS: exact native level ledger SELECT, null sentinel, missing table, lifecycle, cross-rule isolation and read-only parity")
 
-# Disposable fixture only: a missing column must fail the metadata screen.
-# Rename a non-key column on the empty-independent level table, then restore.
-execute("ALTER TABLE naxx_challenge_level_evidence RENAME COLUMN catalogue_revision TO fixture_revision;")
-assert metadata_counts() == ("4","15")
-execute("ALTER TABLE naxx_challenge_level_evidence RENAME COLUMN fixture_revision TO catalogue_revision;")
-assert metadata_counts() == ("4","16")
+# Independent intentionally incomplete schema, without altering the
+# existing fixture's constraints or records. Fail if it already exists.
+partial_db = "naxx_challenge_level_metadata_ci"
+execute(f"CREATE DATABASE {partial_db};", database=None)
+execute("""
+CREATE TABLE naxx_challenge_run (guid INT,activated_at BIGINT) ENGINE=InnoDB;
+CREATE TABLE naxx_challenge_rule (guid INT,rule_id VARCHAR(64),status VARCHAR(16),ended_at BIGINT) ENGINE=InnoDB;
+CREATE TABLE naxx_challenge_hardcore_death (guid INT,rule_id VARCHAR(64),death_level INT,died_at BIGINT) ENGINE=InnoDB;
+CREATE TABLE naxx_challenge_level_evidence (guid INT,rule_id VARCHAR(64),level INT,run_activated_at BIGINT,reached_at BIGINT) ENGINE=InnoDB;
+""", database=partial_db)
+assert tuple(execute(q+";", database=partial_db) for q in preflight_queries) == ("4","15")
+execute("ALTER TABLE naxx_challenge_level_evidence ADD COLUMN catalogue_revision INT;", database=partial_db)
+assert tuple(execute(q+";", database=partial_db) for q in preflight_queries) == ("4","16")
 assert all(rows(t) == v for t,v in before_read.items())
 print("PASS: exact optional milestone metadata preflight, absent table and missing column refusal")
