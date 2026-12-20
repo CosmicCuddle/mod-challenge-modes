@@ -1438,15 +1438,15 @@ public:
             "SELECT COUNT(*),SUM(engine='InnoDB') FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
             "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death',"
-            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile','naxx_challenge_cost_override','naxx_challenge_payment_attempt')");
+            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile','naxx_challenge_cost_override','naxx_challenge_payment_attempt','naxx_challenge_hardcore_recovery')");
         snapshotSchemaState = SnapshotSchemaState::Unsafe;
         if (result)
         {
             auto const count = result->Fetch()[0].Get<uint64>();
             if (!count)
                 snapshotSchemaState = SnapshotSchemaState::Absent;
-            else if (count == 10 && !result->Fetch()[1].IsNull() &&
-                result->Fetch()[1].Get<uint64>() == 10)
+            else if (count == 11 && !result->Fetch()[1].IsNull() &&
+                result->Fetch()[1].Get<uint64>() == 11)
                 snapshotSchemaState = SnapshotSchemaState::Ready;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Ready)
@@ -1463,8 +1463,9 @@ public:
                 "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')) OR "
                 "(table_name='naxx_challenge_cost_profile' AND column_name IN ('guid','rule_id','riding_quarters','mount_quarters','class_quarters','profession_quarters','vendor_quarters','flight_quarters','repair_quarters')) OR "
                 "(table_name='naxx_challenge_cost_override' AND column_name IN ('guid','revision','entry_count','offer_kind','npc_entry','offer_id','category','reason')) OR "
-                "(table_name='naxx_challenge_payment_attempt' AND column_name IN ('attempt_id','guid','service_kind','npc_guid','offer_id','quantity','copper','balance_before','prepared_at','resolution','resolved_at','reviewer_guid','review_note','open_guid')))");
-            if (!columns || columns->Fetch()[0].Get<uint64>() != 61)
+                "(table_name='naxx_challenge_payment_attempt' AND column_name IN ('attempt_id','guid','service_kind','npc_guid','offer_id','quantity','copper','balance_before','prepared_at','resolution','resolved_at','reviewer_guid','review_note','open_guid')) OR "
+                "(table_name='naxx_challenge_hardcore_recovery' AND column_name IN ('guid','death_level','died_at','accepted_at','phase','delivered_at')))");
+            if (!columns || columns->Fetch()[0].Get<uint64>() != 67)
                 snapshotSchemaState = SnapshotSchemaState::Unsafe;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Unsafe)

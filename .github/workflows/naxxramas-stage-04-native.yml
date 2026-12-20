@@ -1,0 +1,123 @@
+name: Challenge Modes Stage 4 native recovery reader
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - 'src/**'
+      - 'tests/challenge_hardcore_recovery_test.cpp'
+      - '.github/workflows/naxxramas-stage-04-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact core
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: e99916e1e5556f8e0c764c794df89bcee9eba400
+          path: core
+          persist-credentials: false
+      - name: Checkout exact Playerbots
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-playerbots
+          ref: 346243e842e1d32147af2050cfd624ea7c0bfdc6
+          path: core/modules/mod-playerbots
+          persist-credentials: false
+      - name: Checkout exact Individual Progression candidate
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-individual-progression
+          ref: b7403970e618c8e1807e3b2dd54fcf8c6a88ed5a
+          path: core/modules/mod-individual-progression
+          persist-credentials: false
+      - name: Checkout exact Dynamic XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-dynamic-xp
+          ref: 06d5d370aa7d8d8644ed241f03a986e28195c2f4
+          path: core/modules/mod-dynamic-xp
+          persist-credentials: false
+      - name: Checkout exact Individual XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-individual-xp
+          ref: 503471f766bc4f21dca0aa05e6a9d3d40718a780
+          path: core/modules/mod-individual-xp
+          persist-credentials: false
+      - name: Checkout exact AutoBalance
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-autobalance
+          ref: 73d4ad3c379fbfc35c63b5b9b44fba1f7d9e213d
+          path: core/modules/mod-autobalance
+          persist-credentials: false
+      - name: Checkout exact MultiBot Bridge
+        uses: actions/checkout@v4
+        with:
+          repository: Wishmaster117/mod-multibot-bridge
+          ref: 9f0e8ba767c65f7959a615f70e61ec0980266780
+          path: core/modules/mod-multibot-bridge
+          persist-credentials: false
+      - name: Checkout installed Character Services
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-character-services
+          ref: f43bc2c98aa7a291b673158fd578be304607b5e1
+          path: core/modules/mod-character-services
+          persist-credentials: false
+      - name: Checkout challenge candidate
+        uses: actions/checkout@v4
+        with:
+          path: core/modules/mod-challenge-modes
+          persist-credentials: false
+      - name: Apply pinned Bridge compatibility patch in disposable checkout
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-02/multibot-bridge-maintenance.patch"
+          git -C core/modules/mod-multibot-bridge apply --check "$patchfile"
+          git -C core/modules/mod-multibot-bridge apply "$patchfile"
+      - name: Apply isolated pricing compatibility patches
+        run: |
+          root="$PWD/core/modules/mod-challenge-modes/development/stage-03"
+          git -C core/modules/mod-playerbots apply --check "$root/playerbots-pricing.patch"
+          git -C core/modules/mod-playerbots apply "$root/playerbots-pricing.patch"
+          git -C core/modules/mod-multibot-bridge apply --check "$root/multibot-bridge-pricing.patch"
+          git -C core/modules/mod-multibot-bridge apply "$root/multibot-bridge-pricing.patch"
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake build-essential libboost-all-dev libbz2-dev libmysql++-dev libmysqlclient-dev libreadline-dev libssl-dev libncurses-dev libgoogle-perftools-dev zlib1g-dev
+      - name: Configure disposable build
+        run: |
+          cmake -S core -B build \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DCMAKE_CXX_FLAGS=-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 \
+            -DAPPS_BUILD=all -DTOOLS_BUILD=none -DSCRIPTS=static -DMODULES=static \
+            -DBUILD_TESTING=OFF -DUSE_SCRIPTPCH=OFF -DUSE_COREPCH=OFF -DNOPCH=true
+      - name: Compile native module reader and loader
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, shlex, subprocess
+          build = pathlib.Path("build").resolve()
+          entries = json.loads((build / "compile_commands.json").read_text())
+          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp"}
+          chosen = [x for x in entries if "/mod-challenge-modes/" in x["file"] and pathlib.Path(x["file"]).name in names]
+          assert len(chosen) == 2 and {pathlib.Path(x["file"]).name for x in chosen} == names
+          for x in chosen:
+              name = pathlib.Path(x["file"]).name
+              args = list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
+              assert args.count("-o") == 1
+              output = build / (name + ".o")
+              args[args.index("-o") + 1] = str(output)
+              subprocess.run(args, cwd=x["directory"], check=True)
+              assert output.stat().st_size > 0
+              print("PASS", name, flush=True)
+          PY

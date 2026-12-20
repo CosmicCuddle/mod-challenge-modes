@@ -12,6 +12,7 @@ struct DeathEvidence
 {
     std::uint8_t level;
     std::uint64_t diedAt;
+    bool operator==(DeathEvidence const&) const = default;
 };
 
 enum class RuleLifecycle { Absent, Active, Failed, Completed };
@@ -23,7 +24,44 @@ struct RecoveryReceipt
     std::uint64_t acceptedAt;
     RecoveryPhase phase;
     std::optional<std::uint64_t> deliveredAt;
+    bool operator==(RecoveryReceipt const&) const = default;
 };
+
+// Exact nullable SQL shape, including the joined row's GUID. Phase numbers
+// are persisted explicitly; never cast them to the C++ enum.
+struct ReceiptColumns
+{
+    std::optional<std::uint32_t> guid;
+    std::optional<std::uint32_t> level;
+    std::optional<std::uint64_t> diedAt, acceptedAt;
+    std::optional<std::uint32_t> phase;
+    std::optional<std::uint64_t> deliveredAt;
+    bool operator==(ReceiptColumns const&) const = default;
+};
+
+struct DecodedReceipt
+{
+    bool valid;
+    std::optional<RecoveryReceipt> receipt;
+};
+
+constexpr DecodedReceipt DecodeReceipt(std::uint32_t requestedGuid, ReceiptColumns const& row)
+{
+    if (!requestedGuid)
+        return {false, {}};
+    if (!row.guid)
+        return {!row.level && !row.diedAt && !row.acceptedAt && !row.phase && !row.deliveredAt, {}};
+    if (*row.guid != requestedGuid || !row.level || *row.level < 11 || *row.level > 255 ||
+        !row.diedAt || !*row.diedAt || !row.acceptedAt || *row.acceptedAt < *row.diedAt || !row.phase)
+        return {false, {}};
+    if ((*row.phase == 1 && row.deliveredAt) ||
+        (*row.phase == 2 && (!row.deliveredAt || *row.deliveredAt < *row.acceptedAt)) ||
+        (*row.phase != 1 && *row.phase != 2))
+        return {false, {}};
+    return {true, RecoveryReceipt{
+        {static_cast<std::uint8_t>(*row.level), *row.diedAt}, *row.acceptedAt,
+        *row.phase == 1 ? RecoveryPhase::AcceptedPending : RecoveryPhase::Delivered, row.deliveredAt}};
+}
 
 enum class State
 {

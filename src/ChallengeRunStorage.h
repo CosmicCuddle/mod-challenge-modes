@@ -2,6 +2,7 @@
 #define NAXXRAMAS_CHALLENGE_RUN_STORAGE_H
 
 #include "ChallengeRunSnapshot.h"
+#include "ChallengeHardcoreRecoveryPolicy.h"
 #include "DatabaseEnv.h"
 #include "ObjectMgr.h"
 #include "SpellMgr.h"
@@ -195,6 +196,9 @@ struct StoredRun
     RunSnapshot snapshot;
     std::uint64_t activatedAt;
     std::map<ChallengeModeSettings, StoredRuleState> lifecycle;
+    // Read-only diagnostic state until the verified delivery path is wired.
+    HardcoreRecovery::State recoveryState = HardcoreRecovery::State::NotFailed;
+    std::optional<HardcoreRecovery::RecoveryReceipt> recoveryReceipt = std::nullopt;
 };
 
 struct LoadResult
@@ -212,22 +216,39 @@ inline LoadResult LoadRun(std::uint32_t guid)
         "SELECT h.schema_version,h.activated_at,r.rule_id,r.handler_version,"
         "r.xp_multiplier_bits,r.disable_level,r.item_reward_amount,r.status,r.ended_at,"
         "m.level,m.reward_kind,m.reward_value,d.death_level,d.died_at,"
-        "p.guid,p.rule_id,p.riding_quarters,p.mount_quarters,p.class_quarters,p.profession_quarters,p.vendor_quarters,p.flight_quarters,p.repair_quarters "
+        "p.guid,p.rule_id,p.riding_quarters,p.mount_quarters,p.class_quarters,p.profession_quarters,p.vendor_quarters,p.flight_quarters,p.repair_quarters,"
+        "hc.guid,hc.death_level,hc.died_at,hc.accepted_at,hc.phase,hc.delivered_at "
         "FROM (SELECT {} AS guid) requested "
         "LEFT JOIN naxx_challenge_run h ON h.guid=requested.guid "
         "LEFT JOIN naxx_challenge_rule r ON r.guid=h.guid "
         "LEFT JOIN naxx_challenge_milestone m ON m.guid=r.guid AND m.rule_id=r.rule_id "
         "LEFT JOIN naxx_challenge_hardcore_death d ON d.guid=r.guid AND d.rule_id=r.rule_id "
-        "LEFT JOIN naxx_challenge_cost_profile p ON p.guid=h.guid", guid);
+        "LEFT JOIN naxx_challenge_cost_profile p ON p.guid=h.guid "
+        "LEFT JOIN naxx_challenge_hardcore_recovery hc ON hc.guid=requested.guid", guid);
     if (!result)
         return {};
 
-    if (result->Fetch()[0].IsNull())
-        return result->GetRowCount() == 1
-            ? LoadResult{LoadState::Absent, std::nullopt}
-            : LoadResult{LoadState::Invalid, std::nullopt};
-
     auto invalid = []() -> LoadResult { return {LoadState::Invalid, std::nullopt}; };
+    auto receiptColumns = [](Field const* f) -> HardcoreRecovery::ReceiptColumns
+    {
+        HardcoreRecovery::ReceiptColumns row;
+        if (!f[23].IsNull()) row.guid = f[23].Get<std::uint32_t>();
+        if (!f[24].IsNull()) row.level = f[24].Get<std::uint32_t>();
+        if (!f[25].IsNull()) row.diedAt = f[25].Get<std::uint64_t>();
+        if (!f[26].IsNull()) row.acceptedAt = f[26].Get<std::uint64_t>();
+        if (!f[27].IsNull()) row.phase = f[27].Get<std::uint32_t>();
+        if (!f[28].IsNull()) row.deliveredAt = f[28].Get<std::uint64_t>();
+        return row;
+    };
+    auto const receiptRow = receiptColumns(result->Fetch());
+    auto const decoded = HardcoreRecovery::DecodeReceipt(guid, receiptRow);
+    if (!decoded.valid)
+        return invalid();
+    if (result->Fetch()[0].IsNull())
+        return result->GetRowCount() == 1 && !decoded.receipt
+            ? LoadResult{LoadState::Absent, std::nullopt}
+            : invalid();
+
     std::uint64_t activatedAt = 0;
     auto const schemaVersion = result->Fetch()[0].Get<std::uint32_t>();
     if (schemaVersion != RunSnapshot::LegacySchemaVersion && schemaVersion != RunSnapshot::PricingSchemaVersion &&
@@ -241,6 +262,8 @@ inline LoadResult LoadRun(std::uint32_t guid)
     do
     {
         auto const* f = result->Fetch();
+        if (receiptColumns(f) != receiptRow)
+            return invalid();
         if (f[0].Get<std::uint32_t>() != schemaVersion ||
             !f[1].Get<std::uint64_t>() || f[2].IsNull())
             return invalid();
@@ -387,7 +410,30 @@ inline LoadResult LoadRun(std::uint32_t guid)
     auto snapshot = RunSnapshot::Create(std::move(ordered));
     if (!snapshot || snapshot->SchemaVersion() != schemaVersion)
         return invalid();
-    return {LoadState::Loaded, StoredRun{std::move(*snapshot), activatedAt, std::move(lifecycle)}};
+    // Evaluate only the original failed lifecycle/death record from the
+    // same query, not the character's current level or any mutable flag.
+    auto const hardcore = lifecycle.find(SETTING_HARDCORE);
+    auto hcLifecycle = HardcoreRecovery::RuleLifecycle::Absent;
+    std::uint64_t endedAt = 0;
+    std::optional<HardcoreRecovery::DeathEvidence> death;
+    if (hardcore != lifecycle.end())
+    {
+        auto const& state = hardcore->second;
+        endedAt = state.endedAt;
+        switch (state.status)
+        {
+            case RuleStatus::Active: hcLifecycle = HardcoreRecovery::RuleLifecycle::Active; break;
+            case RuleStatus::Failed: hcLifecycle = HardcoreRecovery::RuleLifecycle::Failed; break;
+            case RuleStatus::Completed: hcLifecycle = HardcoreRecovery::RuleLifecycle::Completed; break;
+        }
+        if (state.deathLevel)
+            death = HardcoreRecovery::DeathEvidence{*state.deathLevel, endedAt};
+    }
+    auto const recovery = HardcoreRecovery::Evaluate(hcLifecycle, endedAt, death, decoded.receipt);
+    if (recovery == HardcoreRecovery::State::Invalid)
+        return invalid();
+    return {LoadState::Loaded, StoredRun{std::move(*snapshot), activatedAt, std::move(lifecycle),
+        recovery, decoded.receipt}};
 }
 }
 #endif

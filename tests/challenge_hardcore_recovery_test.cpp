@@ -53,5 +53,32 @@ int main()
     assert(Evaluate(RuleLifecycle::Completed,100,eleven,delivered) == State::Invalid);
     invalid=pending; invalid.phase=static_cast<RecoveryPhase>(99);
     assert(Evaluate(dead,100,eleven,invalid) == State::Invalid);
-    std::cout << "PASS Hardcore recovery threshold, durable identity, pending and delivered policy\n";
+    ReceiptColumns row{};
+    assert(DecodeReceipt(402,row).valid && !DecodeReceipt(402,row).receipt);
+    assert(!DecodeReceipt(0,row).valid);
+    row.level=11;
+    assert(!DecodeReceipt(402,row).valid); // partial LEFT JOIN
+    row={402,11,100,101,1,{}};
+    assert(DecodeReceipt(402,row).valid);
+    assert(DecodeReceipt(402,row).receipt == pending);
+    assert(!DecodeReceipt(403,row).valid);
+    auto corrupt=row; corrupt.level=256;
+    assert(!DecodeReceipt(402,corrupt).valid);
+    corrupt=row; corrupt.level=10;
+    assert(!DecodeReceipt(402,corrupt).valid);
+    corrupt=row; corrupt.diedAt={};
+    assert(!DecodeReceipt(402,corrupt).valid);
+    corrupt=row; corrupt.acceptedAt=99;
+    assert(!DecodeReceipt(402,corrupt).valid);
+    corrupt=row; corrupt.phase=0;
+    assert(!DecodeReceipt(402,corrupt).valid);
+    corrupt=row; corrupt.deliveredAt=102;
+    assert(!DecodeReceipt(402,corrupt).valid);
+    row.phase=2;
+    assert(!DecodeReceipt(402,row).valid);
+    row.deliveredAt=102;
+    assert(DecodeReceipt(402,row).valid && DecodeReceipt(402,row).receipt == delivered);
+    assert(Evaluate(dead,100,DeathEvidence{12,100},DecodeReceipt(402,row).receipt) == State::Invalid);
+    assert(Evaluate(RuleLifecycle::Absent,0,{},DecodeReceipt(402,row).receipt) == State::Invalid);
+    std::cout << "PASS Hardcore recovery threshold, durable identity, pending and delivered policy, exact nullable SQL receipt decoding\n";
 }
