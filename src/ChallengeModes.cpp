@@ -2594,7 +2594,35 @@ class ChallengeEarnedXPObservationScript final : public PlayerScript
 {
 public:
     ChallengeEarnedXPObservationScript() : PlayerScript("ChallengeEarnedXPObservationScript",
-        {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP}) {}
+        {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP, PLAYERHOOK_OBSERVED_DURABILITY_LOSS}) {}
+
+    void OnPlayerObservedDurabilityLoss(Player const* player, uint8 source,
+        double percent, bool inventory) override
+    {
+        if (!player || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentBoonDurabilityDiagnostic", false) ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld())
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run ||
+            !cache->loaded.run->lifecycle.contains(SETTING_HARDCORE))
+            return;
+        // No real tier selection or item mutation. Native wear, item stats,
+        // preventative auras and minimum-one rounding remain untouched.
+        auto const quotes = NaxxChallenge::UnbrokenSoul::InspectDurabilityLoss(source,percent);
+        if (quotes)
+            LOG_INFO("mod-challenge-modes", "Isolated boon durability shadow: source={} inventory={} native={} tier60={} tier70={} tier80={} (not applied)",
+                uint32(source),inventory,percent,(*quotes)[0],(*quotes)[1],(*quotes)[2]);
+        else
+            LOG_INFO("mod-challenge-modes", "Isolated boon durability shadow: invalid native fraction (not applied)");
+    }
 
     void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
         uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP) override
