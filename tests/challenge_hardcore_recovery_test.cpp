@@ -1,5 +1,6 @@
 #include "ChallengeHardcoreRecoveryPolicy.h"
 #include "ChallengeHardcoreRecoveryDialog.h"
+#include "ChallengeTarnishedSoulPolicy.h"
 #include <cassert>
 #include <iostream>
 using namespace NaxxChallenge::HardcoreRecovery;
@@ -109,6 +110,28 @@ int main()
     first=preview.MenuId();
     assert(preview.Open());
     assert(preview.Select(first,ProceedOption,true,false) == DialogResult::Ignored);
+    MarkObservation mark{true,true,true,0,0,0};
+    assert(PlanMark(State::Recovered,mark) == MarkAction::ApplyOnce);
+    assert(PlanMark(State::AcceptedPending,mark) == MarkAction::None);
+    assert(PlanMark(State::EligibleGhost,mark) == MarkAction::None);
+    assert(PlanMark(State::Invalid,mark) == MarkAction::HoldForReview);
+    mark.stableLivingAttachment=false;
+    assert(PlanMark(State::Recovered,mark) == MarkAction::None);
+    mark.stableLivingAttachment=true;
+    mark.approvedExactAssets=false;
+    assert(PlanMark(State::Recovered,mark) == MarkAction::HoldForReview);
+    mark.approvedExactAssets=true; mark.nativeShapeValid=false;
+    assert(PlanMark(State::Recovered,mark) == MarkAction::HoldForReview);
+    mark.nativeShapeValid=true; mark.selfApplications=1; mark.selfStacks=1;
+    assert(PlanMark(State::Recovered,mark) == MarkAction::Keep);
+    assert(PlanMark(State::EligibleGhost,mark) == MarkAction::HoldForReview);
+    mark.selfStacks=2;
+    assert(PlanMark(State::Recovered,mark) == MarkAction::HoldForReview);
+    mark.selfStacks=1; mark.selfApplications=2;
+    assert(PlanMark(State::Recovered,mark) == MarkAction::HoldForReview);
+    mark.selfApplications=1; mark.otherApplications=1;
+    assert(PlanMark(State::Recovered,mark) == MarkAction::HoldForReview);
+    std::cout << "PASS cosmetic mark receipt and nonstacking reconciliation policy\n";
     std::cout << "PASS two-step recovery preview, stale/duplicate/cancel and malformed selection refusal\n";
     std::cout << "PASS Hardcore recovery threshold, durable identity, pending and delivered policy, exact nullable SQL receipt decoding\n";
 }

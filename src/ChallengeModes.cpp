@@ -4,6 +4,7 @@
 
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
+#include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
 #if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
 #include "ChallengeHardcoreRecoveryDialog.h"
