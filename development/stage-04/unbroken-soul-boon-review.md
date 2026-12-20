@@ -145,3 +145,37 @@ item/request; each line is an observation, not proof of a charge.
 Other modules may still modify or veto the final price. No real client
 trace, repair execution, default-build test or durable delivery yet.
 No new gameplay policy, core patch, schema, production or stable merge.
+
+
+## Native durability shadow and optional schema safety — 20 December 2026
+
+Pinned core bffb3f51adbaf73db2546c6d432cbcd8651998e4:
+Unit.cpp 13859 native death loss, Player.cpp 872 environmental fall loss,
+NPCHandler.cpp 278 Spirit Healer percentage loss. Player::DurabilityLossAll
+4846–4869 traverses equipped and optionally carried items; DurabilityLoss
+4872–4890 computes points with native minimum one; fixed point combat wear,
+scripted changes, preventative auras and item stat transitions are separate.
+The disposable durability-observation.patch (applied after the XP patch)
+labels the three known call sites, keeps original DurabilityLossAll
+signature as unknown source, and adds a const-player observation before
+the existing loop. No native loss calculation or item mutation changes.
+Default module build has no observation listener. The optional development
+macro plus DevelopmentBoonDurabilityDiagnostic (default false) registers
+staff-only shadow comparisons for attached GM/nonrandom HC snapshots.
+Native death/fall fractions yield hypothetical tier percentages. All
+healer events remain neutral in this diagnostic because the native callback
+cannot yet certify the exact deliberate recovery; this is not a decision
+to remove the approved bonus from future ordinary healer events.
+Unknown/scripted/fixed paths remain unchanged. No real tier selection,
+discount, equipment changes, new entitlement or durable writes.
+
+Separately, pinned MySQLConnection.cpp 700–708 aborts on ER_BAD_FIELD_ERROR
+and ER_NO_SUCH_TABLE. ReadLevelEvidenceDiagnostic now checks metadata for
+all four required InnoDB tables and sixteen columns before its data SELECT.
+Missing/partial schema returns Unavailable without issuing the optional
+data query. Presence only, not full type/key/schema certification or
+concurrent-DDL protection. Never run during schema migration. Actual
+metadata SQL tested in disposable schemas for absent table, full schema
+and intentionally missing column, without modifying existing fixture
+records. No production DB operation. Still need native runtime traces,
+exact durability effect application and shared writer/receipt provenance.
