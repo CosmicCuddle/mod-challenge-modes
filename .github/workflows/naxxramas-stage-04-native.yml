@@ -7,6 +7,7 @@ on:
       - 'src/**'
       - 'development/stage-04/earned-xp-observation.patch'
       - 'development/stage-04/durability-observation.patch'
+      - 'development/stage-04/reputation-observation.patch'
       - 'tests/challenge_hardcore_recovery_test.cpp'
       - '.github/workflows/naxxramas-stage-04-native.yml'
   workflow_dispatch:
@@ -102,6 +103,11 @@ jobs:
           patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-04/durability-observation.patch"
           git -C core apply --check "$patchfile"
           git -C core apply "$patchfile"
+      - name: Apply isolated primary reputation observation seam
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-04/reputation-observation.patch"
+          git -C core apply --check "$patchfile"
+          git -C core apply "$patchfile"
       - name: Install build prerequisites
         run: |
           sudo apt-get update
@@ -120,9 +126,9 @@ jobs:
           import json, pathlib, shlex, subprocess
           build = pathlib.Path("build").resolve()
           entries = json.loads((build / "compile_commands.json").read_text())
-          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "PlayerScript.cpp", "Player.cpp", "PlayerQuest.cpp", "KillRewarder.cpp", "Unit.cpp"}
-          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("/mod-challenge-modes/" in x["file"] or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp") or x["file"].endswith("/Entities/Player/Player.cpp") or x["file"].endswith("/Entities/Player/PlayerQuest.cpp") or x["file"].endswith("/Entities/Player/KillRewarder.cpp") or x["file"].endswith("/Entities/Unit/Unit.cpp"))]
-          assert len(chosen) == 9 and {pathlib.Path(x["file"]).name for x in chosen} == names
+          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "PlayerScript.cpp", "Player.cpp", "PlayerQuest.cpp", "KillRewarder.cpp", "Unit.cpp", "ReputationMgr.cpp", "IndividualProgressionPlayer.cpp"}
+          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("/mod-challenge-modes/" in x["file"] or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp") or x["file"].endswith("/Entities/Player/Player.cpp") or x["file"].endswith("/Entities/Player/PlayerQuest.cpp") or x["file"].endswith("/Entities/Player/KillRewarder.cpp") or x["file"].endswith("/Entities/Unit/Unit.cpp") or x["file"].endswith("/Reputation/ReputationMgr.cpp") or x["file"].endswith("/mod-individual-progression/src/IndividualProgressionPlayer.cpp"))]
+          assert len(chosen) == 11 and {pathlib.Path(x["file"]).name for x in chosen} == names
           for x in chosen:
               name = pathlib.Path(x["file"]).name
               args = list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
