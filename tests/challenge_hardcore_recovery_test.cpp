@@ -416,6 +416,58 @@ int main()
         assert(InspectAttemptParticipation(completion,participation,q)==S::Invalid);
     }
     std::cout << "PASS encounter attempt participation correlation and stale evidence refusal\n";
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        // Synthetic DBC bit intentionally differs from native script slot 8.
+        EncounterCreditObservation observation{409,0,0,14,1,671,5,32,true,true,true};
+        assert(IsMajordomoSurrenderCandidate(observation,12018,true,true,true));
+        assert(!IsMajordomoSurrenderCandidate(observation,12019,true,true,true));
+        assert(!IsMajordomoSurrenderCandidate(observation,12018,false,true,true));
+        assert(!IsMajordomoSurrenderCandidate(observation,12018,true,false,true));
+        assert(!IsMajordomoSurrenderCandidate(observation,12018,true,true,false));
+        auto changed=observation; changed.encounterId=672;
+        assert(!IsMajordomoSurrenderCandidate(changed,12018,true,true,true));
+        changed=observation; changed.maskUpdated=false;
+        assert(!IsMajordomoSurrenderCandidate(changed,12018,true,true,true));
+        changed=observation; changed.mapId=469;
+        assert(!IsMajordomoSurrenderCandidate(changed,12018,true,true,true));
+        changed=observation; changed.matchingRows=2;
+        assert(!IsMajordomoSurrenderCandidate(changed,12018,true,true,true));
+        changed=observation; changed.completedMask=0;
+        assert(!IsMajordomoSurrenderCandidate(changed,12018,true,true,true));
+    }
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        using S = RaidProofStatus;
+        RaidProofScope scope{"fixture-attempt-full-clear",1,0,409,0,14,101};
+        RaidProofRequest request{scope,402,10,3,true,true};
+        ReviewedRaidCatalogue<2> catalogue{"fixture-attempt-full-clear",1,0,409,0,true,
+            {{{100,0,true},{200,1,true}}}};
+        EncounterAttemptIdentity a{scope,100,0,10}, b{scope,200,1,11};
+        AttemptBackedEncounterProof first{{a,30,60,true,true,false},
+            {a,402,10,40,ParticipationSource::ReviewedEncounterParticipation,true},
+            {{scope,402,0,10,60,true,true,true,RuleLifecycle::Active},100}};
+        AttemptBackedEncounterProof second{{b,70,100,true,true,false},
+            {b,402,10,80,ParticipationSource::ReviewedEncounterParticipation,true},
+            {{scope,402,1,10,100,true,true,true,RuleLifecycle::Active},200}};
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{first,second})==S::CandidateComplete);
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{second})==S::Incomplete);
+        auto wrong=second; wrong.participation.attempt.attemptGeneration=9;
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        wrong=second; wrong.participation.source=ParticipationSource::PresenceOnly;
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{first,wrong})==S::HoldForReview);
+        wrong=second; wrong.completion.loadedOrRestored=true;
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{first,wrong})==S::HoldForReview);
+        wrong=second; wrong.participation.guid=403;
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        wrong=second; wrong.identified.encounterId=100;
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        wrong=second; wrong.identified.proof.hardcoreAtEvent=RuleLifecycle::Failed;
+        assert(InspectAttemptBackedFullClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        auto subset=request; subset.requiredEncounterBits=2;
+        assert(InspectAttemptBackedFullClear(catalogue,subset,std::array{second})==S::Invalid);
+    }
+    std::cout << "PASS Majordomo scripted credit and attempt-backed full-clear correlation\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
