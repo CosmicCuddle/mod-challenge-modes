@@ -484,6 +484,30 @@ int main()
         assert(InspectAttemptBackedFullClear(catalogue,subset,std::array{second})==S::Invalid);
     }
     std::cout << "PASS Majordomo scripted credit and attempt-backed full-clear correlation\n";
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        TitleCollisionEvidence e{123,191,123,191,192,1,false,false,false};
+        assert(PassesLoadedTitleCollisionScreen(e));
+        auto x=e; x.loadedId=124;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.loadedBit=190;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.expectedBit=x.loadedBit=192;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.expectedBit=x.loadedBit=0;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.matchingLoadedBits=0;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.matchingLoadedBits=2;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.achievementRewardReference=true;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.questRewardReference=true;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+        x=e; x.otherChallengeReference=true;
+        assert(!PassesLoadedTitleCollisionScreen(x));
+    }
+    std::cout << "PASS dedicated title ID, bit capacity and loaded collision screen\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
