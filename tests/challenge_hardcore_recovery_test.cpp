@@ -176,6 +176,63 @@ int main()
         title.hardcore=RuleLifecycle::Active; title.earnedClaim=false;
         assert(PlanTitle(title)==TitleAction::HoldForReview);
     }
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        using Status = StoredEvidenceStatus;
+        StoredRunContext run{402,"hardcore",10,RuleLifecycle::Active,0,100};
+        StoredEventIdentity row{402,"hardcore",1,10,20};
+        assert(InspectStoredLevel(run,row,60,1)==Status::StructurallyConsistent);
+        assert(InspectStoredLevel(run,row,70,1)==Status::StructurallyConsistent);
+        assert(InspectStoredLevel(run,row,80,1)==Status::StructurallyConsistent);
+        assert(InspectStoredLevel(run,row,59,1)==Status::Invalid);
+        assert(InspectStoredLevel(run,row,60,0)==Status::HoldForReview);
+        assert(InspectStoredLevel(run,row,60,2)==Status::HoldForReview);
+        auto bad=row; bad.guid=403;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        bad=row; bad.ruleId="ironman";
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        bad=row; bad.runActivatedAt=9;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        bad=row; bad.catalogueRevision=0;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        bad=row; bad.catalogueRevision=UINT64_C(4294967296);
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        bad=row; bad.eventAt=9;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        bad.eventAt=10;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::HoldForReview);
+        bad.eventAt=101;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        run.endedAt=30;
+        assert(InspectStoredLevel(run,row,60,1)==Status::Invalid);
+        run.lifecycle=RuleLifecycle::Failed;
+        assert(InspectStoredLevel(run,row,60,1)==Status::StructurallyConsistent);
+        bad=row; bad.eventAt=30;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::HoldForReview);
+        bad.eventAt=31;
+        assert(InspectStoredLevel(run,bad,60,1)==Status::Invalid);
+        run.lifecycle=RuleLifecycle::Completed;
+        assert(InspectStoredLevel(run,row,60,1)==Status::StructurallyConsistent);
+        run.lifecycle=RuleLifecycle::Absent;
+        assert(InspectStoredLevel(run,row,60,1)==Status::Invalid);
+        run.lifecycle=RuleLifecycle::Active; run.endedAt=0;
+        StoredRaidIdentity raid{"fixture-raid",0,{}};
+        assert(InspectStoredRaid(run,row,raid,1,"fixture-raid",0)==Status::Invalid);
+        raid.evidenceDigest[31]=1;
+        assert(InspectStoredRaid(run,row,raid,1,"fixture-raid",0)==Status::StructurallyConsistent);
+        assert(InspectStoredRaid(run,row,raid,1,"",0)==Status::HoldForReview);
+        assert(InspectStoredRaid(run,row,raid,1,"other",0)==Status::HoldForReview);
+        assert(InspectStoredRaid(run,row,raid,1,"fixture-raid",1)==Status::HoldForReview);
+        raid.expansion=3;
+        assert(InspectStoredRaid(run,row,raid,1,"fixture-raid",0)==Status::Invalid);
+        raid.expansion=0; raid.raidKey="";
+        assert(InspectStoredRaid(run,row,raid,1,"fixture-raid",0)==Status::Invalid);
+        raid.raidKey="fixture-raid"; run.ruleId="ironman"; row.ruleId="ironman";
+        assert(InspectStoredRaid(run,row,raid,1,"fixture-raid",0)==Status::Invalid);
+        // Structural consistency never certifies historical XP, raid attendance,
+        // independent digest evidence, entitlement, or reward delivery.
+    }
+    std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
     std::cout << "PASS Hardcore recovery threshold, durable identity, pending and delivered policy, exact nullable SQL receipt decoding\n";
 }
