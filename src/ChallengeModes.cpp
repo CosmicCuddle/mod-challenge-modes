@@ -5,6 +5,13 @@
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
 #include "ChallengeXPPolicy.h"
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+#include "ChallengeHardcoreRecoveryDialog.h"
+#include "Creature.h"
+#include "ConditionMgr.h"
+#include "GossipDef.h"
+#include <chrono>
+#endif
 #include "AchievementMgr.h"
 #include "Mail.h"
 #include "ObjectMgr.h"
@@ -2252,11 +2259,172 @@ public:
     }
 };
 
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+namespace
+{
+using namespace NaxxChallenge;
+using namespace NaxxChallenge::HardcoreRecovery;
+constexpr char RecoveryPreviewKey[] = "naxx_challenge_recovery_preview";
+
+struct RecoveryPreviewContext
+{
+    ObjectGuid npc;
+    WorldSession const* session;
+    uint32 map, instance;
+    uint64 activatedAt;
+    DeathEvidence death;
+    std::chrono::steady_clock::time_point expires;
+};
+
+struct RecoveryPreviewCache final : DataMap::Base
+{
+    PreviewDialog dialog;
+    std::optional<RecoveryPreviewContext> context;
+};
+
+bool CanPreviewRecovery(Player* player, Creature* healer)
+{
+    // Compile-only opt-in + existing staff fixture guard. No public or
+    // headless bot enrollment/recovery; no ordinary runtime activation.
+    if (!player || !healer || snapshotSchemaState != SnapshotSchemaState::Ready ||
+        !DevelopmentEnrollmentRequested() || !player->GetSession() ||
+        player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+        player->GetSession()->IsLoggingOut() || !ChallengeEntryAccountAllowed(player) ||
+        !player->IsInWorld() || player->IsAlive() || !player->HasPlayerFlag(PLAYER_FLAGS_GHOST) ||
+        player->HasPendingTeleport() || player->IsInCombat() || healer->IsSpiritGuide() ||
+        player->GetNPCIfCanInteractWith(healer->GetGUID(), UNIT_NPC_FLAG_SPIRITHEALER) != healer)
+        return false;
+    auto conditions = sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_GOSSIP_HELLO, healer->GetEntry());
+    return sConditionMgr->IsObjectMeetToConditions(player, healer, conditions);
+}
+
+std::optional<DeathEvidence> ReadPreviewDeath(Player* player, uint64& activatedAt)
+{
+    auto const* cache = GetSnapshotCache(player);
+    if (!cache || !cache->loaded.run || !MayOffer(cache->loaded.run->recoveryState))
+        return {};
+    auto const& run = *cache->loaded.run;
+    auto hc = run.lifecycle.find(SETTING_HARDCORE);
+    if (hc == run.lifecycle.end() || !hc->second.deathLevel)
+        return {};
+    // Match durable state and the exact loaded run; do not mutate the cache
+    // or infer facts from the ghost's current level.
+    auto durable = LoadRun(player->GetGUID().GetCounter());
+    if (durable.state != LoadState::Loaded || !durable.run || !MayOffer(durable.run->recoveryState) ||
+        durable.run->activatedAt != run.activatedAt ||
+        durable.run->snapshot.Selected() != run.snapshot.Selected())
+        return {};
+    auto current = durable.run->lifecycle.find(SETTING_HARDCORE);
+    if (current == durable.run->lifecycle.end() ||
+        current->second.deathLevel != hc->second.deathLevel ||
+        current->second.endedAt != hc->second.endedAt)
+        return {};
+    activatedAt = run.activatedAt;
+    return DeathEvidence{*hc->second.deathLevel,hc->second.endedAt};
+}
+
+void ShowRecoveryPreview(Player* player, RecoveryPreviewCache const& preview)
+{
+    player->PlayerTalkClass->ClearMenus();
+    auto& menu = player->PlayerTalkClass->GetGossipMenu();
+    menu.SetMenuId(preview.dialog.MenuId());
+    bool const final = preview.dialog.Stage() == DialogStage::Final;
+    menu.AddMenuItem(static_cast<int32>(ProceedOption), GOSSIP_ICON_CHAT,
+        final ? "Confirm preview only (no resurrection): permanently leave Hardcore and bear Tarnished Soul."
+              : "Review Hardcore recovery: permanently leave Hardcore; other challenges remain.",
+        0, 0, "", 0, false);
+    menu.AddMenuItem(static_cast<int32>(CancelOption), GOSSIP_ICON_CHAT,
+        "Cancel - remain a ghost", 0, 0, "", 0, false);
+    player->PlayerTalkClass->SendGossipMenu(DEFAULT_GOSSIP_MESSAGE, preview.context->npc);
+}
+
+class ChallengeRecoveryPreviewScript final : public PlayerScript
+{
+public:
+    ChallengeRecoveryPreviewScript() : PlayerScript("ChallengeRecoveryPreviewScript",
+        {PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION, PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION}) {}
+
+    bool OnPlayerCanContinueSpiritHealerInteraction(Player* player, Creature* healer) override
+    {
+        if (!CanPreviewRecovery(player, healer) || !player->PlayerTalkClass)
+            return true;
+        uint64 activatedAt = 0;
+        auto death = ReadPreviewDeath(player, activatedAt);
+        if (!death)
+            return true; // Existing Hardcore resurrection veto still applies.
+        auto* preview = player->CustomData.GetDefault<RecoveryPreviewCache>(RecoveryPreviewKey);
+        if (!preview->dialog.Open())
+        {
+            preview->context.reset();
+            return true;
+        }
+        preview->context = RecoveryPreviewContext{healer->GetGUID(),player->GetSession(),
+            player->GetMapId(),player->GetInstanceId(),activatedAt,*death,
+            std::chrono::steady_clock::now()+std::chrono::seconds(30)};
+        ShowRecoveryPreview(player,*preview);
+        return false;
+    }
+
+    bool OnPlayerCanContinueGossipSelection(Player* player, ObjectGuid const& sender, uint32 menuId,
+        uint32 option, bool extra) override
+    {
+        auto* preview = player->CustomData.Get<RecoveryPreviewCache>(RecoveryPreviewKey);
+        if (!preview)
+            return true;
+        // Stale reserved selections cannot fall through to ordinary AI or
+        // consume a new dialog. Other menu namespaces are left alone.
+        if (menuId != preview->dialog.MenuId() || !menuId)
+            return !IsReservedSelection(menuId,option);
+        bool valid = false;
+        auto* talk = player->PlayerTalkClass;
+        if (talk && preview->context)
+        {
+            auto const& context = *preview->context;
+            auto const& menu = talk->GetGossipMenu();
+            auto const* item = menu.GetItem(option);
+            auto* healer = player->GetNPCIfCanInteractWith(sender,UNIT_NPC_FLAG_SPIRITHEALER);
+            uint64 activatedAt = 0;
+            valid = menu.GetMenuId() == menuId && menu.GetSenderGUID() == sender &&
+                sender == context.npc && context.session == player->GetSession() &&
+                context.map == player->GetMapId() && context.instance == player->GetInstanceId() &&
+                std::chrono::steady_clock::now() < context.expires &&
+                item && !item->IsCoded && !item->BoxMoney && CanPreviewRecovery(player,healer);
+            if (valid && option == ProceedOption && !extra)
+            {
+                auto death = ReadPreviewDeath(player,activatedAt);
+                valid = death && *death == context.death && activatedAt == context.activatedAt;
+            }
+        }
+        auto const result = preview->dialog.Select(menuId,option,valid,extra);
+        if (result == DialogResult::ShowFinal)
+        {
+            ShowRecoveryPreview(player,*preview);
+            return false;
+        }
+        preview->context.reset();
+        // Never close an unrelated menu just because an old packet arrived.
+        if (talk && talk->GetGossipMenu().GetMenuId() == menuId &&
+            talk->GetGossipMenu().GetSenderGUID() == sender)
+        {
+            talk->SendCloseGossip();
+            talk->ClearMenus();
+        }
+        if (result == DialogResult::ConfirmedPreview)
+            ChatHandler(player->GetSession()).SendSysMessage("Hardcore recovery preview confirmed. No recovery was performed; you remain a ghost.");
+        return false;
+    }
+};
+}
+#endif
+
 // Add all scripts in one
 void AddSC_mod_challenge_modes()
 {
     new ChallengeModes_WorldScript();
     new ChallengeSnapshotLoginScript();
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+    new ChallengeRecoveryPreviewScript();
+#endif
     new gobject_challenge_modes();
     new ChallengeMode_Hardcore();
     new ChallengeMode_SemiHardcore();

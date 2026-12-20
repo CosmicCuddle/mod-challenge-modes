@@ -1,4 +1,5 @@
 #include "ChallengeHardcoreRecoveryPolicy.h"
+#include "ChallengeHardcoreRecoveryDialog.h"
 #include <cassert>
 #include <iostream>
 using namespace NaxxChallenge::HardcoreRecovery;
@@ -80,5 +81,34 @@ int main()
     assert(DecodeReceipt(402,row).valid && DecodeReceipt(402,row).receipt == delivered);
     assert(Evaluate(dead,100,DeathEvidence{12,100},DecodeReceipt(402,row).receipt) == State::Invalid);
     assert(Evaluate(RuleLifecycle::Absent,0,{},DecodeReceipt(402,row).receipt) == State::Invalid);
+    PreviewDialog preview;
+    assert(!preview.MenuId());
+    assert(preview.Select(MenuPrefix | 1, ProceedOption, true, false) == DialogResult::Ignored);
+    assert(preview.Open());
+    auto first=preview.MenuId();
+    assert(IsReservedSelection(first, ProceedOption));
+    assert(!IsReservedSelection(first, 123));
+    assert(preview.Stage() == DialogStage::Overview);
+    assert(preview.Select(first,ProceedOption,true,false) == DialogResult::ShowFinal);
+    auto second=preview.MenuId();
+    assert(first != second && preview.Stage() == DialogStage::Final);
+    assert(preview.Select(first,ProceedOption,true,false) == DialogResult::Ignored);
+    assert(preview.MenuId() == second);
+    assert(preview.Select(second,ProceedOption,true,false) == DialogResult::ConfirmedPreview);
+    assert(!preview.MenuId());
+    assert(preview.Select(second,ProceedOption,true,false) == DialogResult::Ignored);
+    assert(preview.Open());
+    assert(preview.Select(preview.MenuId(),CancelOption,true,false) == DialogResult::Closed);
+    assert(preview.Open());
+    assert(preview.Select(preview.MenuId(),ProceedOption,false,false) == DialogResult::Closed);
+    assert(preview.Open());
+    assert(preview.Select(preview.MenuId(),ProceedOption,true,true) == DialogResult::Closed);
+    assert(preview.Open());
+    assert(preview.Select(preview.MenuId(),123,true,false) == DialogResult::Closed);
+    assert(preview.Open());
+    first=preview.MenuId();
+    assert(preview.Open());
+    assert(preview.Select(first,ProceedOption,true,false) == DialogResult::Ignored);
+    std::cout << "PASS two-step recovery preview, stale/duplicate/cancel and malformed selection refusal\n";
     std::cout << "PASS Hardcore recovery threshold, durable identity, pending and delivered policy, exact nullable SQL receipt decoding\n";
 }
