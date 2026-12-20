@@ -195,6 +195,19 @@ constexpr bool IsCandidateEncounterCredit(EncounterCreditObservation const& e)
         (e.completedMask & (std::uint32_t{1} << e.encounterIndex)) != 0;
 }
 
+// Representative source-pinned Molten Core scripted credit. IDs are the
+// base SQL and native script identity, not an approved effective catalogue.
+// No expected encounterIndex is guessed from the script's boss index (8).
+// DONE corroborates the observation; it does not prove a live transition.
+constexpr bool IsMajordomoSurrenderCandidate(EncounterCreditObservation const& e,
+    std::uint32_t sourceEntry, bool nativeKillCredit, bool registeredBossGuid,
+    bool scriptDone)
+{
+    return IsCandidateEncounterCredit(e) && e.mapId == 409 &&
+        e.encounterId == 671 && sourceEntry == 12018 && nativeKillCredit &&
+        registeredBossGuid && scriptDone;
+}
+
 // Candidate completion proof for ONE reviewed encounter scope. This does
 // not choose which encounters, difficulty, lockout or participation policy
 // is required. Callers must not manufacture a reviewed catalogue or flags.
@@ -412,6 +425,43 @@ constexpr RaidProofStatus InspectFullRaidClear(ReviewedRaidCatalogue<N> const& c
         proofs[i] = evidence[i].proof;
     }
     return InspectRaidProof(request, proofs);
+}
+
+// Use the attempt join for every required proof before accepting a full-clear
+// candidate. This is the intended evidence path, not a native collector or
+// durability guarantee. All inputs are still required to be independently
+// verified; fixture flags must never become production authorization.
+struct AttemptBackedEncounterProof
+{
+    AttemptCompletion completion;
+    AttemptParticipation participation;
+    IdentifiedEncounterProof identified;
+};
+
+template <std::size_t N, std::size_t M>
+constexpr RaidProofStatus InspectAttemptBackedFullClear(
+    ReviewedRaidCatalogue<N> const& catalogue, RaidProofRequest request,
+    std::array<AttemptBackedEncounterProof,M> const& events)
+{
+    using S = RaidProofStatus;
+    if (M > 32)
+        return S::Invalid;
+    std::array<IdentifiedEncounterProof,M> proofs{};
+    bool uncertain = false;
+    for (std::size_t i = 0; i < M; ++i)
+    {
+        auto const& e = events[i];
+        auto status = InspectAttemptParticipation(e.completion, e.participation, e.identified);
+        if (status == AttemptJoinStatus::Invalid)
+            return S::Invalid;
+        if (status == AttemptJoinStatus::HoldForReview)
+            uncertain = true;
+        proofs[i] = e.identified;
+    }
+    auto result = InspectFullRaidClear(catalogue, request, proofs);
+    if (result == S::Invalid)
+        return result;
+    return uncertain ? S::HoldForReview : result;
 }
 
 // The death fact is authoritative independently of the visual mark or
