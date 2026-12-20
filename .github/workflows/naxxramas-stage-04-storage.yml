@@ -5,7 +5,9 @@ on:
       - naxxramas/stage-04-hardcore-recovery
     paths:
       - 'development/stage-04/character_recovery_schema.sql'
+      - 'development/stage-04/character_milestone_schema.sql'
       - 'tests/challenge_recovery_schema_mysql_test.py'
+      - 'tests/challenge_milestone_schema_mysql_test.py'
       - '.github/workflows/naxxramas-stage-04-storage.yml'
   workflow_dispatch:
 permissions:
@@ -23,4 +25,4 @@ jobs:
           MYSQL_PWD: root
         run: |
           sudo systemctl start mysql.service
-          python3 tests/challenge_recovery_schema_mysql_test.py
+          python3 tests/challenge_milestone_schema_mysql_test.py
