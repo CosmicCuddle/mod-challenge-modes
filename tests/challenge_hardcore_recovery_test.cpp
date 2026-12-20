@@ -704,6 +704,37 @@ int main()
         assert(!InspectDurabilityLoss(1,std::numeric_limits<double>::quiet_NaN()));
     }
     std::cout << "PASS native durability shadow source and unchanged healer/unknown loss\n";
+    {
+        using namespace NaxxChallenge::UnbrokenSoul;
+        using R=ReputationSource;
+        ReputationContext ctx{R::Quest,true,true,true,false};
+        assert((InspectReputationGain(ctx,100)==std::array<float,3>{101,102,103}));
+        ctx.source=R::Creature;
+        assert((InspectReputationGain(ctx,100)==std::array<float,3>{101,102,103}));
+        assert((InspectReputationGain(ctx,0)==std::array<float,3>{0,0,0}));
+        assert((InspectReputationGain(ctx,-100)==std::array<float,3>{-100,-100,-100}));
+        ctx.allowedAfterIP=false;
+        assert(!InspectReputationGain(ctx,100));
+        ctx.allowedAfterIP=true;
+        ctx.spillover=true;
+        assert((InspectReputationGain(ctx,100)==std::array<float,3>{100,100,100}));
+        ctx.spillover=false;
+        ctx.primary=false;
+        assert((InspectReputationGain(ctx,100)==std::array<float,3>{100,100,100}));
+        ctx.primary=true;
+        ctx.incremental=false;
+        assert((InspectReputationGain(ctx,100)==std::array<float,3>{100,100,100}));
+        ctx.incremental=true;
+        for (auto source : {R::Spell,R::Administrative,R::Unknown})
+        {
+            ctx.source=source;
+            assert((InspectReputationGain(ctx,100)==std::array<float,3>{100,100,100}));
+        }
+        ctx.source=R::Quest;
+        assert(!InspectReputationGain(ctx,std::numeric_limits<float>::max()));
+        assert(!InspectReputationGain(ctx,std::numeric_limits<float>::infinity()));
+    }
+    std::cout << "PASS post-evaluation reputation shadow and neutral excluded sources\n";
     std::cout << "PASS approved Unbroken Soul retention, tier, repair, durability and reputation calculations\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
