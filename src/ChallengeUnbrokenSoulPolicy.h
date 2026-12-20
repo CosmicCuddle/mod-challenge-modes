@@ -172,6 +172,29 @@ inline std::optional<double> AdjustPercentageLoss(Tier tier, DurabilitySource so
     return loss * (100-benefit->durabilityReduction) / 100.0;
 }
 
+// Native source tags in the isolated observation patch. A healer callback
+// alone cannot distinguish ordinary resurrection from deliberate recovery.
+// Hold every healer observation neutral until exact recovery identity exists.
+constexpr DurabilitySource ClassifyObservedDurabilitySource(std::uint32_t source)
+{
+    return source==1 || source==2 ? DurabilitySource::OrdinaryPercentage :
+        source==3 ? DurabilitySource::HardcoreRecovery : DurabilitySource::ScriptedOrUnknown;
+}
+
+inline std::optional<std::array<double,3>> InspectDurabilityLoss(std::uint32_t source, double nativeLoss)
+{
+    std::array<double,3> result{};
+    for (std::size_t i=0; i<result.size(); ++i)
+    {
+        auto const value=AdjustPercentageLoss(static_cast<Tier>(i+1),
+            ClassifyObservedDurabilitySource(source),nativeLoss);
+        if (!value)
+            return std::nullopt;
+        result[i]=*value;
+    }
+    return result;
+}
+
 enum class ReputationSource { Quest, Creature, Spell, Administrative, Unknown };
 struct ReputationContext
 {
