@@ -2377,8 +2377,21 @@ std::optional<DeathEvidence> ReadPreviewDeath(Player* player, uint64& activatedA
     auto durable = LoadRun(player->GetGUID().GetCounter());
     if (durable.state != LoadState::Loaded || !durable.run || !MayOffer(durable.run->recoveryState) ||
         durable.run->activatedAt != run.activatedAt ||
-        durable.run->snapshot.Selected() != run.snapshot.Selected())
+        !SupportedDevelopmentSnapshot(*durable.run) ||
+        !SameRecoveryPreviewSnapshot(run.snapshot, durable.run->snapshot) ||
+        durable.run->lifecycle.size() != run.lifecycle.size())
         return {};
+    // A change to any compatible challenge's lifecycle invalidates the
+    // preview. Do not approve a stale offer or mutate the cached run.
+    for (auto const& [slot, state] : run.lifecycle)
+    {
+        auto const found = durable.run->lifecycle.find(slot);
+        if (found == durable.run->lifecycle.end() ||
+            found->second.status != state.status ||
+            found->second.endedAt != state.endedAt ||
+            found->second.deathLevel != state.deathLevel)
+            return {};
+    }
     auto current = durable.run->lifecycle.find(SETTING_HARDCORE);
     if (current == durable.run->lifecycle.end() ||
         current->second.deathLevel != hc->second.deathLevel ||
@@ -2411,6 +2424,13 @@ public:
 
     bool OnPlayerCanContinueSpiritHealerInteraction(Player* player, Creature* healer) override
     {
+        // Any new healer request supersedes the previous offer, even if
+        // this request is refused. A stale final menu cannot be reused.
+        if (auto* prior = player ? player->CustomData.Get<RecoveryPreviewCache>(RecoveryPreviewKey) : nullptr)
+        {
+            prior->dialog.Close();
+            prior->context.reset();
+        }
         if (!CanPreviewRecovery(player, healer) || !player->PlayerTalkClass)
             return true;
         uint64 activatedAt = 0;
