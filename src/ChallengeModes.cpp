@@ -7,6 +7,7 @@
 #include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
 #include "ChallengeMilestoneRewardPolicy.h"
+#include "ChallengeUnbrokenSoulPolicy.h" // Isolated calculations only; no native effect registration.
 #include "Map.h"
 #include "InstanceScript.h"
 #if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
