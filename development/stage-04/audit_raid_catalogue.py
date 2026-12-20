@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Offline, read-only raid source audit; never produces an approved catalogue."""
+import argparse
+import csv
+import hashlib
+import json
+import struct
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+MAX_BYTES = 16 * 1024 * 1024
+FIELDS = 23
+MAPS = {"molten-core": 409, "blackwing-lair": 469, "zulgurub": 309,
+        "ruins-of-ahnqiraj": 509, "temple-of-ahnqiraj": 531}
+RESTORED = {"onyxia-vanilla": (249, 301000), "naxxramas-vanilla": (533, 351019)}
+
+
+def read_bounded(path):
+    with Path(path).open("rb") as f:
+        data = f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("input exceeds audit size limit")
+    return data
+
+
+def number(text):
+    if not text.isascii() or not text.isdecimal() or len(text) > 10:
+        raise ValueError("invalid unsigned integer")
+    value = int(text)
+    if value > 0xffffffff:
+        raise ValueError("integer outside uint32")
+    return value
+
+
+def tsv(data, columns):
+    lines = data.decode("utf-8-sig").splitlines()
+    if not lines or lines[0].split("\t") != list(columns):
+        raise ValueError("unexpected TSV columns")
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if len(fields) != len(columns):
+            raise ValueError("malformed TSV record")
+        yield fields
+
+
+def indexed(rows):
+    result = {}
+    for key, value in rows:
+        if not key or key in result:
+            raise ValueError("zero or duplicate encounter ID")
+        result[key] = value
+    return result
+
+
+def parse_dbc(data):
+    if len(data) < 20:
+        raise ValueError("truncated DBC header")
+    magic, count, fields, width, strings = struct.unpack_from("<4s4I", data)
+    if (magic != b"WDBC" or fields != FIELDS or width != FIELDS * 4
+            or strings < 1 or 20 + count * width + strings != len(data)):
+        raise ValueError("unexpected DungeonEncounter.dbc layout")
+    return indexed((eid, (mapid, difficulty, bit))
+                   for eid, mapid, difficulty, _, bit in
+                   (struct.unpack_from("<5I", data, 20 + i * width)
+                    for i in range(count)))
+
+
+def parse_overlay(data):
+    return indexed((number(row[0]), tuple(map(number, row[1:])))
+                   for row in tsv(data, ("ID", "MapID", "Difficulty", "Bit")))
+
+
+def parse_credits(data):
+    return indexed((number(row[0]), tuple(map(number, row[1:])))
+                   for row in tsv(data, ("entry", "creditType", "creditEntry")))
+
+
+def parse_candidates(data):
+    columns = ("raid_candidate", "script_index_not_dbc_bit", "dbc_id",
+               "base_credit_type", "base_credit_entry",
+               "base_last_encounter_dungeon", "effective_mapping_status")
+    records = {}
+    for raid, script, eid, kind, credit, last, status in tsv(data, columns):
+        if raid not in MAPS or status != "unverified":
+            raise ValueError("unexpected source candidate identity/status")
+        key = number(eid)
+        if not key or key in records:
+            raise ValueError("duplicate candidate ID")
+        records[key] = (raid, number(script), number(kind), number(credit), number(last))
+    if not records:
+        raise ValueError("empty source catalogue")
+    return records
+
+
+def audit(dbc, overlay, credits, candidates):
+    # Pinned DBCDatabaseLoader uses SQL row replacement by ID.
+    # This models numeric mapping, NOT loader validation, spell/creature
+    # existence, LFG checks, or the final in-memory encounter list.
+    effective = dict(dbc)
+    effective.update(overlay)
+    issues, matches, restored, scopes = [], [], [], set()
+    for eid, (raid, script, kind, credit, _) in sorted(candidates.items()):
+        mapping = effective.get(eid)
+        actual = credits.get(eid)
+        reasons = []
+        if mapping is None:
+            reasons.append("missing DBC identity")
+        else:
+            mapid, difficulty, bit = mapping
+            scopes.add((mapid, difficulty))
+            if mapid != MAPS[raid] or difficulty > 3 or bit >= 32:
+                reasons.append("unexpected DBC scope/index")
+        if actual != (kind, credit):
+            reasons.append("missing or changed credit")
+        row = dict(raid=raid, id=eid, script_index=script,
+                   mapping=mapping, credit=actual, source="sql" if eid in overlay else "dbc")
+        if reasons:
+            issues.append(dict(row, reasons=reasons))
+        else:
+            matches.append(row)
+    # Any additional credit in a candidate's map/difficulty requires review;
+    # don't silently ignore it to make the required roster appear complete.
+    extra, conflicts, by_bit, by_credit = [], [], {}, {}
+    for eid, credit in sorted(credits.items()):
+        mapping = effective.get(eid)
+        if mapping is None:
+            continue
+        mapid, difficulty, bit = mapping
+        if (mapid, difficulty) in scopes:
+            if eid not in candidates:
+                extra.append(dict(id=eid, mapping=mapping, credit=credit))
+            for key, store, label in [
+                ((mapid, difficulty, bit), by_bit, "duplicate bit"),
+                ((mapid, difficulty, *credit), by_credit, "duplicate credit")]:
+                if key in store:
+                    conflicts.append(dict(reason=label, ids=[store[key], eid], key=key))
+                else:
+                    store[key] = eid
+    for raid, (mapid, boss) in RESTORED.items():
+        rows = [dict(id=eid, mapping=effective.get(eid), credit=credit)
+                for eid, credit in sorted(credits.items()) if credit == (0, boss)]
+        restored.append(dict(raid=raid, expected_map=mapid,
+                             ip_boss_entry=boss, observed_credit_rows=rows,
+                             status="unverified restored variant; final boss only"))
+    return dict(status="review-only", matches=matches, issues=issues, extra=extra,
+                conflicts=conflicts, restored=restored,
+                unresolved_credit_ids=sorted(set(credits) - set(effective)),
+                note="No approved catalogue, participation or grant authority. "
+                     "Loader and complete roster review required.")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--dbc", required=True, type=Path)
+    p.add_argument("--overlay", required=True, type=Path)
+    p.add_argument("--credits", required=True, type=Path)
+    p.add_argument("--candidates", type=Path,
+                   default=ROOT / "raid-catalogue-source-candidates.tsv")
+    args = p.parse_args()
+    try:
+        inputs = {key: read_bounded(getattr(args, key))
+                  for key in ("dbc", "overlay", "credits", "candidates")}
+        report = audit(parse_dbc(inputs["dbc"]), parse_overlay(inputs["overlay"]),
+                       parse_credits(inputs["credits"]), parse_candidates(inputs["candidates"]))
+        report["sha256"] = {key: hashlib.sha256(value).hexdigest()
+                            for key, value in inputs.items()}
+        print(json.dumps(report, indent=2, sort_keys=True))
+    except (OSError, ValueError, struct.error) as error:
+        p.exit(2, "audit refused: " + str(error) + "\n")
+
+
+if __name__ == "__main__":
+    main()
