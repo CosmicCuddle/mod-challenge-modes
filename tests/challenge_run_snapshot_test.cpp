@@ -138,5 +138,37 @@ int main()
     CHECK(priced->SchemaVersion() == RunSnapshot::PricingSchemaVersion);
     versioned.costOfLiving->classificationRevision = 0;
     CHECK(!RunSnapshot::Create({{SETTING_COST_OF_LIVING,1,versioned}}));
+    // Recovery preview must not confirm the same rule mask with changed
+    // frozen rewards, parameters or unrelated selection. Pricing remains
+    // intentionally outside the isolated preview's supported scope.
+    auto original = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN,1,parameters}, hardcore});
+    CHECK(original && SameRecoveryPreviewSnapshot(*snapshot,*original));
+    auto compare = [&](RuleParameters p)
+    {
+        auto changed = RunSnapshot::Create({{SETTING_SLOW_XP_GAIN,1,p}, hardcore});
+        return changed && SameRecoveryPreviewSnapshot(*snapshot,*changed);
+    };
+    auto modified = parameters; modified.xpMultiplier = 0.25f;
+    CHECK(!compare(modified));
+    modified = parameters; modified.disableLevel = 70;
+    CHECK(!compare(modified));
+    modified = parameters; modified.itemRewardAmount = 3;
+    CHECK(!compare(modified));
+    modified = parameters; modified.items[60] = 5678;
+    CHECK(!compare(modified));
+    modified = parameters; modified.titles[60] = 123;
+    CHECK(!compare(modified));
+    modified = parameters; modified.talents[60] = 1;
+    CHECK(!compare(modified));
+    modified = parameters; modified.achievements[60] = 456;
+    CHECK(!compare(modified));
+    CHECK(!SameRecoveryPreviewSnapshot(*snapshot,*bonusOnly));
+    CHECK(!SameRecoveryPreviewSnapshot(*priced,*priced));
+    RuleParameters positiveZero; positiveZero.xpMultiplier=0.0f;
+    RuleParameters negativeZero; negativeZero.xpMultiplier=-0.0f;
+    auto pos=RunSnapshot::Create({{SETTING_HARDCORE,1,positiveZero}});
+    auto neg=RunSnapshot::Create({{SETTING_HARDCORE,1,negativeZero}});
+    CHECK(pos && neg && !SameRecoveryPreviewSnapshot(*pos,*neg));
+    std::cout << "PASS: exact recovery preview snapshot and unsupported pricing refusal\n";
     std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";
 }
