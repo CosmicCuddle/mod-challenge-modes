@@ -6,6 +6,9 @@
 #include "ChallengeRunStorage.h"
 #include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
+#include "ChallengeMilestoneRewardPolicy.h"
+#include "Map.h"
+#include "InstanceScript.h"
 #if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
 #include "ChallengeHardcoreRecoveryDialog.h"
 #include "Creature.h"
@@ -38,6 +41,42 @@
 
 namespace
 {
+
+// Dormant adapter for the existing GlobalScript::OnAfterUpdateEncounterState
+// callback. No registration, logging, persistence, or player rewards.
+// Native update=true is not proof of participation or durable completion.
+[[maybe_unused]] std::optional<NaxxChallenge::MilestoneRewards::EncounterCreditObservation>
+InspectNativeEncounterCredit(Map* map, EncounterCreditType type, uint32 creditEntry,
+    Unit* source, Difficulty creditDifficulty, DungeonEncounterList const* encounters, bool updated)
+{
+    using namespace NaxxChallenge::MilestoneRewards;
+    if (!map || !source || !encounters || !updated || !map->IsRaid() ||
+        source->FindMap() != map)
+        return std::nullopt;
+    auto* script = source->GetInstanceScript();
+    if (!script)
+        return std::nullopt;
+    EncounterCreditObservation observation{
+        map->GetId(), static_cast<uint32>(map->GetDifficulty()), static_cast<uint32>(creditDifficulty),
+        map->GetInstanceId(), 0, 0, 0, script->GetCompletedEncounterMask(),
+        true, true, updated};
+    for (auto const* encounter : *encounters)
+    {
+        if (!encounter || encounter->creditType != type || encounter->creditEntry != creditEntry)
+            continue;
+        // Multiple matched definitions, even with identical indices, are
+        // ambiguous. Never arbitrarily choose one.
+        if (++observation.matchingRows > 1 || !encounter->dbcEntry ||
+            encounter->dbcEntry->mapId != observation.mapId)
+            return std::nullopt;
+        observation.encounterId = encounter->dbcEntry->id;
+        observation.encounterIndex = encounter->dbcEntry->encounterIndex;
+    }
+    if (!IsCandidateEncounterCredit(observation))
+        return std::nullopt;
+    return observation;
+}
+
 enum class SnapshotSchemaState { Unchecked, Absent, Ready, Unsafe };
 SnapshotSchemaState snapshotSchemaState = SnapshotSchemaState::Unchecked;
 constexpr char SnapshotMarkerSource[] = "naxx-challenge-enrolled";
