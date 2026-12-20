@@ -578,6 +578,39 @@ int main()
         assert(B::AdjustReputation(T::Level60,rc,100.0f)==101.0f);
         assert(!B::AdjustReputation(T::Level80,ctx,std::numeric_limits<float>::max()));
     }
+    {
+        using namespace NaxxChallenge::UnbrokenSoul;
+        using S = XPStepStatus;
+        XPStepObservation step{0,59,60,60,1000,1500,true};
+        assert(InspectXPStep(step)==S::Candidate);
+        for (auto source : {1u,3u})
+        {
+            auto e=step; e.source=source;
+            assert(InspectXPStep(e)==S::Candidate);
+        }
+        for (auto source : {2u,4u,255u,99u})
+        {
+            auto e=step; e.source=source;
+            assert(InspectXPStep(e)==S::HoldForReview);
+        }
+        auto e=step; e.livingActiveHardcore=false;
+        assert(InspectXPStep(e)==S::HoldForReview);
+        e=step; e.oldLevel=58;
+        assert(InspectXPStep(e)==S::Invalid);
+        e=step; e.effectiveCap=59;
+        assert(InspectXPStep(e)==S::Invalid);
+        e=step; e.availableXP=999;
+        assert(InspectXPStep(e)==S::Invalid);
+        e=step; e.requiredXP=0;
+        assert(InspectXPStep(e)==S::Invalid);
+        e=step; e.oldLevel=58; e.newLevel=59;
+        assert(InspectXPStep(e)==S::NotMilestone);
+        e=step; e.oldLevel=69; e.newLevel=70; e.effectiveCap=70;
+        assert(InspectXPStep(e)==S::Candidate);
+        e.oldLevel=79; e.newLevel=80; e.effectiveCap=80;
+        assert(InspectXPStep(e)==S::Candidate);
+    }
+    std::cout << "PASS isolated native XP step candidate source and cap validation\n";
     std::cout << "PASS approved Unbroken Soul retention, tier, repair, durability and reputation calculations\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
