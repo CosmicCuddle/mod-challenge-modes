@@ -176,6 +176,80 @@ constexpr StoredEvidenceStatus InspectStoredRaid(StoredRunContext const& run,
     return status;
 }
 
+
+// Candidate completion proof for ONE reviewed encounter scope. This does
+// not choose which encounters, difficulty, lockout or participation policy
+// is required. Callers must not manufacture a reviewed catalogue or flags.
+// No reward/receipt authority and no automatic historical reconstruction.
+struct RaidProofScope
+{
+    std::string_view raidKey;
+    std::uint32_t catalogueRevision, expansion, mapId, difficulty, instanceId;
+    std::uint64_t instanceGeneration;
+    constexpr bool operator==(RaidProofScope const&) const = default;
+};
+
+struct RaidProofRequest
+{
+    RaidProofScope scope;
+    std::uint32_t guid;
+    std::uint64_t runActivatedAt, requiredEncounterBits;
+    bool reviewedCatalogue, verifiedLifecycleOrdering;
+};
+
+struct EncounterProof
+{
+    RaidProofScope scope;
+    std::uint32_t guid, encounterIndex;
+    std::uint64_t runActivatedAt, orderedEvent;
+    bool verifiedLiveCompletion, verifiedParticipation, progressionPermitted;
+    RuleLifecycle hardcoreAtEvent;
+};
+
+enum class RaidProofStatus { Invalid, HoldForReview, Incomplete, CandidateComplete };
+
+template <std::size_t N>
+constexpr RaidProofStatus InspectRaidProof(RaidProofRequest const& request,
+    std::array<EncounterProof,N> const& events)
+{
+    constexpr auto invalid = RaidProofStatus::Invalid;
+    constexpr auto hold = RaidProofStatus::HoldForReview;
+    auto const& scope = request.scope;
+    if (scope.raidKey.empty() || scope.raidKey.size() > 64 ||
+        !scope.catalogueRevision || scope.expansion > 2 || !scope.mapId ||
+        scope.difficulty > 3 || !scope.instanceId || !scope.instanceGeneration ||
+        !request.guid || !request.runActivatedAt || !request.requiredEncounterBits)
+        return invalid;
+    if (!request.reviewedCatalogue || !request.verifiedLifecycleOrdering)
+        return hold;
+
+    std::uint64_t covered = 0, previousEvent = 0;
+    bool uncertain = false;
+    for (auto const& event : events)
+    {
+        if (!(event.scope == scope) || event.guid != request.guid ||
+            event.runActivatedAt != request.runActivatedAt ||
+            event.encounterIndex >= 64 || !event.orderedEvent ||
+            event.orderedEvent <= previousEvent ||
+            event.hardcoreAtEvent != RuleLifecycle::Active)
+            return invalid;
+        previousEvent = event.orderedEvent;
+        auto bit = std::uint64_t{1} << event.encounterIndex;
+        // Input is specifically the required encounter evidence, not an
+        // unfiltered stream of optional bosses, unrelated kills or retries.
+        if (!(request.requiredEncounterBits & bit) || (covered & bit))
+            return invalid;
+        covered |= bit;
+        if (!event.verifiedLiveCompletion || !event.verifiedParticipation ||
+            !event.progressionPermitted)
+            uncertain = true;
+    }
+    if (uncertain)
+        return hold;
+    return covered == request.requiredEncounterBits ?
+        RaidProofStatus::CandidateComplete : RaidProofStatus::Incomplete;
+}
+
 // The death fact is authoritative independently of the visual mark or
 // recovery receipt. Historical achievement/boon claims are separate from
 // transient title ownership; this policy does not delete either.
