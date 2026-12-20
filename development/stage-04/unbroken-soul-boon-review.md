@@ -116,3 +116,32 @@ boundaries. Actual verified level evidence writer/reader, exact native
 effect hook ordering, guild/ordinary/bot parity, final assets and
 durable delivery still need review. No actual grant, pricing change,
 resurrection, spell, SQL change, production or Stage5.
+
+
+## Native repair quote shadow integration — 20 December 2026
+
+The existing final repair-price callback now uses QuoteRepair with Tier::None
+for Cost of Living participants. This is the existing quote/funding/cap
+calculation with no boon applied. Nonparticipants retain the original
+unchanged price. InspectRepairQuotes compares hypothetical 60/70/80
+values against the accepted baseline and refuses a mismatch rather than
+double-scale it. No real tier is selected from level, cached snapshot,
+ledger, title or aura. Test coverage includes exhaustive neutral parity
+over repair multiplier quarters 4..20, 0..1000 copper, personal/guild
+funding and money-limit cases, invalid profile, zero/minimum one copper,
+and mismatched/overflow baseline.
+
+Under the existing compile-time observation macro only, an explicit
+DevelopmentBoonRepairDiagnostic setting (default false) enables staff-only
+shadow logging on an actual item repair price callback, provided the
+development snapshot setting, schema readiness, attached in-world GM
+socket/nonrandom account and HC snapshot checks pass. Log native and
+current copper and hypothetical tier quotes; those amounts are never
+charged. No query, new grant, new command, payment journal, durability
+mutation or fixture entitlement. A rejected Cost of Living quote still
+returns false before the diagnostic. The same native callback serves
+quote and charge paths, so the diagnostic may run multiple times per
+item/request; each line is an observation, not proof of a charge.
+Other modules may still modify or veto the final price. No real client
+trace, repair execution, default-build test or durable delivery yet.
+No new gameplay policy, core patch, schema, production or stable merge.
