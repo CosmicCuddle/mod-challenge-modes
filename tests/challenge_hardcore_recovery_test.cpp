@@ -370,7 +370,7 @@ int main()
         AttemptCompletion completion{attempt,30,60,true,true,false};
         AttemptParticipation participation{attempt,402,10,40,
             ParticipationSource::ReviewedEncounterParticipation,true};
-        EncounterProof proof{scope,402,2,10,60,true,true,true,RuleLifecycle::Active};
+        IdentifiedEncounterProof proof{{scope,402,2,10,60,true,true,true,RuleLifecycle::Active},100};
         assert(InspectAttemptParticipation(completion,participation,proof)==S::Candidate);
         for (auto source : {ParticipationSource::PresenceOnly,
             ParticipationSource::NativeRewardCandidate,ParticipationSource::CombatObservation})
@@ -406,11 +406,13 @@ int main()
         assert(InspectAttemptParticipation(c,participation,proof)==S::HoldForReview);
         c=completion; c.completedEvent=30;
         assert(InspectAttemptParticipation(c,participation,proof)==S::Invalid);
-        auto q=proof; q.hardcoreAtEvent=RuleLifecycle::Failed;
+        auto q=proof; q.proof.hardcoreAtEvent=RuleLifecycle::Failed;
         assert(InspectAttemptParticipation(completion,participation,q)==S::Invalid);
-        q=proof; q.progressionPermitted=false;
+        q=proof; q.proof.progressionPermitted=false;
         assert(InspectAttemptParticipation(completion,participation,q)==S::HoldForReview);
-        q=proof; q.orderedEvent=61;
+        q=proof; q.proof.orderedEvent=61;
+        assert(InspectAttemptParticipation(completion,participation,q)==S::Invalid);
+        q=proof; q.encounterId=200;
         assert(InspectAttemptParticipation(completion,participation,q)==S::Invalid);
     }
     std::cout << "PASS encounter attempt participation correlation and stale evidence refusal\n";
