@@ -2550,11 +2550,57 @@ public:
 }
 #endif
 
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+namespace
+{
+// Staff-only disposable trace. No receipt, entitlement, reward or DB write.
+// The source is an explicitly passed native call-site label, not a security
+// boundary against arbitrary modules. Do not enable on the public server.
+class ChallengeEarnedXPObservationScript final : public PlayerScript
+{
+public:
+    ChallengeEarnedXPObservationScript() : PlayerScript("ChallengeEarnedXPObservationScript",
+        {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP}) {}
+
+    void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
+        uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP) override
+    {
+        if (!player || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld() || player->GetLevel() != newLevel ||
+            !NaxxChallenge::MilestoneRewards::IsExpansionLevel(newLevel))
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run)
+            return;
+        auto const& states = cache->loaded.run->lifecycle;
+        auto const it = states.find(SETTING_HARDCORE);
+        if (it == states.end())
+            return;
+        using namespace NaxxChallenge::UnbrokenSoul;
+        auto const status = InspectXPStep({source,oldLevel,newLevel,effectiveCap,requiredXP,
+            availableXP,player->IsAlive() && it->second.status == NaxxChallenge::RuleStatus::Active});
+        LOG_INFO("mod-challenge-modes", "Isolated XP step observation: old={} new={} source={} cap={} status={} (not entitlement)",
+            uint32(oldLevel),uint32(newLevel),uint32(source),effectiveCap,static_cast<uint32>(status));
+    }
+};
+}
+#endif
+
 // Add all scripts in one
 void AddSC_mod_challenge_modes()
 {
     new ChallengeModes_WorldScript();
     new ChallengeSnapshotLoginScript();
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+    new ChallengeEarnedXPObservationScript();
+#endif
 #if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
     new ChallengeRecoveryPreviewScript();
 #endif
