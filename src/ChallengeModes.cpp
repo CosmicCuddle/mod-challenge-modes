@@ -154,6 +154,43 @@ bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
         !sAchievementMgr->GetAchievementReward(achievement);
 }
 
+// One-time review helper only. Never run this scan on a death or level
+// callback. Exact loaded DBC, achievement and quest references are only
+// part of the exclusive-ownership audit; no runtime title removal here.
+[[maybe_unused]] bool InspectLoadedDedicatedHardcoreTitle(uint32 id, uint32 expectedBit,
+    NaxxChallenge::RunSnapshot const& snapshot)
+{
+    using namespace NaxxChallenge::MilestoneRewards;
+    auto const* title = sCharTitlesStore.LookupEntry(id);
+    if (!title || !id || title->ID != id || title->bit_index != expectedBit ||
+        !IsUsableTitleBit(expectedBit, MAX_TITLE_INDEX))
+        return false;
+    TitleCollisionEvidence evidence{id,expectedBit,title->ID,title->bit_index,MAX_TITLE_INDEX,0,false,false,false};
+    for (auto const* row : sCharTitlesStore)
+        if (row && row->bit_index == expectedBit)
+            ++evidence.matchingLoadedBits;
+    for (auto const* achievement : sAchievementStore)
+        if (achievement)
+            if (auto const* reward = sAchievementMgr->GetAchievementReward(achievement))
+                if (reward->titleId[0] == id || reward->titleId[1] == id)
+                    evidence.achievementRewardReference = true;
+    for (auto const& row : sObjectMgr->GetQuestTemplates())
+        if (row.second && row.second->GetCharTitleId() == id)
+            evidence.questRewardReference = true;
+    for (auto const& entry : snapshot.Entries())
+    {
+        if (entry.slot == SETTING_HARDCORE)
+            continue;
+        for (auto const& milestone : entry.parameters.titles)
+        {
+            auto const* other = sCharTitlesStore.LookupEntry(milestone.second);
+            if (milestone.second == id || !other || other->bit_index == expectedBit)
+                evidence.otherChallengeReference = true;
+        }
+    }
+    return PassesLoadedTitleCollisionScreen(evidence);
+}
+
 // Only the rules whose runtime paths are implemented for the isolated test.
 // This is not a player-facing eligibility rule or a published catalogue.
 bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
@@ -174,8 +211,11 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
         if (p.disableLevel > 255 || (ironMan && !p.talents.empty()))
             return false;
         for (auto const& [level, title] : p.titles)
-            if (level < 2 || !sCharTitlesStore.LookupEntry(title))
+        {
+            auto const* row = sCharTitlesStore.LookupEntry(title);
+            if (level < 2 || !row || row->bit_index >= MAX_TITLE_INDEX)
                 return false;
+        }
         for (auto const& [level, points] : p.talents)
         {
             if (level < 2 || !points || points > 255)
@@ -292,7 +332,7 @@ bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const&
         auto const id = f[2].Get<uint32>();
         auto const found = entry->parameters.titles.find(level);
         auto const* title = sCharTitlesStore.LookupEntry(id);
-        if (found == entry->parameters.titles.end() || found->second != id || !title)
+        if (found == entry->parameters.titles.end() || found->second != id || !title || title->bit_index >= MAX_TITLE_INDEX)
             return false;
         titles.push_back(title);
     } while (result->NextRow());
