@@ -1,0 +1,26 @@
+name: Challenge Modes Stage 4 recovery policy
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify prior snapshot and pricing policies
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/challenge_snapshot_test
+          /tmp/challenge_snapshot_test
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_cost_of_living_test.cpp -o /tmp/challenge_pricing_test
+          /tmp/challenge_pricing_test
+      - name: Verify independent recovery policy
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_hardcore_recovery_test.cpp -o /tmp/challenge_recovery_test
+          /tmp/challenge_recovery_test

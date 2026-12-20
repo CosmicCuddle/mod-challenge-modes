@@ -1,0 +1,49 @@
+# Stage 4 — Hardcore Recovery development contract
+
+Owner: CosmicCuddle. 20 December 2026: owner agreed to proceed independently,
+defer the shared payment integration and carry it forward as a mandatory
+release requirement. Scoped Stage 3 development checkpoint, not complete
+gameplay acceptance. Stage 3 base bd230858f89a391b72609e4b34be3a5e6431a1c4, core
+e99916e1e5556f8e0c764c794df89bcee9eba400. Preserve the Stage 2 and Stage 3
+runtime acceptance checklists and #91; no payment journal execution, new
+writer registry, stable merge, enrollment, deployment or release.
+
+## Confirmed requirements
+
+The authoritative v1.4 review is recorded in the rolling handover: recovery
+only after a death at level 11 or above; any Spirit Healer; deliberate second
+confirmation; permanently leave Hardcore, preserve other compatible rules;
+permanent visible cosmetic Tarnished Soul, 0% stat penalty; no automatic bot
+recovery. Failed/unrecovered characters remain blocked from ordinary
+resurrection. Record death level at the authoritative death event, never
+infer it from later level. Preserve existing legacy deaths and reward records.
+The original v1.4 PDF was not rediscovered in this session: older v1.3
+retrieval corroborates the confirmed rules, but does not replace v1.4.
+
+## First isolated policy
+
+Existing Stage 2 StoredRuleState uses Active/Failed/Completed and records
+deathLevel and endedAt from the durable death row. Do not conflate recovery
+with ordinary completion: failed remains failed for rewards/history. New
+pure policy models a separate acceptance/delivery receipt linked to original
+death evidence; before receipt, only a verified failed level >=11 may be
+offered recovery. Pending acceptance is not permission for ordinary
+resurrection; delivered is a separate verified outcome. Missing or malformed
+evidence fails closed. No runtime caller, database table, resurrection, aura,
+or change to existing live gates in this checkpoint. The representation is
+an engineering candidate, not a certified crash recovery mechanism.
+
+## Pending decisions and integration
+
+Confirm original v1.4 and any subsequent owner decisions about native Spirit
+Healer sickness/durability, legacy deaths with unknown death level, previously
+completed Hardcore rewards and exact recovery consequences before implementing
+them. No guess or automatic historical eligibility. Allocate cosmetic spell
+only after actual custom DBC/ID and client asset review. Audit native spirit
+healer interactions, session/NPC/ghost/graveyard revalidation, one-use second
+confirmation, attached writer/dirty state and crash recovery. Pending/delivered
+transition requires reviewed durable ownership and service-specific receipt;
+do not bypass existing resurrection vetoes or introduce a competing writer.
+Test threshold, cancel, duplicate, relog, restart, other active rules, bot
+non-auto acceptance, normal resurrection and aura persistence. No public
+activation. Stage 5 not authorized.
