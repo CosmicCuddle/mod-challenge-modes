@@ -34,7 +34,7 @@ inline bool HasExpectedMarkShape(uint32 id)
 
     auto const& first = spell->Effects[0];
     if (first.Effect != SPELL_EFFECT_APPLY_AURA || first.ApplyAuraName != SPELL_AURA_DUMMY ||
-        first.TargetA.GetTarget() != TARGET_UNIT_CASTER || first.TargetB.GetTarget() != TARGET_NONE ||
+        first.TargetA.GetTarget() != TARGET_UNIT_CASTER || first.TargetB.GetTarget() != static_cast<Targets>(0) ||
         first.Amplitude || first.TriggerSpell || first.BasePoints || first.DieSides ||
         first.RealPointsPerLevel || first.PointsPerComboPoint || first.MiscValue || first.MiscValueB ||
         first.ChainTarget || first.ItemType || first.Mechanic != MECHANIC_NONE)

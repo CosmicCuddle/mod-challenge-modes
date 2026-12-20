@@ -1,6 +1,7 @@
 #include "ChallengeHardcoreRecoveryPolicy.h"
 #include "ChallengeHardcoreRecoveryDialog.h"
 #include "ChallengeTarnishedSoulPolicy.h"
+#include "ChallengeMilestoneRewardPolicy.h"
 #include <cassert>
 #include <iostream>
 using namespace NaxxChallenge::HardcoreRecovery;
@@ -133,5 +134,48 @@ int main()
     assert(PlanMark(State::Recovered,mark) == MarkAction::HoldForReview);
     std::cout << "PASS cosmetic mark receipt and nonstacking reconciliation policy\n";
     std::cout << "PASS two-step recovery preview, stale/duplicate/cancel and malformed selection refusal\n";
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        for (unsigned level=0;level<=255;++level)
+        {
+            LevelEvidence levelProof{level,10,20,true,true,true,RuleLifecycle::Active};
+            assert(MayRecordLevel(levelProof) == (level==60 || level==70 || level==80));
+        }
+        LevelEvidence levelProof{60,10,20,true,true,true,RuleLifecycle::Active};
+        assert(MayRecordLevel(levelProof));
+        levelProof.exactVerifiedLevelEvent=false;
+        assert(!MayRecordLevel(levelProof)); // no current-level backfill
+        levelProof.exactVerifiedLevelEvent=true; levelProof.progressionPermitsMilestone=false;
+        assert(!MayRecordLevel(levelProof));
+        levelProof.progressionPermitsMilestone=true; levelProof.continuouslyQualified=false;
+        assert(!MayRecordLevel(levelProof));
+        levelProof.continuouslyQualified=true; levelProof.reachedAt=9;
+        assert(!MayRecordLevel(levelProof));
+        levelProof.reachedAt=20; levelProof.lifecycleAtEvent=RuleLifecycle::Failed;
+        assert(!MayRecordLevel(levelProof));
+        levelProof.lifecycleAtEvent=RuleLifecycle::Completed;
+        assert(!MayRecordLevel(levelProof));
+        TitleEvidence title{true,true,true,true,false,RuleLifecycle::Active};
+        assert(PlanTitle(title)==TitleAction::Grant);
+        title.currentlyOwned=true;
+        assert(PlanTitle(title)==TitleAction::Keep);
+        title.hardcore=RuleLifecycle::Failed;
+        assert(PlanTitle(title)==TitleAction::Revoke);
+        title.currentlyOwned=false;
+        assert(PlanTitle(title)==TitleAction::LeaveUntouched); // no replay grant
+        title.earnedClaim=false; title.currentlyOwned=true;
+        assert(PlanTitle(title)==TitleAction::Revoke); // exclusive leaked title
+        title.hardcoreOnly=false;
+        assert(PlanTitle(title)==TitleAction::LeaveUntouched);
+        title.hardcoreOnly=true; title.exclusiveReviewedIdentity=false;
+        assert(PlanTitle(title)==TitleAction::HoldForReview);
+        title.exclusiveReviewedIdentity=true; title.durableStateVerified=false;
+        assert(PlanTitle(title)==TitleAction::HoldForReview);
+        title.durableStateVerified=true; title.hardcore=RuleLifecycle::Completed;
+        assert(PlanTitle(title)==TitleAction::HoldForReview);
+        title.hardcore=RuleLifecycle::Active; title.earnedClaim=false;
+        assert(PlanTitle(title)==TitleAction::HoldForReview);
+    }
+    std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
     std::cout << "PASS Hardcore recovery threshold, durable identity, pending and delivered policy, exact nullable SQL receipt decoding\n";
 }
