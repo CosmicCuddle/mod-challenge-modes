@@ -208,6 +208,28 @@ struct LoadResult
     std::optional<StoredRun> run;
 };
 
+// Pinned native MySQL adapter aborts on missing table/column errors.
+// Check the optional fixture schema BEFORE naming any table in a data query.
+// This is a presence check, not full type/key validation or DDL locking.
+// Never run this diagnostic during schema changes.
+inline bool LevelEvidenceDiagnosticSchemaPresent()
+{
+    auto tables = CharacterDatabase.Query(
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "
+        "AND engine='InnoDB' AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
+        "'naxx_challenge_hardcore_death','naxx_challenge_level_evidence')");
+    if (!tables || tables->Fetch()[0].IsNull() || tables->Fetch()[0].Get<std::uint64_t>()!=4)
+        return false;
+    auto columns = CharacterDatabase.Query(
+        "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND ("
+        "(table_name='naxx_challenge_run' AND column_name IN ('guid','activated_at')) OR "
+        "(table_name='naxx_challenge_rule' AND column_name IN ('guid','rule_id','status','ended_at')) OR "
+        "(table_name='naxx_challenge_hardcore_death' AND column_name IN ('guid','rule_id','death_level','died_at')) OR "
+        "(table_name='naxx_challenge_level_evidence' AND column_name IN "
+        "('guid','rule_id','level','catalogue_revision','run_activated_at','reached_at')))");
+    return columns && !columns->Fetch()[0].IsNull() && columns->Fetch()[0].Get<std::uint64_t>()==16;
+}
+
 // Optional disposable diagnostic. Read the HC parent and its evidence in
 // one statement, not a separate stale lifecycle query. The cached run is
 // a consistency check only, not shared writer ownership or a proof source.
@@ -224,6 +246,8 @@ inline UnbrokenSoul::LedgerRead ReadLevelEvidenceDiagnostic(std::uint32_t guid,
         return {S::Invalid};
     auto const& state = hc->second;
     auto const lifecycle = state.status == RuleStatus::Active ? L::Active : L::Failed;
+    if (!LevelEvidenceDiagnosticSchemaPresent())
+        return {S::Unavailable};
     auto result = CharacterDatabase.Query(
         "SELECT h.guid,h.activated_at,r.rule_id,r.status,r.ended_at,d.death_level,d.died_at,"
         "e.guid,e.rule_id,e.level,e.catalogue_revision,e.run_activated_at,e.reached_at "
