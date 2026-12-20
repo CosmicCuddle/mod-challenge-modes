@@ -97,3 +97,29 @@ queries, title/aura grant or character mutation. Native SQL execution
 against actual fixture data and failure/restart traces are still pending.
 The prior isolated compile passed all eight TUs; this is a new code
 checkpoint requiring its own test verification.
+
+
+## Disposable exact-SQL integration test
+
+20 December 2026. Previous diagnostic code-head native CI passed all eight
+translation units. The existing disposable Stage 4 MySQL regression now
+extracts the exact C++ string-literal SELECT from ReadLevelEvidenceDiagnostic
+(rather than maintaining a parallel SQL approximation) and verifies all
+13 returned columns. It checks missing evidence table (SQL error 1146),
+valid active parent with two Hardcore milestones and an unrelated Slow XP
+milestone excluded, failed parent with no evidence, missing original death,
+completed parent, non-Hardcore run, missing parent, retained evidence
+after failure, equal-second death boundary and deliberately inconsistent
+post-death/wrong-activation row. The deliberately inconsistent fixture is
+removed afterward; before/after snapshots compare all existing relevant
+tables and both new evidence tables. The disposable schema creation
+continues to refuse a pre-existing test database. Storage CI also triggers
+on changes to ChallengeRunStorage.h, so extraction or query changes cannot
+silently drift from the fixture.
+
+This exercises the actual SQL query on synthetic MySQL data and remains
+separate from native C++ execution. It does not certify the adapter's
+live DB connection, original earned-event provenance, shared writer,
+durable save ordering, boon grants or real gameplay. No production query
+or migration is authorized. Actual native trace/receipt integration and
+all prior release gates remain outstanding.
