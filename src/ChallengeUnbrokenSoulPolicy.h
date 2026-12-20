@@ -218,5 +218,23 @@ inline std::optional<float> AdjustReputation(Tier tier, ReputationContext const&
         return std::nullopt;
     return static_cast<float>(result);
 }
+
+// Observation only: positive primary quest/creature amounts after the
+// existing evaluation hooks. Every other permitted source is neutral.
+// A later native cap, rounding or veto can still prevent actual gain.
+inline std::optional<std::array<float,3>> InspectReputationGain(
+    ReputationContext const& context, float evaluatedAmount)
+{
+    std::array<float,3> result{};
+    for (std::size_t i=0; i<result.size(); ++i)
+    {
+        auto const value=AdjustReputation(static_cast<Tier>(i+1),context,evaluatedAmount);
+        if (!value)
+            return std::nullopt;
+        result[i]=*value;
+    }
+    return result;
+}
+
 }
 #endif
