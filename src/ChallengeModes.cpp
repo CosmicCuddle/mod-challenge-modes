@@ -2588,6 +2588,17 @@ public:
             availableXP,player->IsAlive() && it->second.status == NaxxChallenge::RuleStatus::Active});
         LOG_INFO("mod-challenge-modes", "Isolated XP step observation: old={} new={} source={} cap={} status={} (not entitlement)",
             uint32(oldLevel),uint32(newLevel),uint32(source),effectiveCap,static_cast<uint32>(status));
+        // Separate opt-in for a disposable DB with the dormant milestone
+        // schema applied. No revision has yet been accepted for delivery.
+        // Never turn this diagnostic into an earned tier or reward grant.
+        if (sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentLevelLedgerDiagnostic", false))
+        {
+            auto const diagnostic = NaxxChallenge::ReadLevelEvidenceDiagnostic(
+                player->GetGUID().GetCounter(), *cache->loaded.run,
+                static_cast<uint64>(GameTime::GetGameTime().count()), 0);
+            LOG_INFO("mod-challenge-modes", "Isolated level ledger diagnostic: status={} rows={} (not entitlement)",
+                static_cast<uint32>(diagnostic.status), uint32(diagnostic.count));
+        }
     }
 };
 }
