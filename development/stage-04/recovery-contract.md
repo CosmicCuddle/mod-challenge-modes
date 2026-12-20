@@ -101,3 +101,64 @@ stat penalties, automatic legacy recovery, or blanket gate bypass.
 Unknown historic death level remains held; shared durable writer, asset
 identity, exact effect/receipt, crash/relog safety and integrated gameplay
 are still mandatory. The preview does not resurrect.
+
+
+## Owner decision — Option A approved (20 December 2026)
+
+CosmicCuddle explicitly approved Option A for isolated Hardcore recovery
+development. The standard Spirit Healer consequences are now the selected
+rule, superseding the previous pending A/B choice: ordinary configured
+resurrection sickness and durability loss, ordinary corpse/graveyard
+handling; permanent cosmetic Tarnished Soul with no additional stat
+penalty, no new fee. Preserve failed Hardcore history and compatible
+challenges; no automatic bot or unknown historical death recovery.
+Preview text reflects this choice but explicitly states no resurrection.
+The isolated preview also reads the existing enrollment marker and
+Challenge Modes payment fence; missing/unknown marker or pending/unknown
+payment refuses the preview. This precaution is not an attached-player
+writer lease or an atomic fence. Normal resurrection gates unchanged.
+
+### Concrete execution boundary and acceptance (not yet implemented)
+
+Use the existing native Spirit Healer consequence path once, rather than
+duplicating or hardcoding sickness, durability or graveyard logic. A future
+authorized entry must be scoped to the exact attached character, session,
+original death, current ghost, final confirmation, reachable healer and
+single operation; independently preserve every other resurrection veto.
+Never turn a pending receipt into a general permission to resurrect.
+The current SendSpiritResurrect returns void and ResurrectPlayer can return
+without effect; alive afterward alone does not certify durability, corpse,
+movement or a durable save. No execution is permitted until reviewed
+attached-player ownership, exact effect receipt and safe failure recovery
+are available. Do not replay the entire native service after an ambiguous
+commit, since durability can be applied again. Do not mark delivered merely
+from an accepted receipt or from a living character. Recovery does not
+convert the original failed rule to completed or reactivate Hardcore.
+
+Isolated acceptance matrix (not run):
+1. Compare ordinary Spirit Healer and approved recovery for identical
+   cloned ghost fixtures at level 11, 19, 20 and 60 (configured sickness
+   threshold and rate captured, ordinary death damage already applied);
+   check health/powers, sickness aura/duration, equipped and bag durability,
+   corpse and destination. Native callbacks may affect these, so compare
+   observed behavior rather than invent a fixed result.
+2. Cancel, expired/replayed confirmation, changed healer, logout, failed
+   marker/DB read, open service payment, denied other-rule resurrection,
+   level-10 or unverifiable original death: no effect or receipt mutation.
+3. Interrupt before acceptance, after durable acceptance, at each native
+   effect boundary, during save/commit and after durable delivery before
+   acknowledgement. Compare persisted character/receipt/corpse/durability
+   state after restart. Unknown outcomes held for reconciliation, never
+   speculative resurrection, repeat durability loss or automatic refunds.
+4. Delivered recovery: validate exact receipt and original death, no HC
+   title reinstatement, other active rules and unrelated reward history
+   preserved, cosmetic aura only after independently approved assets;
+   later normal death retains existing resurrection behavior.
+5. Ordinary non-HC and bot routes remain unchanged. No automatic bot
+   acceptance; no public activation or production testing. Use disposable
+   instances, backed-up synthetic characters and exact source/asset pins.
+
+The current DBC and installed SQL evidence, shared writer integration
+(#91), actual native delivery, durable ordering and gameplay acceptance
+remain unresolved. No schema change, new writer, resurrection call, aura
+application or production deployment in this checkpoint.
