@@ -34,7 +34,11 @@ tables = ("naxx_challenge_run", "naxx_challenge_rule", "naxx_challenge_hardcore_
           "naxx_challenge_cost_override", "naxx_challenge_payment_attempt")
 # Sort entire output to handle ties without relying on database row ordering.
 def rows(table):
-    return sorted(execute(f"SELECT * FROM {table};").splitlines())
+    # Binary evidence digests must be compared losslessly, not decoded as UTF-8.
+    columns = ("guid,rule_id,raid_key,expansion,catalogue_revision,"
+               "run_activated_at,completed_at,HEX(evidence_digest)"
+               if table == "naxx_challenge_raid_evidence" else "*")
+    return sorted(execute(f"SELECT {columns} FROM {table};").splitlines())
 
 before = {t: rows(t) for t in tables}
 schema = (ROOT / "development/stage-04/character_milestone_schema.sql").read_text()
