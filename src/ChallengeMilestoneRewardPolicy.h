@@ -268,6 +268,79 @@ constexpr RaidProofStatus InspectRaidProof(RaidProofRequest const& request,
         RaidProofStatus::CandidateComplete : RaidProofStatus::Incomplete;
 }
 
+
+// Option A: required coverage is derived from a reviewed complete catalogue,
+// not from a caller-selected subset of boss bits. The definitions below are
+// DBC encounter identities, NOT script boss-state indices. An approved
+// catalogue provider must independently establish completeness and scope.
+struct CatalogueEncounter
+{
+    std::uint32_t encounterId, encounterIndex;
+    bool required;
+};
+template <std::size_t N>
+struct ReviewedRaidCatalogue
+{
+    std::string_view raidKey;
+    std::uint32_t revision, expansion, mapId, difficulty;
+    bool completeRosterReviewed;
+    std::array<CatalogueEncounter,N> encounters;
+};
+struct IdentifiedEncounterProof
+{
+    EncounterProof proof;
+    std::uint32_t encounterId;
+};
+template <std::size_t N, std::size_t M>
+constexpr RaidProofStatus InspectFullRaidClear(ReviewedRaidCatalogue<N> const& catalogue,
+    RaidProofRequest request, std::array<IdentifiedEncounterProof,M> const& evidence)
+{
+    using S = RaidProofStatus;
+    auto const& scope = request.scope;
+    if (catalogue.raidKey != scope.raidKey || catalogue.revision != scope.catalogueRevision ||
+        catalogue.expansion != scope.expansion || catalogue.mapId != scope.mapId ||
+        catalogue.difficulty != scope.difficulty || N == 0 || N > 32 || M > 32)
+        return S::Invalid;
+    if (!catalogue.completeRosterReviewed || !request.reviewedCatalogue)
+        return S::HoldForReview;
+
+    std::uint64_t all = 0, required = 0;
+    for (std::size_t i = 0; i < N; ++i)
+    {
+        auto const& row = catalogue.encounters[i];
+        if (!row.encounterId || row.encounterIndex >= 32)
+            return S::Invalid;
+        auto bit = std::uint64_t{1} << row.encounterIndex;
+        if (all & bit)
+            return S::Invalid;
+        for (std::size_t j = 0; j < i; ++j)
+            if (catalogue.encounters[j].encounterId == row.encounterId)
+                return S::Invalid;
+        all |= bit;
+        if (row.required)
+            required |= bit;
+    }
+    if (!required || request.requiredEncounterBits != required)
+        return S::Invalid;
+
+    std::array<EncounterProof,M> proofs{};
+    for (std::size_t i = 0; i < M; ++i)
+    {
+        bool matched = false;
+        for (auto const& row : catalogue.encounters)
+            if (row.required && row.encounterId == evidence[i].encounterId &&
+                row.encounterIndex == evidence[i].proof.encounterIndex)
+            {
+                matched = true;
+                break;
+            }
+        if (!matched)
+            return S::Invalid;
+        proofs[i] = evidence[i].proof;
+    }
+    return InspectRaidProof(request, proofs);
+}
+
 // The death fact is authoritative independently of the visual mark or
 // recovery receipt. Historical achievement/boon claims are separate from
 // transient title ownership; this policy does not delete either.
