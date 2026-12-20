@@ -72,6 +72,30 @@ constexpr TitleAction PlanTitle(TitleEvidence const& evidence)
 }
 
 
+// The client owns title bits, not DBC IDs. Bit zero is the native
+// no-current-title sentinel and is not suitable for a dedicated new title.
+constexpr bool IsUsableTitleBit(std::uint32_t bit, std::uint32_t capacity)
+{
+    return bit > 0 && bit < capacity;
+}
+
+struct TitleCollisionEvidence
+{
+    std::uint32_t expectedId, expectedBit, loadedId, loadedBit, bitCapacity;
+    std::uint32_t matchingLoadedBits;
+    bool achievementRewardReference, questRewardReference, otherChallengeReference;
+};
+
+constexpr bool PassesLoadedTitleCollisionScreen(TitleCollisionEvidence const& e)
+{
+    return e.expectedId && e.expectedId == e.loadedId &&
+        e.expectedBit == e.loadedBit && IsUsableTitleBit(e.loadedBit,e.bitCapacity) &&
+        e.matchingLoadedBits == 1 && !e.achievementRewardReference &&
+        !e.questRewardReference && !e.otherChallengeReference;
+}
+// A passing screen is NOT exclusive ownership approval. External script,
+// module, historical configuration, SQL and client asset review remain required.
+
 // Read-only structural classification of existing evidence. This is NOT
 // authorization to award, revoke, backfill or trust a database row. The
 // caller must separately verify the catalogue and original event source.
