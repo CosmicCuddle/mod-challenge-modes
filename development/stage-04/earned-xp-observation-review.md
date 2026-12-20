@@ -123,3 +123,11 @@ live DB connection, original earned-event provenance, shared writer,
 durable save ordering, boon grants or real gameplay. No production query
 or migration is authorized. Actual native trace/receipt integration and
 all prior release gates remain outstanding.
+
+Initial exact-SQL CI attempts 50677347003 and 50677362298 reached the
+read-only parity snapshot after passing the earlier schema tests, but failed
+in the Python fixture: a binary raid digest was decoded as UTF-8. Commit
+1286ccd135b0dd25edaaa0baa81ccf9301faea6e changes only the fixture projection
+to HEX(evidence_digest), preserving every byte of the comparison. No native
+SQL, storage data, or gameplay fix was needed for that failure. Re-run
+the exact corrected code before marking the integration test passed.
