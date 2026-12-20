@@ -189,7 +189,7 @@ diff --git a/src/Ai/Base/Actions/BuyAction.cpp b/src/Ai/Base/Actions/BuyAction.c
 diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/RepairAllAction.cpp
 --- a/src/Ai/Base/Actions/RepairAllAction.cpp
 +++ b/src/Ai/Base/Actions/RepairAllAction.cpp
-@@ -5,12 +5,47 @@
+@@ -5,12 +5,54 @@
   */
  
  #include "RepairAllAction.h"
@@ -202,12 +202,14 @@ diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/Repai
 +bool RepairAllAction::Execute(Event event)
  {
 +    bool const challenge = bot->RequiresNativeNpcServicePricing();
++    std::string const param = event.getParam();
++    if (!challenge && param.rfind("confirm ", 0) == 0 && param.find(':', 8) != std::string::npos)
++        return false;
 +    if (challenge)
 +    {
 +        if (!event.getOwner() || event.getOwner() != botAI->GetMaster() ||
 +            event.GetSource() != "repair" || !event.getPacket().empty())
 +            return false;
-+        std::string const param = event.getParam();
 +        if (param == "cancel")
 +        {
 +            bot->CancelNpcServiceConfirmation();
@@ -216,9 +218,14 @@ diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/Repai
 +        }
 +        if (param.rfind("confirm ", 0) == 0)
 +        {
++            // The manager can distribute a single chat command to many
++            // bots; their local request numbers can coincide.
++            std::string const prefix = "confirm " + bot->GetName() + ":";
++            if (param.rfind(prefix, 0) != 0)
++                return false;
 +            uint64 id = 0;
 +            auto const* end = param.data() + param.size();
-+            auto const parsed = std::from_chars(param.data() + 8, end, id);
++            auto const parsed = std::from_chars(param.data() + prefix.size(), end, id);
 +            uint32 copper = 0;
 +            if (parsed.ec != std::errc{} || parsed.ptr != end || !id ||
 +                !bot->ConfirmNpcServiceForMaster(event.getOwner(), id, false, copper))
@@ -238,7 +245,7 @@ diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/Repai
      GuidVector npcs = AI_VALUE(GuidVector, "nearest npcs");
      for (ObjectGuid const guid : npcs)
      {
-@@ -22,6 +57,24 @@
+@@ -22,6 +64,25 @@
              bot->RemoveAurasByType(SPELL_AURA_FEIGN_DEATH);
  
          bot->SetFacingToObject(unit);
@@ -256,7 +263,8 @@ diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/Repai
 +            }
 +            std::ostringstream out;
 +            out << "Repair all: " << chat->formatMoney(copper)
-+                << ". Whisper repair confirm " << id << " within 30 seconds to pay; repair cancel cancels.";
++                << ". Whisper repair confirm " << bot->GetName() << ":" << id
++                << " within 30 seconds to pay; repair cancel cancels.";
 +            botAI->TellMasterNoFacing(out.str());
 +            return true; // No repair, payment or death-counter reset yet.
 +        }
@@ -275,7 +283,7 @@ diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction
  #include "Config.h"
  #include "Event.h"
  #include "LastMovementValue.h"
-@@ -14,15 +16,42 @@
+@@ -14,15 +16,51 @@
  
  bool TaxiAction::Execute(Event event)
  {
@@ -286,6 +294,10 @@ diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction
  
      WorldPacket& p = event.getPacket();
      std::string const param = event.getParam();
++    // Reserve the new targeted confirmation syntax even for ordinary bots:
++    // a broadcast must not accidentally invoke their legacy service.
++    if (!challenge && param.rfind("confirm ", 0) == 0 && param.find(':', 8) != std::string::npos)
++        return false;
 +    if (challenge)
 +    {
 +        // A follower opcode, autonomous action or another player's chat
@@ -295,9 +307,14 @@ diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction
 +            return false;
 +        if (param.rfind("confirm ", 0) == 0)
 +        {
++            // The manager can distribute a single chat command to many
++            // bots; their local request numbers can coincide.
++            std::string const prefix = "confirm " + bot->GetName() + ":";
++            if (param.rfind(prefix, 0) != 0)
++                return false;
 +            uint64 id = 0;
 +            auto const* end = param.data() + param.size();
-+            auto const parsed = std::from_chars(param.data() + 8, end, id);
++            auto const parsed = std::from_chars(param.data() + prefix.size(), end, id);
 +            uint32 copper = 0;
 +            if (parsed.ec != std::errc{} || parsed.ptr != end || !id ||
 +                !bot->ConfirmNpcServiceForMaster(event.getOwner(), id, true, copper))
@@ -320,7 +337,7 @@ diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction
          movement.taxiNodes.clear();
          movement.Set(nullptr);
          botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
-@@ -60,7 +89,7 @@
+@@ -60,7 +98,7 @@
          }
  
          // Only for follower bots
@@ -329,7 +346,7 @@ diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction
          {
              uint32 index = botAI->GetGroupSlotIndex(bot);
              uint32 delay = sPlayerbotAIConfig.BotTaxiDelayMin +
-@@ -101,16 +130,57 @@
+@@ -101,16 +139,58 @@
                      continue;
  
                  std::ostringstream out;
@@ -375,7 +392,8 @@ diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction
 +            }
 +            std::ostringstream out;
 +            out << "Flight to " << dest->name[0] << ": " << chat->formatMoney(copper)
-+                << ". Whisper taxi confirm " << id << " within 30 seconds to pay; taxi clear cancels.";
++                << ". Whisper taxi confirm " << bot->GetName() << ":" << id
++                << " within 30 seconds to pay; taxi clear cancels.";
 +            botAI->TellMasterNoFacing(out.str());
 +            return true; // Quote only; no debit or flight.
 +        }
