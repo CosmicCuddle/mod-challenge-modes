@@ -1449,17 +1449,51 @@ public:
 
     bool OnPlayerFinalRepairPrice(Player const* player, Item const* item, bool guildBank, uint32& copper) override
     {
-        using namespace NaxxChallenge::CostOfLiving;
+        using namespace NaxxChallenge::UnbrokenSoul;
         auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
-        if (!params)
-            return true;
-        if (!item || !params->costOfLiving)
-            return false;
-        auto quote = QuoteRepairCopper(&*params->costOfLiving, guildBank, copper,
-            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
-        if (!quote)
-            return false;
-        copper = *quote;
+        constexpr uint32 cap = std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max());
+        auto const nativeCopper = copper;
+        if (params)
+        {
+            if (!item || !params->costOfLiving)
+                return false;
+            // Neutral tier is exactly the existing Cost of Living quote.
+            // There is deliberately no earned-tier selection at this boundary.
+            auto const quote = QuoteRepair(Tier::None, &*params->costOfLiving, guildBank, copper, cap);
+            if (!quote)
+                return false;
+            copper = *quote;
+        }
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+        // Explicit disposable staff-only shadow comparison. No price mutation
+        // from hypothetical tiers, no ledger queries, no synthetic entitlement.
+        if (player && item && DevelopmentEnrollmentRequested() &&
+            snapshotSchemaState == SnapshotSchemaState::Ready &&
+            sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentBoonRepairDiagnostic", false) &&
+            player->GetSession() && player->GetSession()->GetSecurity() >= SEC_GAMEMASTER &&
+            !player->GetSession()->IsSocketClosed() && !player->GetSession()->IsLoggingOut() &&
+            player->IsInWorld())
+        {
+            bool allowed = true;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+            allowed = !sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId());
+#endif
+            auto const* cache = GetSnapshotCache(player);
+            if (allowed && cache && cache->loaded.run &&
+                cache->loaded.run->lifecycle.contains(SETTING_HARDCORE))
+            {
+                auto const quotes = InspectRepairQuotes(params ? &*params->costOfLiving : nullptr,
+                    guildBank,nativeCopper,copper,cap);
+                if (quotes)
+                    LOG_INFO("mod-challenge-modes", "Isolated boon repair shadow: base={} current={} tier60={} tier70={} tier80={} (not charged)",
+                        nativeCopper,copper,(*quotes)[0],(*quotes)[1],(*quotes)[2]);
+                else
+                    LOG_INFO("mod-challenge-modes", "Isolated boon repair shadow: baseline refused (not charged)");
+            }
+        }
+#else
+        (void)nativeCopper;
+#endif
         return true;
     }
 
