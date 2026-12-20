@@ -7,6 +7,7 @@
 #include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
 #include "ChallengeMilestoneRewardPolicy.h"
+#include "ReputationMgr.h"
 #include "ChallengeUnbrokenSoulPolicy.h" // Isolated calculations only; no native effect registration.
 #include "Map.h"
 #include "InstanceScript.h"
@@ -2594,7 +2595,45 @@ class ChallengeEarnedXPObservationScript final : public PlayerScript
 {
 public:
     ChallengeEarnedXPObservationScript() : PlayerScript("ChallengeEarnedXPObservationScript",
-        {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP, PLAYERHOOK_OBSERVED_DURABILITY_LOSS}) {}
+        {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP, PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
+            PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION}) {}
+
+    void OnPlayerObservedPrimaryReputation(Player const* player, ReputationRewardContext const& context,
+        uint32 faction, bool incremental, float amount) override
+    {
+        if (!player || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentBoonReputationDiagnostic", false) ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld())
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run ||
+            !cache->loaded.run->lifecycle.contains(SETTING_HARDCORE))
+            return;
+        namespace B = NaxxChallenge::UnbrokenSoul;
+        auto source = B::ReputationSource::Unknown;
+        // Explicit source mapping; no guessing from faction or amount.
+        if (context.SourceId)
+        {
+            if (context.Kind == ReputationRewardKind::Quest) source = B::ReputationSource::Quest;
+            else if (context.Kind == ReputationRewardKind::Creature) source = B::ReputationSource::Creature;
+            else if (context.Kind == ReputationRewardKind::Spell) source = B::ReputationSource::Spell;
+        }
+        if (context.Kind == ReputationRewardKind::Administrative)
+            source = B::ReputationSource::Administrative;
+        auto const quotes = B::InspectReputationGain({source,true,incremental,true,false},amount);
+        if (quotes)
+            LOG_INFO("mod-challenge-modes", "Isolated boon reputation shadow: faction={} source={} incremental={} evaluated={} tier60={} tier70={} tier80={} (not applied)",
+                faction,static_cast<uint32>(source),incremental,amount,(*quotes)[0],(*quotes)[1],(*quotes)[2]);
+        else
+            LOG_INFO("mod-challenge-modes", "Isolated boon reputation shadow: invalid evaluated amount (not applied)");
+    }
 
     void OnPlayerObservedDurabilityLoss(Player const* player, uint8 source,
         double percent, bool inventory) override
