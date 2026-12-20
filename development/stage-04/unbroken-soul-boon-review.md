@@ -179,3 +179,39 @@ metadata SQL tested in disposable schemas for absent table, full schema
 and intentionally missing column, without modifying existing fixture
 records. No production DB operation. Still need native runtime traces,
 exact durability effect application and shared writer/receipt provenance.
+
+
+## Native post-IP reputation shadow — 20 December 2026
+
+ReputationMgr.cpp at pinned core bffb3f51adbaf73db2546c6d432cbcd8651998e4
+has two primary application paths: SetReputation evaluates the existing
+contextual hook, retains the original spillover basis, applies separately
+evaluated spillover, then calls ApplyOneFactionReputation if a primary
+faction exists and is not spillover-only. SetOneFactionReputationWithContext
+also evaluates the contextual hook first. IP's capital policy participates
+in that evaluation; module ordering is not assumed to place an independent
+mutable hook after IP.
+
+The disposable reputation-observation.patch adds const-player/by-value
+amount observation at the primary application boundary in those two
+paths, only after successful contextual evaluation. The native amount,
+spillover logic, rates, rounding, rank caps and final standing veto remain
+unchanged. No observation on denied contextual evaluation or direct
+spillover legs; the observed amount is before final native application,
+not a receipt or evidence of an actual gain. No core repository commit.
+The patch follows XP and durability patches in the disposable CI checkout.
+
+Under the existing observation macro, DevelopmentBoonReputationDiagnostic
+(default false) plus staff/snapshot/schema/connectivity checks enables
+shadow comparisons. Only positively identified quest or creature source
+with nonzero source ID, incremental positive primary amount is increased
+in the hypothetical calculation. Spell, account-sharing, bot seed,
+administrative, unknown, absolute and negative/zero amounts stay neutral;
+no IP veto bypass. Source IDs are contextual observations, not proof of
+legitimacy. No real boon selection, grant, faction mutation or persistence.
+Regression tests cover the three approved percentages, exclusions and
+nonfinite/overflow refusal. CI also compiles ReputationMgr.cpp and
+IndividualProgressionPlayer.cpp alongside the nine prior native units.
+Real disposable faction traces, cap/rounding/grey quest and spillover
+parity, exact installed IP state, earned receipt and actual effects still
+require verification. No production, stable merge or Stage 5.
