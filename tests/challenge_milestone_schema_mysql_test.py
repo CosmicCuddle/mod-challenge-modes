@@ -25,6 +25,20 @@ def read_level_ledger(guid, expected_error=None):
     assert result and all(len(row) == 13 for row in result), result
     return result
 
+# Execute the actual metadata preflight as well. Do not invoke the native
+# reader with an incomplete schema: its pinned MySQL adapter aborts on
+# missing table/column, rather than simply returning an empty result.
+preflight = storage.split("inline bool LevelEvidenceDiagnosticSchemaPresent()", 1)[1]
+preflight = preflight.split("inline UnbrokenSoul::LedgerRead ReadLevelEvidenceDiagnostic(", 1)[0]
+preflight_queries = [
+    "".join(ast.literal_eval(s) for s in re.findall(r'"[^"\n]*"', m))
+    for m in re.findall(r'CharacterDatabase\.Query\(\s*((?:"[^"\n]*"\s*)+)\);', preflight)
+]
+assert len(preflight_queries) == 2
+def metadata_counts():
+    return tuple(execute(q+";") for q in preflight_queries)
+
+assert metadata_counts() == ("3", "10")
 # A missing evidence table is a failed query, never a confirmed empty ledger.
 read_level_ledger(402, 1146)
 
@@ -44,6 +58,7 @@ before = {t: rows(t) for t in tables}
 schema = (ROOT / "development/stage-04/character_milestone_schema.sql").read_text()
 execute(schema)
 execute(schema)
+assert metadata_counts() == ("4", "16")
 for table in tables:
     assert rows(table) == before[table], table
 assert execute("SELECT COUNT(*) FROM naxx_challenge_level_evidence;") == "0"
@@ -200,3 +215,12 @@ assert all(rows(t) == v for t,v in corrupt_before.items())
 execute("DELETE FROM naxx_challenge_level_evidence WHERE guid=501 AND rule_id='hardcore' AND level=80;")
 assert all(rows(t) == v for t,v in before_read.items())
 print("PASS: exact native level ledger SELECT, null sentinel, missing table, lifecycle, cross-rule isolation and read-only parity")
+
+# Disposable fixture only: a missing column must fail the metadata screen.
+# Rename a non-key column on the empty-independent level table, then restore.
+execute("ALTER TABLE naxx_challenge_level_evidence RENAME COLUMN catalogue_revision TO fixture_revision;")
+assert metadata_counts() == ("4","15")
+execute("ALTER TABLE naxx_challenge_level_evidence RENAME COLUMN fixture_revision TO catalogue_revision;")
+assert metadata_counts() == ("4","16")
+assert all(rows(t) == v for t,v in before_read.items())
+print("PASS: exact optional milestone metadata preflight, absent table and missing column refusal")
