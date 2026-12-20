@@ -3,6 +3,7 @@
 #include "ChallengeTarnishedSoulPolicy.h"
 #include "ChallengeMilestoneRewardPolicy.h"
 #include "ChallengeUnbrokenSoulPolicy.h"
+#include "ChallengeLevelEvidenceRead.h"
 #include <cassert>
 #include <iostream>
 using namespace NaxxChallenge::HardcoreRecovery;
@@ -611,6 +612,48 @@ int main()
         assert(InspectXPStep(e)==S::Candidate);
     }
     std::cout << "PASS isolated native XP step candidate source and cap validation\n";
+    {
+        using namespace NaxxChallenge::UnbrokenSoul;
+        using namespace NaxxChallenge::MilestoneRewards;
+        using S = LedgerStatus;
+        using L = RuleLifecycle;
+        StoredRunContext active{402,"hardcore",10,L::Active,0,100};
+        auto failed=active; failed.lifecycle=L::Failed; failed.endedAt=80;
+        LevelLedgerColumns empty{};
+        LevelLedgerColumns sixty{402,60,1,std::string("hardcore"),10,30};
+        LevelLedgerColumns seventy{402,70,1,std::string("hardcore"),10,50};
+        LevelLedgerColumns eighty{402,80,1,std::string("hardcore"),10,70};
+        assert(InspectLevelLedger(active,1,std::array{empty}).status==S::Empty);
+        assert(InspectLevelLedger(active,1,std::array<LevelLedgerColumns,0>{}).status==S::Invalid);
+        assert(InspectLevelLedger(active,1,std::array{empty,sixty}).status==S::Invalid);
+        auto all=InspectLevelLedger(failed,1,std::array{sixty,seventy,eighty});
+        assert(all.status==S::HoldForReview && all.count==3 && all.structurallyConsistentMask==7);
+        assert(InspectLevelLedger(active,1,std::array{sixty,sixty}).status==S::Invalid);
+        assert(InspectLevelLedger(active,1,std::array{sixty,seventy,eighty,sixty}).status==S::Invalid);
+        auto bad=sixty; bad.guid.reset();
+        assert(InspectLevelLedger(active,1,std::array{bad}).status==S::Invalid);
+        bad=sixty; bad.reachedAt.reset();
+        assert(InspectLevelLedger(active,1,std::array{bad}).status==S::Invalid);
+        bad=sixty; bad.guid=403;
+        assert(InspectLevelLedger(active,1,std::array{bad}).status==S::Invalid);
+        bad=sixty; bad.ruleId="slow-xp";
+        assert(InspectLevelLedger(active,1,std::array{bad}).status==S::Invalid);
+        bad=sixty; bad.level=59;
+        assert(InspectLevelLedger(active,1,std::array{bad}).status==S::Invalid);
+        bad=sixty; bad.activatedAt=11;
+        assert(InspectLevelLedger(active,1,std::array{bad}).status==S::Invalid);
+        bad=sixty; bad.reachedAt=81;
+        assert(InspectLevelLedger(failed,1,std::array{bad}).status==S::Invalid);
+        bad=sixty; bad.reachedAt=80;
+        auto boundary=InspectLevelLedger(failed,1,std::array{bad});
+        assert(boundary.status==S::HoldForReview && boundary.structurallyConsistentMask==0);
+        auto unknown=InspectLevelLedger(active,0,std::array{sixty});
+        assert(unknown.status==S::HoldForReview && unknown.structurallyConsistentMask==0);
+        assert(InspectLevelLedger(active,2,std::array{sixty}).structurallyConsistentMask==0);
+        auto invalidRun=failed; invalidRun.endedAt=0;
+        assert(InspectLevelLedger(invalidRun,1,std::array{empty}).status==S::Invalid);
+    }
+    std::cout << "PASS read-only Unbroken Soul ledger sentinel, lifecycle, identity and hold boundaries\n";
     std::cout << "PASS approved Unbroken Soul retention, tier, repair, durability and reputation calculations\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
