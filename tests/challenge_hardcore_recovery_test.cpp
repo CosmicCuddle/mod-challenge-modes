@@ -232,6 +232,65 @@ int main()
         // Structural consistency never certifies historical XP, raid attendance,
         // independent digest evidence, entitlement, or reward delivery.
     }
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        using S = RaidProofStatus;
+        RaidProofScope scope{"fixture-vanilla",1,0,249,2,14,101};
+        RaidProofRequest request{scope,402,10,3,true,true};
+        EncounterProof first{scope,402,0,10,50,true,true,true,RuleLifecycle::Active};
+        EncounterProof second{scope,402,1,10,51,true,true,true,RuleLifecycle::Active};
+        std::array pair{first,second};
+        assert(InspectRaidProof(request,pair)==S::CandidateComplete);
+        assert(InspectRaidProof(request,std::array{second})==S::Incomplete);
+        assert(InspectRaidProof(request,std::array<EncounterProof,0>{})==S::Incomplete);
+        auto changed=request; changed.reviewedCatalogue=false;
+        assert(InspectRaidProof(changed,pair)==S::HoldForReview);
+        changed=request; changed.verifiedLifecycleOrdering=false;
+        assert(InspectRaidProof(changed,pair)==S::HoldForReview);
+        changed=request; changed.requiredEncounterBits=0;
+        assert(InspectRaidProof(changed,pair)==S::Invalid);
+        changed=request; changed.scope.instanceGeneration=0;
+        assert(InspectRaidProof(changed,pair)==S::Invalid);
+        auto bad=second; bad.scope.expansion=2;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.scope.difficulty=0;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.scope.instanceId=15;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.scope.instanceGeneration=102;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.scope.mapId=533;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.scope.catalogueRevision=2;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.guid=403;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.runActivatedAt=11;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.encounterIndex=0;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.encounterIndex=2;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.encounterIndex=64;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        bad=second; bad.orderedEvent=50;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        assert(InspectRaidProof(request,std::array{second,first})==S::Invalid);
+        bad=second; bad.verifiedLiveCompletion=false;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::HoldForReview);
+        bad=second; bad.verifiedParticipation=false;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::HoldForReview);
+        bad=second; bad.progressionPermitted=false;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::HoldForReview);
+        bad=second; bad.hardcoreAtEvent=RuleLifecycle::Failed;
+        assert(InspectRaidProof(request,std::array{first,bad})==S::Invalid);
+        // The fixture is deliberately not a real Onyxia catalogue or a
+        // decision about final-boss, full-clear or lockout requirements.
+        changed=request; changed.requiredEncounterBits=std::uint64_t{1} << 63;
+        bad=first; bad.encounterIndex=63;
+        assert(InspectRaidProof(changed,std::array{bad})==S::CandidateComplete);
+    }
+    std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
     std::cout << "PASS Hardcore recovery threshold, durable identity, pending and delivered policy, exact nullable SQL receipt decoding\n";
