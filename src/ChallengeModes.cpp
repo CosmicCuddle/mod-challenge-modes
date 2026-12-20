@@ -2372,9 +2372,16 @@ std::optional<DeathEvidence> ReadPreviewDeath(Player* player, uint64& activatedA
     auto hc = run.lifecycle.find(SETTING_HARDCORE);
     if (hc == run.lifecycle.end() || !hc->second.deathLevel)
         return {};
+    // Read-only preflight: an absent enrollment marker or unresolved service
+    // payment must not be treated as an eligible recovery preview. This is
+    // NOT the shared writer fence or an authorization to execute recovery.
+    auto const guid = player->GetGUID().GetCounter();
+    auto const marker = HasSnapshotMarker(guid);
+    if (!marker || !*marker || ReadPaymentFence(guid) != PaymentFenceState::Clear)
+        return {};
     // Match durable state and the exact loaded run; do not mutate the cache
     // or infer facts from the ghost's current level.
-    auto durable = LoadRun(player->GetGUID().GetCounter());
+    auto durable = LoadRun(guid);
     if (durable.state != LoadState::Loaded || !durable.run || !MayOffer(durable.run->recoveryState) ||
         durable.run->activatedAt != run.activatedAt ||
         !SupportedDevelopmentSnapshot(*durable.run) ||
@@ -2408,8 +2415,8 @@ void ShowRecoveryPreview(Player* player, RecoveryPreviewCache const& preview)
     menu.SetMenuId(preview.dialog.MenuId());
     bool const final = preview.dialog.Stage() == DialogStage::Final;
     menu.AddMenuItem(static_cast<int32>(ProceedOption), GOSSIP_ICON_CHAT,
-        final ? "Confirm preview only (no resurrection): permanently leave Hardcore and bear Tarnished Soul."
-              : "Review Hardcore recovery: permanently leave Hardcore; other challenges remain.",
+        final ? "Confirm PREVIEW ONLY: normal Spirit Healer sickness and durability loss; permanent cosmetic Tarnished Soul. No resurrection now."
+              : "Review PREVIEW ONLY: leave Hardcore permanently; other compatible challenges remain.",
         0, 0, "", 0, false);
     menu.AddMenuItem(static_cast<int32>(CancelOption), GOSSIP_ICON_CHAT,
         "Cancel - remain a ghost", 0, 0, "", 0, false);
