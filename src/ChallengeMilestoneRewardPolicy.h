@@ -177,6 +177,24 @@ constexpr StoredEvidenceStatus InspectStoredRaid(StoredRunContext const& run,
 }
 
 
+
+// Native post-credit observation: not a player's completion proof. The
+// core callback can fire without an updated mask, and normalized credit
+// difficulty can differ from the actual instance difficulty.
+struct EncounterCreditObservation
+{
+    std::uint32_t mapId, actualDifficulty, creditDifficulty, instanceId;
+    std::uint32_t matchingRows, encounterId, encounterIndex, completedMask;
+    bool isRaid, sourceInExactInstance, maskUpdated;
+};
+constexpr bool IsCandidateEncounterCredit(EncounterCreditObservation const& e)
+{
+    return e.mapId && e.actualDifficulty <= 3 && e.creditDifficulty <= 3 &&
+        e.instanceId && e.isRaid && e.sourceInExactInstance && e.maskUpdated &&
+        e.matchingRows == 1 && e.encounterId && e.encounterIndex < 32 &&
+        (e.completedMask & (std::uint32_t{1} << e.encounterIndex)) != 0;
+}
+
 // Candidate completion proof for ONE reviewed encounter scope. This does
 // not choose which encounters, difficulty, lockout or participation policy
 // is required. Callers must not manufacture a reviewed catalogue or flags.
