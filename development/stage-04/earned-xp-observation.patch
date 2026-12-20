@@ -1,0 +1,179 @@
+diff --git a/src/server/game/Entities/Player/Player.h b/src/server/game/Entities/Player/Player.h
+--- a/src/server/game/Entities/Player/Player.h
++++ b/src/server/game/Entities/Player/Player.h
+@@ -1212,7 +1212,9 @@
+     void SetHas310Flyer(bool on) { if (on) m_ExtraFlags |= PLAYER_EXTRA_HAS_310_FLYER; else m_ExtraFlags &= ~PLAYER_EXTRA_HAS_310_FLYER; }
+     void SetPvPDeath(bool on) { if (on) m_ExtraFlags |= PLAYER_EXTRA_PVP_DEATH; else m_ExtraFlags &= ~PLAYER_EXTRA_PVP_DEATH; }
+ 
+-    void GiveXP(uint32 xp, Unit* victim, float group_rate = 1.0f, bool isLFGReward = false);
++    void GiveXP(uint32 xp, Unit* victim, float group_rate = 1.0f, bool isLFGReward = false);
++    // Isolated observation seam: source is an observation, not entitlement authority.
++    void GiveXPWithSource(uint32 xp, Unit* victim, float group_rate, bool isLFGReward, uint8 source);
+     void GiveLevel(uint8 level);
+ 
+     void InitStatsForLevel(bool reapplyMods = false);
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -2412,8 +2412,13 @@
+     SendDirectMessage(&data);
+ }
+ 
+-void Player::GiveXP(uint32 xp, Unit* victim, float group_rate, bool isLFGReward)
+-{
++void Player::GiveXP(uint32 xp, Unit* victim, float group_rate, bool isLFGReward)
++{
++    GiveXPWithSource(xp, victim, group_rate, isLFGReward, 255); // Unclassified callers.
++}
++
++void Player::GiveXPWithSource(uint32 xp, Unit* victim, float group_rate, bool isLFGReward, uint8 source)
++{
+     if (xp < 1)
+         return;
+ 
+@@ -2476,8 +2481,11 @@
+ 
+     while (nextLvlXP && newXP >= nextLvlXP && level < maxLevel)
+     {
+-        uint8 const previousLevel = GetLevel();
+-        GiveLevel(level + 1);
++        uint8 const previousLevel = GetLevel();
++        uint32 const requestedLevel = uint32(level) + 1;
++        uint32 const requiredXP = nextLvlXP;
++        uint64 const availableXP = newXP;
++        GiveLevel(level + 1);
+         if (GetLevel() <= previousLevel)
+         {
+             // A level-up veto must not spin or consume repeated level costs.
+@@ -2484,9 +2492,13 @@
+             newXP = std::min<uint64>(newXP, nextLvlXP - 1);
+             break;
+         }
+-        newXP -= nextLvlXP;
+-        level = GetLevel();
+-        nextLvlXP = GetUInt32Value(PLAYER_NEXT_LEVEL_XP);
++        newXP -= nextLvlXP;
++        level = GetLevel();
++        // Accepted exact step only; generic GiveLevel, vetoes and unexpected
++        // multi-level changes do not emit a successful XP step observation.
++        if (uint32(previousLevel) + 1 == requestedLevel && level == requestedLevel && level <= maxLevel)
++            sScriptMgr->OnPlayerObservedXPLevelStep(this, source, previousLevel, level, maxLevel, requiredXP, availableXP);
++        nextLvlXP = GetUInt32Value(PLAYER_NEXT_LEVEL_XP);
+     }
+ 
+     if (maxLevel < realmCap && GetLevel() >= maxLevel)
+@@ -6210,8 +6222,8 @@
+                 }
+ 
+                 sScriptMgr->OnPlayerGiveXP(this, XP, nullptr, PlayerXPSource::XPSOURCE_EXPLORE);
+-                GiveXP(XP, nullptr);
+-                SendExplorationExperience(areaId, XP);
++                GiveXPWithSource(XP, nullptr, 1.0f, false, PlayerXPSource::XPSOURCE_EXPLORE);
++                SendExplorationExperience(areaId, XP);
+             }
+             LOG_DEBUG("entities.player", "Player {} discovered a new area: {}", GetGUID().ToString(), areaId);
+         }
+@@ -6630,8 +6642,8 @@
+             {
+                 uint32 xp = static_cast<uint32>(honor * (3 + GetLevel() * 0.30f) * sWorld->getRate(RATE_XP_BATTLEGROUND_BONUS));
+                 sScriptMgr->OnPlayerGiveXP(this, xp, nullptr, PlayerXPSource::XPSOURCE_BATTLEGROUND);
+-                GiveXP(xp, nullptr);
+-            }
++                GiveXPWithSource(xp, nullptr, 1.0f, false, PlayerXPSource::XPSOURCE_BATTLEGROUND);
++            }
+         }
+ 
+     if (sWorld->getBoolConfig(CONFIG_PVP_TOKEN_ENABLE))
+diff --git a/src/server/game/Entities/Player/PlayerQuest.cpp b/src/server/game/Entities/Player/PlayerQuest.cpp
+--- a/src/server/game/Entities/Player/PlayerQuest.cpp
++++ b/src/server/game/Entities/Player/PlayerQuest.cpp
+@@ -770,7 +770,8 @@
+     else
+     {
+         sScriptMgr->OnPlayerGiveXP(this, XP, nullptr, isLFGReward ? PlayerXPSource::XPSOURCE_QUEST_DF : PlayerXPSource::XPSOURCE_QUEST);
+-        GiveXP(XP, nullptr, 1.0f, isLFGReward);
++        GiveXPWithSource(XP, nullptr, 1.0f, isLFGReward,
++            isLFGReward ? PlayerXPSource::XPSOURCE_QUEST_DF : PlayerXPSource::XPSOURCE_QUEST);
+     }
+ 
+     // Give player extra money if GetRewOrReqMoney > 0 and get ReqMoney if negative
+diff --git a/src/server/game/Entities/Player/KillRewarder.cpp b/src/server/game/Entities/Player/KillRewarder.cpp
+--- a/src/server/game/Entities/Player/KillRewarder.cpp
++++ b/src/server/game/Entities/Player/KillRewarder.cpp
+@@ -182,7 +182,7 @@
+ 
+         // 4.2.3. Give XP to player.
+         sScriptMgr->OnPlayerGiveXP(player, xp, _victim, PlayerXPSource::XPSOURCE_KILL);
+-        player->GiveXP(xp, _victim, _groupRate);
++        player->GiveXPWithSource(xp, _victim, _groupRate, false, PlayerXPSource::XPSOURCE_KILL);
+         if (Pet* pet = player->GetPet())
+             // 4.2.4. If player has pet, reward pet with XP (100% for single player, 50% for group case).
+             pet->GivePetXP(_group ? xp / 2 : xp);
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+@@ -260,8 +260,9 @@
+     PLAYERHOOK_CAN_USE_REPAIR_FUNDING,
+     PLAYERHOOK_FINAL_REPAIR_PRICE,
+     PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION,
+-    PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
+-    PLAYERHOOK_END
++    PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
++    PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
++    PLAYERHOOK_END
+ };
+ 
+ class PlayerScript : public ScriptObject
+@@ -308,7 +309,12 @@
+     virtual void OnPlayerCreatureKillCredit(Player* /*player*/, Creature* /*killed*/) { }
+ 
+     // Called when a player's level changes (right after the level is applied)
+-    virtual void OnPlayerLevelChanged(Player* /*player*/, uint8 /*oldlevel*/) { }
++    virtual void OnPlayerLevelChanged(Player* /*player*/, uint8 /*oldlevel*/) { }
++
++    // Observation after a successful native XP loop step; not a save receipt.
++    virtual void OnPlayerObservedXPLevelStep(Player const* /*player*/, uint8 /*source*/,
++        uint8 /*oldLevel*/, uint8 /*newLevel*/, uint32 /*effectiveCap*/,
++        uint32 /*requiredXP*/, uint64 /*availableXP*/) { }
+ 
+     // Called when a player's free talent points change (right before the change is applied)
+     virtual void OnPlayerFreeTalentPointsChanged(Player* /*player*/, uint32 /*points*/) { }
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+@@ -102,10 +102,17 @@
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_CREATURE_KILL_CREDIT, script->OnPlayerCreatureKillCredit(player, killed));
+ }
+ 
+-void ScriptMgr::OnPlayerLevelChanged(Player* player, uint8 oldLevel)
+-{
+-    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_LEVEL_CHANGED, script->OnPlayerLevelChanged(player, oldLevel));
+-}
++void ScriptMgr::OnPlayerLevelChanged(Player* player, uint8 oldLevel)
++{
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_LEVEL_CHANGED, script->OnPlayerLevelChanged(player, oldLevel));
++}
++
++void ScriptMgr::OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
++    uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP)
++{
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
++        script->OnPlayerObservedXPLevelStep(player, source, oldLevel, newLevel, effectiveCap, requiredXP, availableXP));
++}
+ 
+ void ScriptMgr::OnPlayerFreeTalentPointsChanged(Player* player, uint32 points)
+ {
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -315,7 +315,9 @@
+     void OnPlayerCreatureKilledByPet(Player* petOwner, Creature* killed);
+     void OnPlayerKilledByCreature(Creature* killer, Player* killed);
+     void OnPlayerCreatureKillCredit(Player* player, Creature* killed);
+-    void OnPlayerLevelChanged(Player* player, uint8 oldLevel);
++    void OnPlayerLevelChanged(Player* player, uint8 oldLevel);
++    void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
++        uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP);
+     void OnPlayerFreeTalentPointsChanged(Player* player, uint32 newPoints);
+     void OnPlayerTalentsReset(Player* player, bool noCost);
+     bool OnPlayerCanLearnTalent(Player* player, TalentEntry const* talent, uint32 rank);
