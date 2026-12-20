@@ -654,6 +654,38 @@ int main()
         assert(InspectLevelLedger(invalidRun,1,std::array{empty}).status==S::Invalid);
     }
     std::cout << "PASS read-only Unbroken Soul ledger sentinel, lifecycle, identity and hold boundaries\n";
+    {
+        using namespace NaxxChallenge;
+        using namespace UnbrokenSoul;
+        auto const& profile=CostOfLiving::ApprovedPreset;
+        assert((InspectRepairQuotes(&profile,false,100,200,10000)==std::array<uint32_t,3>{196,192,188}));
+        assert((InspectRepairQuotes(nullptr,false,100,100,10000)==std::array<uint32_t,3>{98,96,94}));
+        assert((InspectRepairQuotes(nullptr,true,100,100,10000)==std::array<uint32_t,3>{100,100,100}));
+        assert((InspectRepairQuotes(nullptr,false,1,1,10000)==std::array<uint32_t,3>{1,1,1}));
+        assert((InspectRepairQuotes(&profile,false,0,0,10000)==std::array<uint32_t,3>{0,0,0}));
+        assert(!InspectRepairQuotes(&profile,false,100,400,10000));
+        assert(!InspectRepairQuotes(&profile,false,100,100,10000));
+        assert(!InspectRepairQuotes(&profile,true,100,200,10000));
+        assert(!InspectRepairQuotes(&profile,false,100,200,190));
+        // Exhaustive small-price neutral parity for each approved repair
+        // multiplier, plus representative money-limit boundary cases.
+        for (unsigned rate=4; rate<=20; ++rate)
+        {
+            CostOfLiving::Profile p;
+            p.quarters[static_cast<std::size_t>(CostOfLiving::Category::Repair)]=rate;
+            for (uint32_t copper=0; copper<=1000; ++copper)
+                for (bool guild : {false,true})
+                    assert(QuoteRepair(Tier::None,&p,guild,copper,10000)==
+                        CostOfLiving::QuoteRepairCopper(&p,guild,copper,10000));
+            for (auto copper : {2147483646u,2147483647u,4294967295u})
+                assert(QuoteRepair(Tier::None,&p,false,copper,2147483646u)==
+                    CostOfLiving::QuoteRepairCopper(&p,false,copper,2147483646u));
+        }
+        auto invalid=profile;
+        invalid.quarters[static_cast<std::size_t>(CostOfLiving::Category::Repair)]=0;
+        assert(!InspectRepairQuotes(&invalid,false,100,100,10000));
+    }
+    std::cout << "PASS repair shadow comparison and neutral Cost of Living quote parity\n";
     std::cout << "PASS approved Unbroken Soul retention, tier, repair, durability and reputation calculations\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
