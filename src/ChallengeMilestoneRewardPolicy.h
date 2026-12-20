@@ -269,6 +269,12 @@ constexpr RaidProofStatus InspectRaidProof(RaidProofRequest const& request,
 }
 
 
+struct IdentifiedEncounterProof
+{
+    EncounterProof proof;
+    std::uint32_t encounterId;
+};
+
 // Correlate independently verified observations for the SAME live
 // encounter attempt. Raw combat callbacks, presence, loot and restored
 // boss states are not verified participation. This is a pure evidence
@@ -310,13 +316,14 @@ enum class AttemptJoinStatus { Invalid, HoldForReview, Candidate };
 
 constexpr AttemptJoinStatus InspectAttemptParticipation(
     AttemptCompletion const& completion, AttemptParticipation const& participation,
-    EncounterProof const& proof)
+    IdentifiedEncounterProof const& identified)
 {
     using S = AttemptJoinStatus;
+    auto const& proof = identified.proof;
     auto const& attempt = completion.attempt;
     if (!(attempt == participation.attempt) || !(attempt.scope == proof.scope) ||
         !attempt.scope.instanceId || !attempt.scope.instanceGeneration ||
-        !attempt.encounterId || attempt.encounterIndex >= 32 ||
+        !attempt.encounterId || attempt.encounterId != identified.encounterId || attempt.encounterIndex >= 32 ||
         attempt.encounterIndex != proof.encounterIndex || !attempt.attemptGeneration ||
         !proof.guid || participation.guid != proof.guid || !proof.runActivatedAt ||
         participation.runActivatedAt != proof.runActivatedAt ||
@@ -356,11 +363,6 @@ struct ReviewedRaidCatalogue
     std::uint32_t revision, expansion, mapId, difficulty;
     bool completeRosterReviewed;
     std::array<CatalogueEncounter,N> encounters;
-};
-struct IdentifiedEncounterProof
-{
-    EncounterProof proof;
-    std::uint32_t encounterId;
 };
 template <std::size_t N, std::size_t M>
 constexpr RaidProofStatus InspectFullRaidClear(ReviewedRaidCatalogue<N> const& catalogue,
