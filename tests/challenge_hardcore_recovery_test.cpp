@@ -362,6 +362,58 @@ int main()
         // boss, raid ID, DBC index or catalogue revision has been approved.
     }
     std::cout << "PASS full-clear catalogue coverage and final-boss shortcut refusal\n";
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        using S = AttemptJoinStatus;
+        RaidProofScope scope{"fixture-attempt",1,0,409,0,14,101};
+        EncounterAttemptIdentity attempt{scope,100,2,10};
+        AttemptCompletion completion{attempt,30,60,true,true,false};
+        AttemptParticipation participation{attempt,402,10,40,
+            ParticipationSource::ReviewedEncounterParticipation,true};
+        EncounterProof proof{scope,402,2,10,60,true,true,true,RuleLifecycle::Active};
+        assert(InspectAttemptParticipation(completion,participation,proof)==S::Candidate);
+        for (auto source : {ParticipationSource::PresenceOnly,
+            ParticipationSource::NativeRewardCandidate,ParticipationSource::CombatObservation})
+        {
+            auto p=participation; p.source=source;
+            assert(InspectAttemptParticipation(completion,p,proof)==S::HoldForReview);
+        }
+        auto p=participation; p.attempt.attemptGeneration=11;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::Invalid);
+        p=participation; p.attempt.scope.instanceGeneration=102;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::Invalid);
+        p=participation; p.attempt.encounterId=200;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::Invalid);
+        p=participation; p.guid=403;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::Invalid);
+        p=participation; p.runActivatedAt=11;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::Invalid);
+        p=participation; p.orderedEvent=29;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::Invalid);
+        p.orderedEvent=61;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::Invalid);
+        p.orderedEvent=30;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::HoldForReview);
+        p.orderedEvent=60;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::HoldForReview);
+        p=participation; p.verifiedSource=false;
+        assert(InspectAttemptParticipation(completion,p,proof)==S::HoldForReview);
+        auto c=completion; c.loadedOrRestored=true;
+        assert(InspectAttemptParticipation(c,participation,proof)==S::HoldForReview);
+        c=completion; c.acceptedLiveCompletion=false;
+        assert(InspectAttemptParticipation(c,participation,proof)==S::HoldForReview);
+        c=completion; c.verifiedOrdering=false;
+        assert(InspectAttemptParticipation(c,participation,proof)==S::HoldForReview);
+        c=completion; c.completedEvent=30;
+        assert(InspectAttemptParticipation(c,participation,proof)==S::Invalid);
+        auto q=proof; q.hardcoreAtEvent=RuleLifecycle::Failed;
+        assert(InspectAttemptParticipation(completion,participation,q)==S::Invalid);
+        q=proof; q.progressionPermitted=false;
+        assert(InspectAttemptParticipation(completion,participation,q)==S::HoldForReview);
+        q=proof; q.orderedEvent=61;
+        assert(InspectAttemptParticipation(completion,participation,q)==S::Invalid);
+    }
+    std::cout << "PASS encounter attempt participation correlation and stale evidence refusal\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
