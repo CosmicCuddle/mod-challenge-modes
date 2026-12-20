@@ -77,6 +77,31 @@ InspectNativeEncounterCredit(Map* map, EncounterCreditType type, uint32 creditEn
     return observation;
 }
 
+// Dormant representative scripted encounter adapter. In the pinned core,
+// Molten Core stores the current Majordomo GUID at script slot 8 and
+// emits creature credit after attempting DONE on the final add defeat.
+// This deliberately does NOT equate a surrender with a direct player kill.
+[[maybe_unused]] std::optional<NaxxChallenge::MilestoneRewards::EncounterCreditObservation>
+InspectNativeMajordomoSurrender(Map* map, EncounterCreditType type, uint32 creditEntry,
+    Unit* source, Difficulty creditDifficulty, DungeonEncounterList const* encounters, bool updated)
+{
+    using namespace NaxxChallenge::MilestoneRewards;
+    auto observation = InspectNativeEncounterCredit(map, type, creditEntry,
+        source, creditDifficulty, encounters, updated);
+    if (!observation || observation->mapId != 409 || !source->ToCreature())
+        return std::nullopt;
+
+    constexpr uint32 majordomoScriptSlot = 8;
+    auto* script = source->GetInstanceScript();
+    if (!script || creditEntry != source->GetEntry() ||
+        !IsMajordomoSurrenderCandidate(*observation, source->GetEntry(),
+            type == ENCOUNTER_CREDIT_KILL_CREATURE,
+            script->GetGuidData(majordomoScriptSlot) == source->GetGUID(),
+            script->GetBossState(majordomoScriptSlot) == DONE))
+        return std::nullopt;
+    return observation;
+}
+
 enum class SnapshotSchemaState { Unchecked, Absent, Ready, Unsafe };
 SnapshotSchemaState snapshotSchemaState = SnapshotSchemaState::Unchecked;
 constexpr char SnapshotMarkerSource[] = "naxx-challenge-enrolled";
