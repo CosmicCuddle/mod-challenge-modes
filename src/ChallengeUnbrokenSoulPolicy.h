@@ -94,6 +94,33 @@ constexpr bool MayEarn(MilestoneRewards::LevelEvidence const& evidence,
         MilestoneRewards::MayRecordLevel(evidence);
 }
 
+// Native source observations are deliberately weaker than earned evidence.
+// Numeric sources correspond to the pinned PlayerXPSource enum. The legacy
+// GiveXP entry point supplies 255, not a guessed quest or creature source.
+enum class XPStepStatus { NotMilestone, Invalid, HoldForReview, Candidate };
+struct XPStepObservation
+{
+    std::uint32_t source, oldLevel, newLevel, effectiveCap, requiredXP;
+    std::uint64_t availableXP;
+    bool livingActiveHardcore;
+};
+constexpr XPStepStatus InspectXPStep(XPStepObservation const& e)
+{
+    using S = XPStepStatus;
+    if (!e.oldLevel || e.oldLevel >= 255 || e.newLevel != e.oldLevel+1 ||
+        e.newLevel > e.effectiveCap || !e.requiredXP || e.availableXP < e.requiredXP)
+        return S::Invalid;
+    if (!MilestoneRewards::IsExpansionLevel(e.newLevel))
+        return S::NotMilestone;
+    if (!e.livingActiveHardcore || (e.source != 0 && e.source != 1 && e.source != 3))
+        return S::HoldForReview;
+    return S::Candidate;
+}
+// Candidate never establishes continuous qualification, IP permission at
+// commit, earned source legitimacy, lifecycle ordering or a durable receipt.
+// Dungeon finder, battleground and unknown sources remain observations for
+// review; this does not decide their eventual reward eligibility.
+
 // Apply the existing Cost of Living quote FIRST. Reject its overflow/funding
 // refusal rather than allowing a boon to rescue an otherwise invalid quote.
 // Guild-funded repairs never receive a personal boon; preserve existing rules.
