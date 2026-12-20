@@ -686,6 +686,24 @@ int main()
         assert(!InspectRepairQuotes(&invalid,false,100,100,10000));
     }
     std::cout << "PASS repair shadow comparison and neutral Cost of Living quote parity\n";
+    {
+        using namespace NaxxChallenge::UnbrokenSoul;
+        for (auto source : {1u,2u})
+        {
+            auto values=InspectDurabilityLoss(source,0.1);
+            assert(values);
+            assert(std::abs((*values)[0]-0.095)<1e-12);
+            assert(std::abs((*values)[1]-0.09)<1e-12);
+            assert(std::abs((*values)[2]-0.085)<1e-12);
+        }
+        for (auto source : {0u,3u,255u})
+            assert((InspectDurabilityLoss(source,0.25)==std::array<double,3>{0.25,0.25,0.25}));
+        assert((InspectDurabilityLoss(1,0)==std::array<double,3>{0,0,0}));
+        assert(!InspectDurabilityLoss(1,-0.1));
+        assert(!InspectDurabilityLoss(1,1.1));
+        assert(!InspectDurabilityLoss(1,std::numeric_limits<double>::quiet_NaN()));
+    }
+    std::cout << "PASS native durability shadow source and unchanged healer/unknown loss\n";
     std::cout << "PASS approved Unbroken Soul retention, tier, repair, durability and reputation calculations\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
