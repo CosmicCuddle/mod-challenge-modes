@@ -290,6 +290,36 @@ int main()
         bad=first; bad.encounterIndex=63;
         assert(InspectRaidProof(changed,std::array{bad})==S::CandidateComplete);
     }
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        EncounterCreditObservation e{249,2,0,14,1,100,31,0x80000000u,true,true,true};
+        assert(IsCandidateEncounterCredit(e)); // actual and lookup difficulties may differ
+        auto bad=e; bad.maskUpdated=false;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.matchingRows=0;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.matchingRows=2;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.completedMask=1;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.encounterIndex=32;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.sourceInExactInstance=false;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.isRaid=false;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.instanceId=0;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.encounterId=0;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.mapId=0;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.actualDifficulty=4;
+        assert(!IsCandidateEncounterCredit(bad));
+        bad=e; bad.creditDifficulty=4;
+        assert(!IsCandidateEncounterCredit(bad));
+    }
+    std::cout << "PASS native encounter observation shape and duplicate/unchanged credit refusal\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
