@@ -2,6 +2,7 @@
 #include "ChallengeHardcoreRecoveryDialog.h"
 #include "ChallengeTarnishedSoulPolicy.h"
 #include "ChallengeMilestoneRewardPolicy.h"
+#include "ChallengeUnbrokenSoulPolicy.h"
 #include <cassert>
 #include <iostream>
 using namespace NaxxChallenge::HardcoreRecovery;
@@ -508,6 +509,76 @@ int main()
         assert(!PassesLoadedTitleCollisionScreen(x));
     }
     std::cout << "PASS dedicated title ID, bit capacity and loaded collision screen\n";
+    {
+        using namespace NaxxChallenge;
+        namespace B = UnbrokenSoul;
+        using S = B::SelectionStatus;
+        using T = B::Tier;
+        using L = HardcoreRecovery::RuleLifecycle;
+        using namespace MilestoneRewards;
+        assert((B::ApprovedBenefits(T::Level60)==B::Benefits{5,2,1}));
+        assert((B::ApprovedBenefits(T::Level70)==B::Benefits{10,4,2}));
+        assert((B::ApprovedBenefits(T::Level80)==B::Benefits{15,6,3}));
+        assert(!B::ApprovedBenefits(static_cast<T>(99)));
+        StoredRunContext active{402,"hardcore",10,L::Active,0,100};
+        auto failed=active; failed.lifecycle=L::Failed; failed.endedAt=80;
+        B::EarnedLevel sixty{{402,"hardcore",1,10,30},60,true};
+        B::EarnedLevel seventy{{402,"hardcore",1,10,50},70,true};
+        B::EarnedLevel eighty{{402,"hardcore",1,10,70},80,true};
+        assert(B::SelectTier(active,1,true,std::array<B::EarnedLevel,0>{}).tier==T::None);
+        assert(B::SelectTier(active,1,true,std::array{sixty}).tier==T::Level60);
+        assert(B::SelectTier(failed,1,true,std::array{seventy,sixty}).tier==T::Level70);
+        auto full=B::SelectTier(failed,1,true,std::array{eighty,sixty,seventy});
+        assert(full.status==S::Verified && full.tier==T::Level80);
+        auto wrong=eighty; wrong.identity.eventAt=81;
+        assert(B::SelectTier(failed,1,true,std::array{wrong}).status==S::Invalid);
+        wrong.identity.eventAt=80;
+        assert(B::SelectTier(failed,1,true,std::array{wrong}).status==S::HoldForReview);
+        wrong=eighty; wrong.verifiedEarnedEntitlement=false;
+        assert(B::SelectTier(failed,1,true,std::array{sixty,wrong}).status==S::HoldForReview);
+        wrong=eighty; wrong.identity.guid=403;
+        assert(B::SelectTier(active,1,true,std::array{wrong}).status==S::Invalid);
+        assert(B::SelectTier(active,1,true,std::array{sixty,sixty}).status==S::Invalid);
+        assert(B::SelectTier(active,2,true,std::array{sixty}).status==S::HoldForReview);
+        assert(B::SelectTier(active,1,false,std::array{sixty}).status==S::HoldForReview);
+        LevelEvidence event{60,10,30,true,true,true,L::Active};
+        assert(B::MayEarn(event,L::Active));
+        assert(!B::MayEarn(event,L::Failed));
+        event.level=59; assert(!B::MayEarn(event,L::Active));
+        event.level=60; event.exactVerifiedLevelEvent=false;
+        assert(!B::MayEarn(event,L::Active));
+        assert(B::QuoteRepair(T::Level60,nullptr,false,100,10000)==98);
+        assert(B::QuoteRepair(T::Level70,&CostOfLiving::ApprovedPreset,false,100,10000)==192);
+        assert(B::QuoteRepair(T::Level80,&CostOfLiving::ApprovedPreset,false,100,10000)==188);
+        assert(B::QuoteRepair(T::Level80,nullptr,false,1,10000)==1);
+        assert(B::QuoteRepair(T::Level80,nullptr,false,0,10000)==0);
+        assert(!B::QuoteRepair(T::Level80,&CostOfLiving::ApprovedPreset,true,100,10000));
+        assert(B::QuoteRepair(T::Level80,nullptr,true,100,10000)==100);
+        assert(!B::QuoteRepair(T::Level80,&CostOfLiving::ApprovedPreset,false,100,190));
+        using D=B::DurabilitySource;
+        assert(std::abs(*B::AdjustPercentageLoss(T::Level80,D::OrdinaryPercentage,0.25)-0.2125)<1e-10);
+        for (auto source : {D::HardcoreRecovery,D::FixedPoints,D::ScriptedOrUnknown})
+            assert(B::AdjustPercentageLoss(T::Level80,source,0.25)==0.25);
+        assert(!B::AdjustPercentageLoss(T::Level80,D::OrdinaryPercentage,-0.1));
+        assert(!B::AdjustPercentageLoss(T::Level80,D::OrdinaryPercentage,std::numeric_limits<double>::infinity()));
+        using R=B::ReputationSource;
+        B::ReputationContext ctx{R::Quest,true,true,true,false};
+        assert(B::AdjustReputation(T::Level80,ctx,100.0f)==103.0f);
+        assert(B::AdjustReputation(T::Level80,ctx,-100.0f)==-100.0f);
+        assert(B::AdjustReputation(T::Level80,ctx,0.0f)==0.0f);
+        auto rc=ctx; rc.allowedAfterIP=false;
+        assert(!B::AdjustReputation(T::Level80,rc,100.0f));
+        rc=ctx; rc.spillover=true;
+        assert(B::AdjustReputation(T::Level80,rc,100.0f)==100.0f);
+        rc=ctx; rc.incremental=false;
+        assert(B::AdjustReputation(T::Level80,rc,100.0f)==100.0f);
+        rc=ctx; rc.source=R::Administrative;
+        assert(B::AdjustReputation(T::Level80,rc,100.0f)==100.0f);
+        rc=ctx; rc.source=R::Creature;
+        assert(B::AdjustReputation(T::Level60,rc,100.0f)==101.0f);
+        assert(!B::AdjustReputation(T::Level80,ctx,std::numeric_limits<float>::max()));
+    }
+    std::cout << "PASS approved Unbroken Soul retention, tier, repair, durability and reputation calculations\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
