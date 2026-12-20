@@ -269,6 +269,77 @@ constexpr RaidProofStatus InspectRaidProof(RaidProofRequest const& request,
 }
 
 
+// Correlate independently verified observations for the SAME live
+// encounter attempt. Raw combat callbacks, presence, loot and restored
+// boss states are not verified participation. This is a pure evidence
+// join, not a tracker, a grant, or a choice of contribution threshold.
+struct EncounterAttemptIdentity
+{
+    RaidProofScope scope;
+    std::uint32_t encounterId, encounterIndex;
+    std::uint64_t attemptGeneration;
+    constexpr bool operator==(EncounterAttemptIdentity const&) const = default;
+};
+
+enum class ParticipationSource
+{
+    PresenceOnly,
+    NativeRewardCandidate,
+    CombatObservation,
+    ReviewedEncounterParticipation
+};
+
+struct AttemptParticipation
+{
+    EncounterAttemptIdentity attempt;
+    std::uint32_t guid;
+    std::uint64_t runActivatedAt, orderedEvent;
+    ParticipationSource source;
+    bool verifiedSource;
+};
+
+struct AttemptCompletion
+{
+    EncounterAttemptIdentity attempt;
+    std::uint64_t startedEvent, completedEvent;
+    bool acceptedLiveCompletion, verifiedOrdering;
+    bool loadedOrRestored;
+};
+
+enum class AttemptJoinStatus { Invalid, HoldForReview, Candidate };
+
+constexpr AttemptJoinStatus InspectAttemptParticipation(
+    AttemptCompletion const& completion, AttemptParticipation const& participation,
+    EncounterProof const& proof)
+{
+    using S = AttemptJoinStatus;
+    auto const& attempt = completion.attempt;
+    if (!(attempt == participation.attempt) || !(attempt.scope == proof.scope) ||
+        !attempt.scope.instanceId || !attempt.scope.instanceGeneration ||
+        !attempt.encounterId || attempt.encounterIndex >= 32 ||
+        attempt.encounterIndex != proof.encounterIndex || !attempt.attemptGeneration ||
+        !proof.guid || participation.guid != proof.guid || !proof.runActivatedAt ||
+        participation.runActivatedAt != proof.runActivatedAt ||
+        !completion.startedEvent || completion.completedEvent <= completion.startedEvent ||
+        !participation.orderedEvent || proof.orderedEvent != completion.completedEvent ||
+        participation.orderedEvent < completion.startedEvent ||
+        participation.orderedEvent > completion.completedEvent ||
+        proof.hardcoreAtEvent != RuleLifecycle::Active)
+        return S::Invalid;
+
+    // Equality at a boundary is ambiguous until independently ordered.
+    // A restored state is never an observed live completion.
+    if (completion.loadedOrRestored || !completion.acceptedLiveCompletion ||
+        !completion.verifiedOrdering ||
+        participation.orderedEvent == completion.startedEvent ||
+        participation.orderedEvent == completion.completedEvent ||
+        participation.source != ParticipationSource::ReviewedEncounterParticipation ||
+        !participation.verifiedSource || !proof.verifiedLiveCompletion ||
+        !proof.verifiedParticipation || !proof.progressionPermitted)
+        return S::HoldForReview;
+    return S::Candidate;
+}
+
 // Option A: required coverage is derived from a reviewed complete catalogue,
 // not from a caller-selected subset of boss bits. The definitions below are
 // DBC encounter identities, NOT script boss-state indices. An approved
