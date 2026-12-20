@@ -79,3 +79,40 @@ Owner review: approve or amend schedule, percentage-only durability scope,
 positive-primary reputation scope, single recovery exception, and whether
 earned mechanical boons survive death. No fee, new penalty, grant,
 revocation, DBC/SQL changes, production or Stage5 authorized here.
+
+
+## Owner approval and isolated implementation — 20 December 2026
+
+CosmicCuddle explicitly approved the above percentages and compatibility
+rules, including permanent retention of earned mechanical benefits after
+Hardcore failure. The preceding proposal is now approved for isolated
+development. Highest verified earned tier replaces lower tiers; no new
+accrual after failure. Tarnished Soul remains cosmetic, Hardcore-specific
+titles are removed on death, and ordinary Spirit Healer recovery remains
+unmodified. No percentages allocated to raid rewards yet.
+
+ChallengeUnbrokenSoulPolicy.h implements the fixed approved schedule and
+highest-tier selection using exact stored event identity and independently
+verified entitlement evidence. Failed lifecycle retains verified pre-death
+milestones; a same-second death boundary is held, not assumed. Current
+character level is not an entitlement. Corrupt/uncertain evidence returns
+an explicit invalid/hold status, not a revocation decision. No current
+level or historical achievement backfill. Only active HC may accrue.
+
+Repair computation uses the existing Cost of Living quote, rejects any
+funding or overflow refusal before applying the reduction, floors the
+final discount, keeps free prices free and positive prices at least one
+copper. Personal boon does not discount guild-funded repairs (engineering
+safeguard: do not use a personal benefit to alter shared guild funds).
+Percentage durability adjustment is before native minimum-one rounding
+and excludes recovery, fixed and scripted/unknown loss; no direct item
+mutation. Positive incremental primary quest/creature reputation may
+receive the bonus only after contextual IP permission, preserving other
+sources, spillover, negative/zero and absolute amounts; no IP veto bypass.
+
+The header is included for native compile only; regression tests exercise
+the approved schedule, retention, stale/corrupt evidence and calculation
+boundaries. Actual verified level evidence writer/reader, exact native
+effect hook ordering, guild/ordinary/bot parity, final assets and
+durable delivery still need review. No actual grant, pricing change,
+resurrection, spell, SQL change, production or Stage5.
