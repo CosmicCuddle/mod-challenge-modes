@@ -320,6 +320,48 @@ int main()
         assert(!IsCandidateEncounterCredit(bad));
     }
     std::cout << "PASS native encounter observation shape and duplicate/unchanged credit refusal\n";
+    {
+        using namespace NaxxChallenge::MilestoneRewards;
+        using S = RaidProofStatus;
+        RaidProofScope scope{"fixture-full-clear",1,0,249,2,14,101};
+        RaidProofRequest request{scope,402,10,3,true,true};
+        ReviewedRaidCatalogue<3> catalogue{"fixture-full-clear",1,0,249,2,true,
+            {{{100,0,true},{200,1,true},{300,2,false}}}};
+        IdentifiedEncounterProof first{{scope,402,0,10,50,true,true,true,RuleLifecycle::Active},100};
+        IdentifiedEncounterProof second{{scope,402,1,10,51,true,true,true,RuleLifecycle::Active},200};
+        std::array both{first,second};
+        assert(InspectFullRaidClear(catalogue,request,both)==S::CandidateComplete);
+        assert(InspectFullRaidClear(catalogue,request,std::array{second})==S::Incomplete);
+        auto reduced=request; reduced.requiredEncounterBits=2;
+        assert(InspectFullRaidClear(catalogue,reduced,std::array{second})==S::Invalid);
+        auto wrong=second; wrong.encounterId=201;
+        assert(InspectFullRaidClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        wrong=second; wrong.encounterId=100;
+        assert(InspectFullRaidClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        wrong=second; wrong.proof.scope.instanceGeneration=102;
+        assert(InspectFullRaidClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        wrong=second; wrong.proof.verifiedParticipation=false;
+        assert(InspectFullRaidClear(catalogue,request,std::array{first,wrong})==S::HoldForReview);
+        wrong=second; wrong.encounterId=300; wrong.proof.encounterIndex=2;
+        assert(InspectFullRaidClear(catalogue,request,std::array{first,wrong})==S::Invalid);
+        auto bad=catalogue; bad.completeRosterReviewed=false;
+        assert(InspectFullRaidClear(bad,request,both)==S::HoldForReview);
+        bad=catalogue; bad.difficulty=0;
+        assert(InspectFullRaidClear(bad,request,both)==S::Invalid);
+        bad=catalogue; bad.encounters[2].encounterIndex=1;
+        assert(InspectFullRaidClear(bad,request,both)==S::Invalid);
+        bad=catalogue; bad.encounters[2].encounterId=200;
+        assert(InspectFullRaidClear(bad,request,both)==S::Invalid);
+        bad=catalogue; bad.encounters[2].encounterIndex=32;
+        assert(InspectFullRaidClear(bad,request,both)==S::Invalid);
+        bad=catalogue; bad.encounters[2].encounterId=0;
+        assert(InspectFullRaidClear(bad,request,both)==S::Invalid);
+        bad=catalogue; bad.encounters[0].required=false; bad.encounters[1].required=false;
+        assert(InspectFullRaidClear(bad,request,both)==S::Invalid);
+        // Optional encounter is a synthetic fixture only; no actual optional
+        // boss, raid ID, DBC index or catalogue revision has been approved.
+    }
+    std::cout << "PASS full-clear catalogue coverage and final-boss shortcut refusal\n";
     std::cout << "PASS scoped raid evidence, participant identity, replay and mixed-version refusal\n";
     std::cout << "PASS read-only milestone evidence identity, lifecycle, timestamp and raid classification\n";
     std::cout << "PASS new expansion milestone eligibility and Hardcore-only title revocation/replay policy\n";
