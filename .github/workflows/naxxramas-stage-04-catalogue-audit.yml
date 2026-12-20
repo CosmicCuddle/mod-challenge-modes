@@ -1,0 +1,24 @@
+name: Challenge Modes Stage 4 catalogue audit
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - 'development/stage-04/audit_raid_catalogue.py'
+      - 'development/stage-04/test_audit_raid_catalogue.py'
+      - 'development/stage-04/raid-catalogue-source-candidates.tsv'
+      - '.github/workflows/naxxramas-stage-04-catalogue-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify offline parser and source reconciliation
+        working-directory: development/stage-04
+        run: python3 -m unittest -v test_audit_raid_catalogue.py
