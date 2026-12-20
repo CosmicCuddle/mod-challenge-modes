@@ -138,6 +138,27 @@ constexpr std::optional<std::uint32_t> QuoteRepair(
     return static_cast<std::uint32_t>(discounted ? discounted : 1);
 }
 
+// Read-only comparison of hypothetical tiers at the actual repair-price
+// boundary. Refuse inconsistent baseline rather than silently double-scale.
+// No output from this helper is an entitlement or an authorized charge.
+constexpr std::optional<std::array<std::uint32_t,3>> InspectRepairQuotes(
+    CostOfLiving::Profile const* profile, bool guildFunded,
+    std::uint32_t nativeCopper, std::uint32_t actualCopper, std::uint32_t cap)
+{
+    auto const baseline = QuoteRepair(Tier::None,profile,guildFunded,nativeCopper,cap);
+    if (!baseline || *baseline != actualCopper)
+        return std::nullopt;
+    std::array<std::uint32_t,3> result{};
+    for (std::size_t i=0; i<result.size(); ++i)
+    {
+        auto const quote = QuoteRepair(static_cast<Tier>(i+1),profile,guildFunded,nativeCopper,cap);
+        if (!quote)
+            return std::nullopt;
+        result[i]=*quote;
+    }
+    return result;
+}
+
 enum class DurabilitySource { OrdinaryPercentage, HardcoreRecovery, FixedPoints, ScriptedOrUnknown };
 // Only use at a verified percentage-loss boundary, BEFORE native rounding.
 // The native minimum-one, protective auras, and broken-item logic stay native.
