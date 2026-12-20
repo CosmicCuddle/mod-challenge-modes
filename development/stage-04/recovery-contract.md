@@ -47,3 +47,7 @@ do not bypass existing resurrection vetoes or introduce a competing writer.
 Test threshold, cancel, duplicate, relog, restart, other active rules, bot
 non-auto acceptance, normal resurrection and aura persistence. No public
 activation. Stage 5 not authorized.
+
+## Additive receipt schema checkpoint
+
+One new development-only table, no changes to earlier schemas, reward claims or legacy settings. Primary key is character GUID, FK requires an existing authoritative death record; stored death level/time must match that original row when reading/transitioning. CHECKs enforce level >=11, monotonic timestamps, pending phase 1 (no delivered timestamp) or delivered phase 2 (timestamp required). The FK alone cannot prove repeated death identity or failed lifecycle, and privileged SQL can bypass conditional transition policy; mismatches must fail closed, not auto-repair. Disposable SQL fixture exercises exact identity guarded acceptance, rollback/commit, one receipt, stale/duplicate refusal, conditional terminal delivery, unchanged other rules and history, and detectable corruption. Simulated SQL delivery is NOT native resurrection or durable service proof. No production writer, native reader, schema admission changes or aura yet. Future runtime binding needs verified ownership and actual effect acknowledgement; do not invent a replacement for shared writer. Old binaries must not be used against recovered characters without a reviewed data-preserving rollback plan.
