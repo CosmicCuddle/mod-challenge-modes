@@ -5,6 +5,7 @@ on:
       - naxxramas/stage-04-hardcore-recovery
     paths:
       - 'src/**'
+      - 'development/stage-04/earned-xp-observation.patch'
       - 'tests/challenge_hardcore_recovery_test.cpp'
       - '.github/workflows/naxxramas-stage-04-native.yml'
   workflow_dispatch:
@@ -90,6 +91,11 @@ jobs:
           git -C core/modules/mod-playerbots apply "$root/playerbots-pricing.patch"
           git -C core/modules/mod-multibot-bridge apply --check "$root/multibot-bridge-pricing.patch"
           git -C core/modules/mod-multibot-bridge apply "$root/multibot-bridge-pricing.patch"
+      - name: Apply isolated XP source observation seam
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-04/earned-xp-observation.patch"
+          git -C core apply --check "$patchfile"
+          git -C core apply "$patchfile"
       - name: Install build prerequisites
         run: |
           sudo apt-get update
@@ -99,7 +105,7 @@ jobs:
           cmake -S core -B build \
             -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DCMAKE_CXX_FLAGS="-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 -DNAXX_CHALLENGE_RECOVERY_PREVIEW=1" \
+            -DCMAKE_CXX_FLAGS="-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 -DNAXX_CHALLENGE_RECOVERY_PREVIEW=1 -DNAXX_CHALLENGE_LEVEL_OBSERVATION=1" \
             -DAPPS_BUILD=all -DTOOLS_BUILD=none -DSCRIPTS=static -DMODULES=static \
             -DBUILD_TESTING=OFF -DUSE_SCRIPTPCH=OFF -DUSE_COREPCH=OFF -DNOPCH=true
       - name: Compile native recovery preview and dispatch
@@ -108,9 +114,9 @@ jobs:
           import json, pathlib, shlex, subprocess
           build = pathlib.Path("build").resolve()
           entries = json.loads((build / "compile_commands.json").read_text())
-          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "PlayerScript.cpp"}
-          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("/mod-challenge-modes/" in x["file"] or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp"))]
-          assert len(chosen) == 5 and {pathlib.Path(x["file"]).name for x in chosen} == names
+          names = {"ChallengeModes.cpp", "ChallengeModes_loader.cpp", "NPCHandler.cpp", "MiscHandler.cpp", "PlayerScript.cpp", "Player.cpp", "PlayerQuest.cpp", "KillRewarder.cpp"}
+          chosen = [x for x in entries if pathlib.Path(x["file"]).name in names and ("/mod-challenge-modes/" in x["file"] or x["file"].endswith("/Handlers/NPCHandler.cpp") or x["file"].endswith("/Handlers/MiscHandler.cpp") or x["file"].endswith("/Scripting/ScriptDefines/PlayerScript.cpp") or x["file"].endswith("/Entities/Player/Player.cpp") or x["file"].endswith("/Entities/Player/PlayerQuest.cpp") or x["file"].endswith("/Entities/Player/KillRewarder.cpp"))]
+          assert len(chosen) == 8 and {pathlib.Path(x["file"]).name for x in chosen} == names
           for x in chosen:
               name = pathlib.Path(x["file"]).name
               args = list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
