@@ -3,6 +3,7 @@
 
 #include "ChallengeRunSnapshot.h"
 #include "ChallengeHardcoreRecoveryPolicy.h"
+#include "ChallengeLevelEvidenceRead.h"
 #include "DatabaseEnv.h"
 #include "ObjectMgr.h"
 #include "SpellMgr.h"
@@ -206,6 +207,69 @@ struct LoadResult
     LoadState state = LoadState::Unavailable;
     std::optional<StoredRun> run;
 };
+
+// Optional disposable diagnostic. Read the HC parent and its evidence in
+// one statement, not a separate stale lifecycle query. The cached run is
+// a consistency check only, not shared writer ownership or a proof source.
+// No caller may use the result to award or revoke a boon.
+inline UnbrokenSoul::LedgerRead ReadLevelEvidenceDiagnostic(std::uint32_t guid,
+    StoredRun const& expected, std::uint64_t observedAt, std::uint32_t reviewedRevision)
+{
+    using namespace UnbrokenSoul;
+    using L = HardcoreRecovery::RuleLifecycle;
+    using S = LedgerStatus;
+    auto const hc = expected.lifecycle.find(SETTING_HARDCORE);
+    if (!guid || hc == expected.lifecycle.end() ||
+        (hc->second.status != RuleStatus::Active && hc->second.status != RuleStatus::Failed))
+        return {S::Invalid};
+    auto const& state = hc->second;
+    auto const lifecycle = state.status == RuleStatus::Active ? L::Active : L::Failed;
+    auto result = CharacterDatabase.Query(
+        "SELECT h.guid,h.activated_at,r.rule_id,r.status,r.ended_at,d.death_level,d.died_at,"
+        "e.guid,e.rule_id,e.level,e.catalogue_revision,e.run_activated_at,e.reached_at "
+        "FROM (SELECT {} AS guid) requested "
+        "LEFT JOIN naxx_challenge_run h ON h.guid=requested.guid "
+        "LEFT JOIN naxx_challenge_rule r ON r.guid=requested.guid AND r.rule_id='hardcore' "
+        "LEFT JOIN naxx_challenge_hardcore_death d ON d.guid=requested.guid AND d.rule_id='hardcore' "
+        "LEFT JOIN naxx_challenge_level_evidence e ON e.guid=requested.guid AND e.rule_id='hardcore' "
+        "ORDER BY e.level LIMIT 4",guid);
+    if (!result)
+        return {S::Unavailable};
+    if (!result->GetRowCount() || result->GetRowCount()>3)
+        return {S::Invalid};
+    std::vector<LevelLedgerColumns> rows;
+    rows.reserve(result->GetRowCount());
+    do
+    {
+        auto const* f = result->Fetch();
+        if (f[0].IsNull() || f[0].Get<std::uint32_t>()!=guid ||
+            f[1].IsNull() || f[1].Get<std::uint64_t>()!=expected.activatedAt ||
+            f[2].IsNull() || f[2].Get<std::string>()!="hardcore" || f[3].IsNull() ||
+            f[3].Get<std::string>()!=(lifecycle==L::Active?"active":"failed"))
+            return {S::Invalid};
+        if (lifecycle==L::Active)
+        {
+            if (state.endedAt || state.deathLevel || !f[4].IsNull() ||
+                !f[5].IsNull() || !f[6].IsNull())
+                return {S::Invalid};
+        }
+        else if (!state.endedAt || !state.deathLevel || !*state.deathLevel ||
+            f[4].IsNull() || f[4].Get<std::uint64_t>()!=state.endedAt ||
+            f[5].IsNull() || f[5].Get<std::uint32_t>()!=*state.deathLevel ||
+            f[6].IsNull() || f[6].Get<std::uint64_t>()!=state.endedAt)
+            return {S::Invalid};
+        LevelLedgerColumns row;
+        if (!f[7].IsNull()) row.guid=f[7].Get<std::uint32_t>();
+        if (!f[8].IsNull()) row.ruleId=f[8].Get<std::string>();
+        if (!f[9].IsNull()) row.level=f[9].Get<std::uint32_t>();
+        if (!f[10].IsNull()) row.revision=f[10].Get<std::uint32_t>();
+        if (!f[11].IsNull()) row.activatedAt=f[11].Get<std::uint64_t>();
+        if (!f[12].IsNull()) row.reachedAt=f[12].Get<std::uint64_t>();
+        rows.push_back(std::move(row));
+    } while (result->NextRow());
+    return InspectLevelLedger({guid,"hardcore",expected.activatedAt,lifecycle,state.endedAt,observedAt},
+        reviewedRevision,rows);
+}
 
 inline LoadResult LoadRun(std::uint32_t guid)
 {
