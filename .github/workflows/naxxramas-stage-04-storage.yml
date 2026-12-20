@@ -8,6 +8,7 @@ on:
       - 'development/stage-04/character_milestone_schema.sql'
       - 'tests/challenge_recovery_schema_mysql_test.py'
       - 'tests/challenge_milestone_schema_mysql_test.py'
+      - 'src/ChallengeRunStorage.h'
       - '.github/workflows/naxxramas-stage-04-storage.yml'
   workflow_dispatch:
 permissions:
