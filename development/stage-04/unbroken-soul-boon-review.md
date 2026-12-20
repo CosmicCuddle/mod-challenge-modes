@@ -215,3 +215,36 @@ IndividualProgressionPlayer.cpp alongside the nine prior native units.
 Real disposable faction traces, cap/rounding/grey quest and spillover
 parity, exact installed IP state, earned receipt and actual effects still
 require verification. No production, stable merge or Stage 5.
+
+
+## Full executable and bounded native test gates — 20 December 2026
+
+The previous eleven selected translation units passed at code head
+f134a196332df3b34cc594ea80955275f857c4d3. The Stage 4 full-worldserver
+workflow uses the same eight dependency pins and five disposable patch
+steps as the selected-unit workflow, and the established Stage 3 full
+link/CLI procedure. Build with the staff-only observation and recovery
+preview macros, not synthetic fixture seeding. No deployment, install,
+database connection, release artifact, or realm startup. Trigger only
+on its workflow file or manual dispatch, not every ordinary code push.
+
+A separate unit_tests-only workflow reuses the previously successful
+Stage 2 test harness and real scripts-library linkage. It copies the four
+original tests and four new focused tests to disposable core, defines
+NAXX_CHALLENGE_TEST_FIXTURES only for this test build, and checks actual
+ScriptMgr XP and reputation observation dispatch, the native zero-loss
+durability wrappers, and unchanged ordinary repair dispatch. The probe
+does not stand in for an actual earned-level event, actual IP faction
+evaluation, item wear or a debit. No synthetic reward tier, command,
+database record or staff diagnostic enablement in the test. It does not
+build or distribute a worldserver with test fixture seeding enabled.
+
+Required later disposable realm checks: verify actual stage-4 startup
+with appropriate schema and data, connected eligible staff snapshot,
+observed quest/kill/explore steps and cap denial, actual repair quotes
+versus debits, native death/fall/healer/fixed durability paths, positive
+primary versus grey/denied/capped/spillover reputation and relog behavior.
+Use reviewed fixture data only; don't enable active reward effects without
+the trusted earned-event and durable writer authority. Both new CI gates
+require results before marking passed. Carry forward all earlier custom
+data, assets, raid, title and recovery acceptance obligations. No Stage 5.
