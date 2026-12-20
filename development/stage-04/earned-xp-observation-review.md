@@ -63,3 +63,37 @@ build does not register the observer.
 - Shared writer Issue #91 still blocked. No automatic entitlement from
   this observation, no parallel writer, no historical backfill, no
   runtime boon delivery, no production, stable merge or Stage 5.
+
+
+## Read-only level ledger diagnostic checkpoint
+
+The dormant level evidence table is not an entitlement ledger: it stores
+identity, catalogue revision and timestamps, not a verified native source
+or durable service receipt. ChallengeLevelEvidenceRead.h decodes a bounded
+nullable result and distinguishes unavailable, invalid, confirmed empty
+and held nonempty evidence. Even a structurally consistent row returns
+HoldForReview, never a verified boon tier. Duplicate levels, overlong
+result sets, partial sentinel rows, wrong identity/run, invalid level,
+and events after failure are refused; uncertain revision and equal
+timestamp boundaries are held. No historical import or inferred grant.
+
+ReadLevelEvidenceDiagnostic in ChallengeRunStorage.h uses one SELECT
+joining requested character, Hardcore run/rule, original death and only
+Hardcore level rows. It checks all parent fields against the expected
+snapshot lifecycle, limits results to four (four is invalid, not silently
+truncated to three), and checks nullable column shape. A failed query
+remains unavailable. This is a statement-level observation, not shared
+writer ownership, transaction locking, schema certification or proof of
+original earned event. No schema or existing LoadRun/login behavior changes.
+
+The existing staff-only XP trace may optionally invoke the diagnostic
+with ChallengeModes.DevelopmentLevelLedgerDiagnostic=true (default false)
+in a disposable database where character_milestone_schema.sql is present.
+The compile-time observation macro, development setting, staff/socket,
+schema readiness and existing snapshot checks still apply. Pass revision
+0 because no delivery revision is accepted. Log only status/count. No
+runtime read unless this explicit fixture opt-in is used; no per-tick
+queries, title/aura grant or character mutation. Native SQL execution
+against actual fixture data and failure/restart traces are still pending.
+The prior isolated compile passed all eight TUs; this is a new code
+checkpoint requiring its own test verification.
