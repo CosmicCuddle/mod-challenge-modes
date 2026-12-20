@@ -83,6 +83,22 @@ int main()
     assert(DecodeReceipt(402,row).valid && DecodeReceipt(402,row).receipt == delivered);
     assert(Evaluate(dead,100,DeathEvidence{12,100},DecodeReceipt(402,row).receipt) == State::Invalid);
     assert(Evaluate(RuleLifecycle::Absent,0,{},DecodeReceipt(402,row).receipt) == State::Invalid);
+    {
+        PreviewDialog superseded;
+        assert(superseded.Open());
+        auto overview = superseded.MenuId();
+        assert(superseded.Select(overview,ProceedOption,true,false)==DialogResult::ShowFinal);
+        auto oldFinal = superseded.MenuId();
+        // Any new healer interaction invalidates the prior offer even
+        // if the new request is refused and no new menu is opened.
+        superseded.Close();
+        assert(!superseded.MenuId());
+        assert(superseded.Select(oldFinal,ProceedOption,true,false)==DialogResult::Ignored);
+        assert(superseded.Open());
+        assert(superseded.MenuId()!=oldFinal);
+        assert(superseded.Select(oldFinal,ProceedOption,true,false)==DialogResult::Ignored);
+        assert(superseded.Stage()==DialogStage::Overview);
+    }
     PreviewDialog preview;
     assert(!preview.MenuId());
     assert(preview.Select(MenuPrefix | 1, ProceedOption, true, false) == DialogResult::Ignored);
