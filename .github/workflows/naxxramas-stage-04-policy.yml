@@ -24,3 +24,5 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_hardcore_recovery_test.cpp -o /tmp/challenge_recovery_test
           /tmp/challenge_recovery_test
+      - name: Verify disposable startup refusal gates
+        run: python3 tests/challenge_stage4_startup_guard_test.py
