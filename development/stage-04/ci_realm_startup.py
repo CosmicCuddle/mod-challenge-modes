@@ -9,17 +9,23 @@ import socket
 import subprocess
 import time
 
+if not __debug__:
+    raise SystemExit("Refusing to run with Python assertions disabled.")
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
     raise SystemExit("Refusing to create a realm outside a GitHub-hosted runner.")
 if os.environ.get("NAXX_STAGE4_STARTUP_FIXTURE") != "1":
     raise SystemExit("Stage 4 disposable startup is not enabled for this run.")
 root = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
-assert pathlib.Path.cwd().resolve() == root
+if pathlib.Path.cwd().resolve() != root:
+    raise SystemExit("Refusing to run outside the exact runner workspace.")
 realm = root / "isolated-realm"
 etc = realm / "etc"
 core = root / "core"
 build = root / "full-build"
 data = realm / "data"
+# Only the staged client data may exist here before this one-shot fixture.
+if realm.is_symlink() or any(p.exists() or p.is_symlink() for p in (etc, realm / "logs")):
+    raise SystemExit("Refusing to reuse a realm configuration or log directory.")
 schemas = ("acore_auth", "acore_world", "acore_characters", "acore_playerbots")
 user = "naxx_stage4_ci"
 password = secrets.token_hex(24)
@@ -31,7 +37,7 @@ def mysql(sql, database=None, admin=False):
     localenv = env.copy()
     if not admin:
         localenv["MYSQL_PWD"] = password
-    args = ["mysql", "--protocol=tcp", "--host=127.0.0.1", "--port=3306",
+    args = ["mysql", "--no-defaults", "--protocol=tcp", "--host=127.0.0.1", "--port=3306",
             "--user=" + ("root" if admin else user), "--batch", "--skip-column-names"]
     if database:
         assert database in schemas
