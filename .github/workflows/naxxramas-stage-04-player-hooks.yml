@@ -1,0 +1,129 @@
+name: Challenge Modes Stage 4 isolated native hook tests
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - '.github/workflows/naxxramas-stage-04-player-hooks.yml'
+      - 'development/stage-04/NaxxChallengeBoonHookTest.cpp'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout exact core
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: bffb3f51adbaf73db2546c6d432cbcd8651998e4
+          path: core
+          persist-credentials: false
+      - name: Checkout exact Playerbots
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-playerbots
+          ref: 346243e842e1d32147af2050cfd624ea7c0bfdc6
+          path: core/modules/mod-playerbots
+          persist-credentials: false
+      - name: Checkout exact Individual Progression candidate
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-individual-progression
+          ref: b7403970e618c8e1807e3b2dd54fcf8c6a88ed5a
+          path: core/modules/mod-individual-progression
+          persist-credentials: false
+      - name: Checkout exact Dynamic XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-dynamic-xp
+          ref: 06d5d370aa7d8d8644ed241f03a986e28195c2f4
+          path: core/modules/mod-dynamic-xp
+          persist-credentials: false
+      - name: Checkout exact Individual XP
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-individual-xp
+          ref: 503471f766bc4f21dca0aa05e6a9d3d40718a780
+          path: core/modules/mod-individual-xp
+          persist-credentials: false
+      - name: Checkout exact AutoBalance
+        uses: actions/checkout@v4
+        with:
+          repository: azerothcore/mod-autobalance
+          ref: 73d4ad3c379fbfc35c63b5b9b44fba1f7d9e213d
+          path: core/modules/mod-autobalance
+          persist-credentials: false
+      - name: Checkout exact MultiBot Bridge
+        uses: actions/checkout@v4
+        with:
+          repository: Wishmaster117/mod-multibot-bridge
+          ref: 9f0e8ba767c65f7959a615f70e61ec0980266780
+          path: core/modules/mod-multibot-bridge
+          persist-credentials: false
+      - name: Checkout installed Character Services
+        uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/mod-character-services
+          ref: f43bc2c98aa7a291b673158fd578be304607b5e1
+          path: core/modules/mod-character-services
+          persist-credentials: false
+      - name: Checkout challenge candidate
+        uses: actions/checkout@v4
+        with:
+          path: core/modules/mod-challenge-modes
+          persist-credentials: false
+      - name: Apply pinned Bridge compatibility patch in disposable checkout
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-02/multibot-bridge-maintenance.patch"
+          git -C core/modules/mod-multibot-bridge apply --check "$patchfile"
+          git -C core/modules/mod-multibot-bridge apply "$patchfile"
+      - name: Apply isolated pricing compatibility patches
+        run: |
+          root="$PWD/core/modules/mod-challenge-modes/development/stage-03"
+          git -C core/modules/mod-playerbots apply --check "$root/playerbots-pricing.patch"
+          git -C core/modules/mod-playerbots apply "$root/playerbots-pricing.patch"
+          git -C core/modules/mod-multibot-bridge apply --check "$root/multibot-bridge-pricing.patch"
+          git -C core/modules/mod-multibot-bridge apply "$root/multibot-bridge-pricing.patch"
+      - name: Apply isolated XP source observation seam
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-04/earned-xp-observation.patch"
+          git -C core apply --check "$patchfile"
+          git -C core apply "$patchfile"
+      - name: Apply isolated durability observation seam
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-04/durability-observation.patch"
+          git -C core apply --check "$patchfile"
+          git -C core apply "$patchfile"
+      - name: Apply isolated primary reputation observation seam
+        run: |
+          patchfile="$PWD/core/modules/mod-challenge-modes/development/stage-04/reputation-observation.patch"
+          git -C core apply --check "$patchfile"
+          git -C core apply "$patchfile"
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake build-essential libboost-all-dev libbz2-dev libmysql++-dev libmysqlclient-dev libreadline-dev libssl-dev libncurses-dev libgoogle-perftools-dev zlib1g-dev
+      - name: Copy synthetic hook tests into disposable core
+        run: |
+          cp core/modules/mod-challenge-modes/development/stage-02/NaxxChallengeHookTest.cpp core/src/test/server/game/Scripting/NaxxChallengeHookTest.cpp
+          cp core/modules/mod-challenge-modes/development/stage-04/NaxxChallengeBoonHookTest.cpp core/src/test/server/game/Scripting/NaxxChallengeBoonHookTest.cpp
+          # The full Playerbots library references concrete raid AI RTTI.
+          # Link the actual scripts library as worldserver does, not a stub.
+          printf '\n# Disposable challenge test linkage only\ntarget_link_libraries(unit_tests modules scripts game)\n' >> core/src/test/CMakeLists.txt
+      - name: Configure test-only build
+        run: |
+          cmake -S core -B hook-build \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 -DNAXX_CHALLENGE_TEST_FIXTURES=1" \
+            -DAPPS_BUILD=all -DTOOLS_BUILD=none -DSCRIPTS=static -DMODULES=static \
+            -DBUILD_TESTING=ON
+      - name: Build and run only Challenge Modes PlayerScript tests
+        run: |
+          cmake --build hook-build --target unit_tests --parallel 2
+          hook-build/src/test/unit_tests --gtest_filter='NaxxChallengeHookTest.*:NaxxChallengeBoonHookTest.*' --gtest_fail_if_no_test_selected
