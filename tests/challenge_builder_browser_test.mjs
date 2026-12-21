@@ -70,6 +70,11 @@ try{
   assert.match(await page.locator("#difficulty-summary").innerText(),/not available/);
   assert.equal(await copy.isDisabled(),true);
   await page.locator("#rule-semi-hardcore").uncheck();
+  await choose("iron-man");
+  await expectCode("");
+  assert.match(await page.locator("#selection-status").innerText(),/Hardcore and Iron Man/);
+  assert.match(await page.locator("#difficulty-summary").innerText(),/not available/);
+  await page.locator("#rule-iron-man").uncheck();
   await choose("slow-xp");
   assert.match(await page.locator("#selection-status").innerText(),/not been reviewed/);
   assert.match(await page.locator("#difficulty-summary").innerText(),/not available/);
