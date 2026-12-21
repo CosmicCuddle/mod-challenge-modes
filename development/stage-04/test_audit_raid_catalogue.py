@@ -98,15 +98,42 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(r["restored"][1]["anchor_scope_issues"][0]["id"], 901)
         self.assertEqual(r["unresolved_credit_ids"], [901])
 
+    def test_tbc_missing_roster_does_not_hide_extra_credit(self):
+        candidates = {652: ("karazhan", 0, 0, 16152, 0),
+                      655: ("karazhan", 3, 0, 16812, 0),
+                      651: ("magtheridons-lair", 0, 0, 17257, 176)}
+        r = audit({990: (532, 0, 4), 991: (532, 0, 4)}, {},
+                  {990: (0, 500), 991: (0, 501)}, candidates)
+        self.assertEqual(len(r["issues"]), 3)
+        self.assertEqual([x["id"] for x in r["extra"]], [990, 991])
+        self.assertEqual(r["conflicts"][0]["reason"], "duplicate bit")
+        coverage = {row["raid"]: row for row in r["tbc_coverage"]}
+        self.assertEqual(coverage["karazhan"]["missing_script_indices"], list(range(11)))
+        self.assertEqual(coverage["magtheridons-lair"]["difficulty"], None)
+        self.assertEqual(coverage["magtheridons-lair"]["missing_script_indices"], [0])
+
+    def test_tbc_coverage_distinguishes_observed_difficulties(self):
+        candidates = {652: ("karazhan", 0, 0, 16152, 0),
+                      655: ("karazhan", 3, 0, 16812, 0)}
+        r = audit({652: (532, 0, 10), 655: (532, 1, 7)}, {},
+                  {652: (0, 16152), 655: (0, 16812)}, candidates)
+        self.assertEqual([x["matched_script_indices"] for x in r["tbc_coverage"]], [[0], [3]])
+        self.assertEqual([x["difficulty"] for x in r["tbc_coverage"]], [0, 1])
+        self.assertEqual(r["status"], "review-only")
+
     def test_pinned_source_candidates(self):
         records = parse_candidates((ROOT / "raid-catalogue-source-candidates.tsv").read_bytes())
-        self.assertEqual(len(records), 75)
+        self.assertEqual(len(records), 125)
         self.assertEqual(records[671], ("molten-core", 8, 0, 12018, 0))
         self.assertEqual(records[788], ("zulgurub", 9, 0, 15083, 0))
         self.assertEqual(records[710], ("temple-of-ahnqiraj", 1, 0, 15544, 0))
         self.assertEqual(records[692], ("naxxramas-wotlk", 12, 1, 59450, 0))
         self.assertEqual(records[706], ("naxxramas-wotlk", 14, 0, 15990, 227))
         self.assertEqual(records[708], ("onyxia-wotlk", 0, 0, 10184, 257))
+        self.assertEqual(records[655], ("karazhan", 3, 0, 16812, 0))
+        self.assertEqual(records[660], ("karazhan", 8, 0, 22520, 0))
+        self.assertEqual(records[608], ("black-temple", 7, 0, 23426, 0))
+        self.assertEqual(records[728], ("sunwell-plateau", 4, 0, 25840, 0))
 
 
 if __name__ == "__main__":
