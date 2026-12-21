@@ -13,25 +13,45 @@ function clearCatalogue(){
   el("preset").replaceChildren(new Option("Custom selection",""));
   el("preset").disabled=true;el("apply-preset").disabled=true;
   el("preset-status").textContent="No preset selected.";
+  el("difficulty").value="";el("difficulty").disabled=true;el("filter-status").textContent="";
   el("category").disabled=true;el("reset").disabled=true;el("import").disabled=true;
   el("import-code").disabled=true;el("import-code").value="";clearMessages();render();
 }
 function filter(){
-  for(const {wrapper,rule} of ruleControls.values())
-    wrapper.hidden=!!el("category").value && rule.category!==el("category").value;
+  const band=el("difficulty").value,category=el("category").value;
+  let visible=0;
+  for(const {wrapper,rule,difficulty} of ruleControls.values()){
+    const estimate=model.estimate([rule.id],rule.id==="cost-of-living"?rates:null);
+    difficulty.textContent=estimate?"Individual estimate: "+estimate.band+" ("+estimate.points+" points)":"Individual estimate unavailable";
+    wrapper.hidden=(!!category&&rule.category!==category)||
+      (!!band&&estimate?.band!==band&&!selected.has(rule.id));
+    if(!wrapper.hidden)visible++;
+  }
+  const picker=el("preset"),current=picker.value;
+  for(const option of picker.options){
+    if(!option.value)continue;
+    const preset=view.presets.find(p=>p.id===option.value),choice=model.decode(preset.code);
+    const estimate=model.estimate(choice.ids,choice.rates);
+    option.hidden=!!band&&estimate?.band!==band&&option.value!==current;
+    option.disabled=option.hidden;
+  }
+  el("filter-status").textContent=band||category?visible+" challenge(s) shown. Selection unchanged.":"";
 }
 function reset(){
   if(!view)return;
   selected.clear();rates=view.pricing?.map(c=>c.allowedQuarters[0])??[];
   el("preset").value="";el("preset-status").textContent="No preset selected.";el("apply-preset").disabled=true;
-  el("category").value="";el("import-code").value="";filter();clearMessages();render();
+  el("category").value="";el("difficulty").value="";el("import-code").value="";filter();clearMessages();render();
 }
 function mount(){
-  for(const p of view.presets)el("preset").add(new Option(p.name+" (v"+p.revision+")",p.id));
+  for(const p of view.presets){
+    const choice=model.decode(p.code),estimate=model.estimate(choice.ids,choice.rates);
+    el("preset").add(new Option(p.name+" (v"+p.revision+", "+estimate.band+")",p.id));
+  }
   el("preset").disabled=!view.presets.length;
   const categories=[...new Set(view.rules.map(r=>r.category))];
   for(const c of categories)el("category").add(new Option(title(c),c));
-  el("category").disabled=!categories.length;
+  el("category").disabled=!categories.length;el("difficulty").disabled=!view.rules.length;
   el("reset").disabled=false;el("import").disabled=false;el("import-code").disabled=false;
   for(const rule of view.rules){
     const wrapper=node("div");wrapper.className="rule";
@@ -39,7 +59,8 @@ function mount(){
     const description=node("p",rule.description);description.id="desc-"+rule.id;
     box.setAttribute("aria-describedby",description.id);
     label.append(box,node("span",title(rule.id)));
-    wrapper.append(label,description);
+    const difficulty=node("p");difficulty.className="muted";
+    difficulty.id="difficulty-"+rule.id;wrapper.append(label,description,difficulty);
     if(rule.conflicts.length){
       const conflict=node("p","Incompatible with: "+rule.conflicts.map(title).join(", "));
       conflict.className="muted";conflict.id="conflict-"+rule.id;
@@ -49,7 +70,7 @@ function mount(){
       if(box.checked)selected.add(rule.id);else selected.delete(rule.id);
       clearMessages();render();
     });
-    ruleControls.set(rule.id,{wrapper,rule,box});el("rules").append(wrapper);
+    ruleControls.set(rule.id,{wrapper,rule,box,difficulty});el("rules").append(wrapper);
   }
   if(!view.rules.length)el("rules").append(node("p","No selectable rules in this catalogue."));
   for(const [i,c] of (view.pricing??[]).entries()){
@@ -70,6 +91,9 @@ function render(){
   el("summary").replaceChildren();
   for(const rule of view?.rules??[])if(selected.has(rule.id))el("summary").append(node("li",title(rule.id)+": "+rule.description));
   const code=model?.encode([...selected],cost?rates:null)??null;
+  const estimate=model?.estimate([...selected],cost?rates:null)??null;
+  el("difficulty-summary").textContent=estimate?"Estimated difficulty: "+estimate.band+" ("+estimate.points+" points). Revision 2.":"Difficulty: not available.";
+  if(view)filter();
   const conflicts=[];
   for(const r of view?.rules??[])if(selected.has(r.id))
     for(const other of r.conflicts)if(selected.has(other)&&r.id<other)conflicts.push(title(r.id)+" and "+title(other));
@@ -105,6 +129,7 @@ el("manifest-file").addEventListener("change",async()=>{
   }
 });
 el("category").addEventListener("change",filter);
+el("difficulty").addEventListener("change",filter);
 el("preset").addEventListener("change",render);
 el("apply-preset").addEventListener("click",()=>{
   const p=view?.presets.find(p=>p.id===el("preset").value);
@@ -112,14 +137,14 @@ el("apply-preset").addEventListener("click",()=>{
   if(!result)return;
   selected=new Set(result.ids);
   rates=result.rates??(view.pricing?.map(c=>c.allowedQuarters[0])??[]);
-  el("category").value="";filter();clearMessages();render();
+  el("category").value="";el("difficulty").value="";filter();clearMessages();render();
 });
 el("reset").addEventListener("click",reset);
 el("import").addEventListener("click",()=>{
   const result=model?.decode(el("import-code").value);
   if(!result){el("import-status").textContent="Code rejected. Your existing selection is unchanged.";return;}
   selected=new Set(result.ids);rates=result.rates??(view.pricing?.map(c=>c.allowedQuarters[0])??[]);
-  el("category").value="";filter();clearMessages();render();
+  el("category").value="";el("difficulty").value="";filter();clearMessages();render();
   el("import-status").textContent="Development code reviewed. No character changes made.";
 });
 el("copy").addEventListener("click",async()=>{
