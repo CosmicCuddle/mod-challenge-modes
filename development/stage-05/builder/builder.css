@@ -43,3 +43,11 @@ hr { border: 0; border-top: 1px solid #465449; margin: 16px 0; }
   .masthead, main { padding: 16px; }
   .panel { padding: 16px; }
 }
+
+input[type=text] { width:100%; min-height:44px; background:#121714; border:1px solid #89968a; border-radius:6px; padding:10px; }
+.admin-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:4px; }
+.admin-options label, .admin-rule { display:flex; align-items:center; gap:10px; min-height:44px; margin:4px 0; }
+.admin-options input, .admin-rule input { width:22px; height:22px; accent-color:#d8bf81; }
+details { border-bottom:1px solid #465449; padding:8px 0; }
+summary { min-height:44px; cursor:pointer; padding:8px 0; font-weight:600; }
+#preview, #presets, #review-status { overflow-wrap:anywhere; }
