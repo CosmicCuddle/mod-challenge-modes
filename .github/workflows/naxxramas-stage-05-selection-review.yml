@@ -18,6 +18,9 @@ on:
       - 'tests/challenge_builder_admin_draft_test.mjs'
       - 'development/stage-05/catalogue-history-review.mjs'
       - 'tests/challenge_catalogue_history_review_test.mjs'
+      - 'development/stage-05/catalogue-schema-02-history.mjs'
+      - 'development/stage-05/catalogue-successor-review.mjs'
+      - 'tests/challenge_catalogue_successor_review_test.mjs'
       - 'src/ChallengeBuilderSelectionCode.h'
       - 'tests/challenge_builder_selection_code_test.cpp'
       - 'tests/challenge_builder_catalogue_test.cpp'
@@ -68,6 +71,7 @@ jobs:
       - name: Verify immutable development catalogue history
         run: |
           node tests/challenge_catalogue_history_review_test.mjs /tmp/challenge-manifest-synthetic.json
+          node tests/challenge_catalogue_successor_review_test.mjs /tmp/challenge-manifest-synthetic.json
       - name: Verify provisional difficulty calibration
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_difficulty_draft_test.cpp -o /tmp/challenge_builder_difficulty_draft
