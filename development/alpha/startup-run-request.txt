@@ -1,0 +1,2 @@
+21 December 2026 — first exact restricted Alpha full-link and fresh hosted-only startup request.
+Native selected module and loader compiled successfully in run 50895967508; policy and eight startup guard checks passed run 50896837918. Guard tests rerun in full workflow before build. Stock data, no owner DBCs, no enrollment or gameplay. No production or self-hosted runner.
