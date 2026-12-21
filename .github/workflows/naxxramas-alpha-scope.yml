@@ -6,6 +6,8 @@ on:
     paths:
       - 'src/**'
       - 'tests/challenge_alpha_scope_test.cpp'
+      - 'tests/challenge_alpha_startup_guard_test.py'
+      - 'development/alpha/ci_realm_startup.py'
       - '.github/workflows/naxxramas-alpha-scope.yml'
   workflow_dispatch:
 permissions:
@@ -28,3 +30,5 @@ jobs:
           /tmp/alpha-pricing
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_hardcore_recovery_test.cpp -o /tmp/alpha-recovery
           /tmp/alpha-recovery
+      - name: Check Alpha hosted fixture refusal gates
+        run: python3 tests/challenge_alpha_startup_guard_test.py
