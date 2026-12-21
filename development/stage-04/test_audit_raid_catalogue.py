@@ -1,7 +1,7 @@
 import struct
 import unittest
 from audit_raid_catalogue import (audit, parse_dbc, parse_overlay, parse_credits,
-                                  parse_candidates, ROOT)
+                                  parse_candidates, source_policy, ROOT)
 
 
 def dbc(rows):
@@ -148,6 +148,15 @@ class AuditTests(unittest.TestCase):
         coverage = {x["raid"]: x for x in r["wotlk_coverage"]}
         self.assertEqual(coverage["ulduar"]["difficulty"], None)
         self.assertEqual(coverage["ulduar"]["missing_script_indices"], list(range(14)))
+
+    def test_owner_approved_source_classification(self):
+        rows = parse_candidates((ROOT / "raid-catalogue-source-candidates.tsv").read_bytes())
+        policy = source_policy(rows)
+        optional = {x["id"] for x in policy if x["owner_policy"] == "optional"}
+        self.assertEqual(optional, {787, 788, 790, 792, 736, 737, 738, 739, 740, 741, 757, 771})
+        self.assertEqual(sum(x["owner_policy"] == "required-if-reviewed" for x in policy), 211)
+        self.assertTrue(all(x["proposed_installed_status"] == "unverified" for x in policy))
+        self.assertTrue(all(x["owner_policy"] == "required-if-reviewed" for x in policy if x["raid"] == "karazhan"))
 
     def test_pinned_source_candidates(self):
         records = parse_candidates((ROOT / "raid-catalogue-source-candidates.tsv").read_bytes())
