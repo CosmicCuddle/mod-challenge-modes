@@ -6,6 +6,10 @@ on:
     paths:
       - 'src/ChallengeSelectionReview.h'
       - 'src/ChallengeBuilderCatalogue.h'
+      - 'src/ChallengeBuilderManifest.h'
+      - 'tests/challenge_builder_manifest_fixture.cpp'
+      - 'tests/challenge_builder_manifest_test.mjs'
+      - 'development/stage-05/builder/catalogue.mjs'
       - 'src/ChallengeBuilderSelectionCode.h'
       - 'tests/challenge_builder_selection_code_test.cpp'
       - 'tests/challenge_builder_catalogue_test.cpp'
@@ -42,6 +46,14 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_selection_code_test.cpp -o /tmp/challenge_builder_selection_code
           /tmp/challenge_builder_selection_code
+      - name: Verify native manifest and browser code parity
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_manifest_fixture.cpp -o /tmp/challenge_builder_manifest_fixture
+          /tmp/challenge_builder_manifest_fixture synthetic > /tmp/challenge-manifest-synthetic.json
+          /tmp/challenge_builder_manifest_fixture restricted > /tmp/challenge-manifest-restricted.json
+          /tmp/challenge_builder_manifest_fixture empty > /tmp/challenge-manifest-empty.json
+          /tmp/challenge_builder_manifest_fixture vectors > /tmp/challenge-code-vectors.jsonl
+          node tests/challenge_builder_manifest_test.mjs /tmp/challenge-manifest-synthetic.json /tmp/challenge-manifest-restricted.json /tmp/challenge-manifest-empty.json /tmp/challenge-code-vectors.jsonl
       - name: Verify carried snapshot and pricing rules
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/challenge_snapshot_test
