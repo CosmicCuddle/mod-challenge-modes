@@ -4,6 +4,7 @@
 import {createHash} from "node:crypto";
 import {loadManifest} from "./builder/catalogue.mjs";
 import {loadManifest as loadHistoricalSchema2} from "./catalogue-schema-02-history.mjs";
+import {loadManifest as loadHistoricalSchema3} from "./catalogue-schema-03-history.mjs";
 
 function canonical(value) {
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
@@ -23,11 +24,11 @@ export function reviewHistory(history) {
   let prior=null, previousVersion=null, previousSchema=0;
   for (const raw of history) {
     // Do not normalize or relabel historical records before hashing them.
-    // Once schema 3 appears, a return to schema 2 is not a valid successor.
+    // Reject schema regressions; preserve original historical validation.
     const schema=raw?.schemaVersion;
-    if((schema!==2&&schema!==3)||schema<previousSchema)
+    if((schema!==2&&schema!==3&&schema!==4)||schema<previousSchema)
       reject("Unsupported or regressing historical catalogue schema");
-    const model=(schema===2?loadHistoricalSchema2:loadManifest)(raw), view=model.describe();
+    const model=(schema===2?loadHistoricalSchema2:schema===3?loadHistoricalSchema3:loadManifest)(raw), view=model.describe();
     previousSchema=schema;
     if (previousVersion!==null && view.version!==previousVersion+1)
       reject("Catalogue versions must advance exactly once; no reuse or gaps");
