@@ -16,7 +16,16 @@ MAPS = {"molten-core": 409, "blackwing-lair": 469, "zulgurub": 309,
         "karazhan": 532, "hyjal": 534, "magtheridons-lair": 544,
         "serpentshrine-cavern": 548, "tempest-keep-eye": 550,
         "black-temple": 564, "gruuls-lair": 565, "zulaman": 568,
-        "sunwell-plateau": 580}
+        "sunwell-plateau": 580, "eye-of-eternity": 616,
+        "obsidian-sanctum": 615, "ulduar": 603, "trial-of-the-crusader": 649,
+        "vault-of-archavon": 624, "icecrown-citadel": 631, "ruby-sanctum": 724}
+# Script indices represented by base SQL, NOT required encounter policy.
+# ICC and Ruby Sanctum have additional non-roster script states.
+WOTLK = {"eye-of-eternity": (0,), "obsidian-sanctum": tuple(range(4)),
+         "ulduar": tuple(range(14)), "trial-of-the-crusader": tuple(range(5)),
+         "vault-of-archavon": tuple(range(4)),
+         "icecrown-citadel": (0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12),
+         "ruby-sanctum": (0, 1, 2, 6)}
 TBC = {"karazhan": 11, "hyjal": 5, "magtheridons-lair": 1,
        "serpentshrine-cavern": 6, "tempest-keep-eye": 4,
        "black-temple": 9, "gruuls-lair": 2, "zulaman": 6,
@@ -122,6 +131,9 @@ def audit(dbc, overlay, credits, candidates):
     tbc_maps = {MAPS[raid] for raid in TBC if any(c[0] == raid for c in candidates.values())}
     scopes.update((mapid, difficulty) for mapid, difficulty, _ in effective.values()
                   if mapid in tbc_maps)
+    wotlk_maps = {MAPS[raid] for raid in WOTLK if any(c[0] == raid for c in candidates.values())}
+    scopes.update((mapid, difficulty) for mapid, difficulty, _ in effective.values()
+                  if mapid in wotlk_maps)
     for eid, (raid, script, kind, credit, _) in sorted(candidates.items()):
         mapping = effective.get(eid)
         actual = credits.get(eid)
@@ -185,6 +197,19 @@ def audit(dbc, overlay, credits, candidates):
                                      missing_script_indices=sorted(set(range(expected_count)) - set(indices)),
                                      duplicate_script_indices=sorted({i for i in indices if indices.count(i) > 1}),
                                      status="source coverage only"))
+    wotlk_coverage = []
+    for raid, expected_indices in WOTLK.items():
+        if not any(c[0] == raid for c in candidates.values()):
+            continue
+        difficulties = sorted({d for m, d in scopes if m == MAPS[raid]})
+        for difficulty in difficulties or [None]:
+            indices = [m["script_index"] for m in matches
+                       if m["raid"] == raid and m["mapping"][:2] == (MAPS[raid], difficulty)]
+            wotlk_coverage.append(dict(raid=raid, difficulty=difficulty,
+                                       matched_script_indices=sorted(indices),
+                                       missing_script_indices=sorted(set(expected_indices) - set(indices)),
+                                       duplicate_script_indices=sorted({i for i in indices if indices.count(i) > 1}),
+                                       status="source coverage only; difficulty fallback not modeled"))
     for raid, (mapid, boss) in RESTORED.items():
         rows = [dict(id=eid, mapping=effective.get(eid), credit=credit)
                 for eid, credit in sorted(credits.items()) if credit == (0, boss)]
@@ -201,7 +226,7 @@ def audit(dbc, overlay, credits, candidates):
                              invalid_scope_bits=[row for row in scoped if row["mapping"][2] >= 32],
                              status="unverified restored variant; no complete roster approved"))
     return dict(status="review-only", matches=matches, issues=issues, extra=extra,
-                conflicts=conflicts, restored=restored, later_coverage=later_coverage, tbc_coverage=tbc_coverage,
+                conflicts=conflicts, restored=restored, later_coverage=later_coverage, tbc_coverage=tbc_coverage, wotlk_coverage=wotlk_coverage,
                 unresolved_credit_ids=sorted(set(credits) - set(effective)),
                 note="No approved catalogue, participation or grant authority. "
                      "Loader and complete roster review required.")
