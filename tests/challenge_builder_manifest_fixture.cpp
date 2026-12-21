@@ -19,7 +19,7 @@ int main(int argc, char** argv)
         for (std::size_t i=0;i<c.permittedPrices.size();++i)
             c.permittedPrices[i] = RateBit(4) | RateBit(CostOfLiving::ApprovedPreset.quarters[i]);
         for (std::size_t i=0;i<c.reviewedSelections.size();++i)
-            c.reviewedSelections[i] = ValidSelection(static_cast<RuleMask>(i));
+            c.reviewedSelections[i] = ValidBuilderSelection(static_cast<RuleMask>(i));
         // Structurally compatible does not imply reviewed in real releases.
         c.reviewedSelections[Bit(SETTING_HARDCORE)|Bit(SETTING_SLOW_XP_GAIN)]=false;
     }
@@ -45,7 +45,7 @@ int main(int argc, char** argv)
         for (std::size_t i=0;i<c.permittedPrices.size();++i)
             c.permittedPrices[i] = RateBit(4) | RateBit(CostOfLiving::ApprovedPreset.quarters[i]);
         for (std::size_t i=0;i<c.reviewedSelections.size();++i)
-            c.reviewedSelections[i] = ValidSelection(static_cast<RuleMask>(i));
+            c.reviewedSelections[i] = ValidBuilderSelection(static_cast<RuleMask>(i));
         c.reviewedSelections[Bit(SETTING_HARDCORE)|Bit(SETTING_SLOW_XP_GAIN)]=false;
         auto emit = [&](Selection const& s)
         {
