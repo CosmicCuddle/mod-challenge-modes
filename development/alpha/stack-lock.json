@@ -1,0 +1,115 @@
+{
+  "status": "preparation-only-not-approved-for-installation",
+  "source": {
+    "repository": "CosmicCuddle/mod-challenge-modes",
+    "baseline": "4e5b306347adacd66c98986c39be1d42713fca37"
+  },
+  "dependencies": [
+    {
+      "path": "core",
+      "repository": "CosmicCuddle/azerothcore-wotlk",
+      "commit": "bffb3f51adbaf73db2546c6d432cbcd8651998e4"
+    },
+    {
+      "path": "core/modules/mod-playerbots",
+      "repository": "CosmicCuddle/mod-playerbots",
+      "commit": "346243e842e1d32147af2050cfd624ea7c0bfdc6"
+    },
+    {
+      "path": "core/modules/mod-individual-progression",
+      "repository": "CosmicCuddle/mod-individual-progression",
+      "commit": "b7403970e618c8e1807e3b2dd54fcf8c6a88ed5a"
+    },
+    {
+      "path": "core/modules/mod-dynamic-xp",
+      "repository": "azerothcore/mod-dynamic-xp",
+      "commit": "06d5d370aa7d8d8644ed241f03a986e28195c2f4"
+    },
+    {
+      "path": "core/modules/mod-individual-xp",
+      "repository": "azerothcore/mod-individual-xp",
+      "commit": "503471f766bc4f21dca0aa05e6a9d3d40718a780"
+    },
+    {
+      "path": "core/modules/mod-autobalance",
+      "repository": "azerothcore/mod-autobalance",
+      "commit": "73d4ad3c379fbfc35c63b5b9b44fba1f7d9e213d"
+    },
+    {
+      "path": "core/modules/mod-multibot-bridge",
+      "repository": "Wishmaster117/mod-multibot-bridge",
+      "commit": "9f0e8ba767c65f7959a615f70e61ec0980266780"
+    },
+    {
+      "path": "core/modules/mod-character-services",
+      "repository": "CosmicCuddle/mod-character-services",
+      "commit": "f43bc2c98aa7a291b673158fd578be304607b5e1"
+    }
+  ],
+  "ordered_patches": [
+    {
+      "target": "core/modules/mod-multibot-bridge",
+      "path": "development/stage-02/multibot-bridge-maintenance.patch",
+      "git_blob": "78f4bcaf0ccf3cea1d21b2abb1586c694dfdf9fe"
+    },
+    {
+      "target": "core/modules/mod-playerbots",
+      "path": "development/stage-03/playerbots-pricing.patch",
+      "git_blob": "d27487f48d923f7914c8cb801ab8737a6dc1cf00"
+    },
+    {
+      "target": "core/modules/mod-multibot-bridge",
+      "path": "development/stage-03/multibot-bridge-pricing.patch",
+      "git_blob": "3a1a6bb5ceeabd0f08c89a5c153ea1d93c408690"
+    },
+    {
+      "target": "core",
+      "path": "development/stage-04/earned-xp-observation.patch",
+      "git_blob": "6157686b64f973045eb4b3a5b4369ac132cdad24"
+    },
+    {
+      "target": "core",
+      "path": "development/stage-04/durability-observation.patch",
+      "git_blob": "c327bf1def9534015666c3d9f40e4578488f489a"
+    },
+    {
+      "target": "core",
+      "path": "development/stage-04/reputation-observation.patch",
+      "git_blob": "c8d07d0448ab22c6ed3c5b4c73ad497ce08e096f"
+    },
+    {
+      "target": "core/modules/mod-individual-xp",
+      "path": "development/stage-02/individual-xp-string-locale.patch",
+      "git_blob": "b2051797ea548f126aaf4d0102730340ea32f470"
+    }
+  ],
+  "schemas": [
+    "development/stage-02/character_schema.sql",
+    "development/stage-03/character_pricing_schema.sql",
+    "development/stage-04/character_recovery_schema.sql",
+    "development/stage-04/character_milestone_schema.sql"
+  ],
+  "fixture": {
+    "world_data_sha256": "a3d4df635ae6c2c8f08052c32a79e0f806955150ad36b014a823dd08a32a4610",
+    "world_data_url": "https://github.com/wowgaming/client-data/releases/download/v20.0/Data.zip",
+    "max_player_level": 60,
+    "bind_ip": "127.0.0.1",
+    "startup_enrollment": false,
+    "compile_definitions": [
+      "NAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1",
+      "NAXX_CHALLENGE_RECOVERY_PREVIEW=1",
+      "NAXX_CHALLENGE_LEVEL_OBSERVATION=1"
+    ],
+    "test_fixture_define_prohibited": true
+  },
+  "private_dbc": {
+    "status": "retain privately, not installed or used by initial stock-data smoke",
+    "combined_sha256": "a80fd37770db6eb89c5648049bf819fe28b0bf4a8777a6d1001ac014a2a2c7e2"
+  },
+  "excluded": {
+    "stage5": "768b2eb89aecbf0c3d7d6beaeff95dec01851548",
+    "stage6": "not authorized",
+    "shared_writer": "issue 91 blocked"
+  },
+  "notes": "Historical verified CI recipe pins, NOT confirmed installed stack or latest CSA compatibility. No activation or live commands."
+}
