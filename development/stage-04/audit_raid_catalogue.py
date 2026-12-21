@@ -12,7 +12,15 @@ MAX_BYTES = 16 * 1024 * 1024
 FIELDS = 23
 MAPS = {"molten-core": 409, "blackwing-lair": 469, "zulgurub": 309,
         "ruins-of-ahnqiraj": 509, "temple-of-ahnqiraj": 531,
-        "onyxia-wotlk": 249, "naxxramas-wotlk": 533}
+        "onyxia-wotlk": 249, "naxxramas-wotlk": 533,
+        "karazhan": 532, "hyjal": 534, "magtheridons-lair": 544,
+        "serpentshrine-cavern": 548, "tempest-keep-eye": 550,
+        "black-temple": 564, "gruuls-lair": 565, "zulaman": 568,
+        "sunwell-plateau": 580}
+TBC = {"karazhan": 11, "hyjal": 5, "magtheridons-lair": 1,
+       "serpentshrine-cavern": 6, "tempest-keep-eye": 4,
+       "black-temple": 9, "gruuls-lair": 2, "zulaman": 6,
+       "sunwell-plateau": 6}
 LATER = {"onyxia-wotlk": 1, "naxxramas-wotlk": 15}
 # IP pinned source uses the 10-man heroic difficulty slot for restored 40-player raids.
 # This is a source hypothesis to inspect, NOT installed mapping evidence.
@@ -109,6 +117,11 @@ def audit(dbc, overlay, credits, candidates):
     scopes.update((MAPS[raid], difficulty) for raid in LATER for difficulty in (0, 1)
                   if any(c[0] == raid for c in candidates.values()))
     scopes.update((mapid, RESTORED_DIFFICULTY) for mapid, _ in RESTORED.values())
+    # Inspect every observed TBC difficulty scope, even if every expected
+    # source ID is absent. Do not assume a difficulty from raid size.
+    tbc_maps = {MAPS[raid] for raid in TBC if any(c[0] == raid for c in candidates.values())}
+    scopes.update((mapid, difficulty) for mapid, difficulty, _ in effective.values()
+                  if mapid in tbc_maps)
     for eid, (raid, script, kind, credit, _) in sorted(candidates.items()):
         mapping = effective.get(eid)
         actual = credits.get(eid)
@@ -159,6 +172,19 @@ def audit(dbc, overlay, credits, candidates):
                                        missing_script_indices=sorted(set(range(expected_count)) - set(indices)),
                                        duplicate_script_indices=sorted({i for i in indices if indices.count(i) > 1}),
                                        status="source coverage only"))
+    tbc_coverage = []
+    for raid, expected_count in TBC.items():
+        if not any(c[0] == raid for c in candidates.values()):
+            continue
+        difficulties = sorted({d for m, d in scopes if m == MAPS[raid]})
+        for difficulty in difficulties or [None]:
+            indices = [m["script_index"] for m in matches
+                       if m["raid"] == raid and m["mapping"][:2] == (MAPS[raid], difficulty)]
+            tbc_coverage.append(dict(raid=raid, difficulty=difficulty,
+                                     matched_script_indices=sorted(indices),
+                                     missing_script_indices=sorted(set(range(expected_count)) - set(indices)),
+                                     duplicate_script_indices=sorted({i for i in indices if indices.count(i) > 1}),
+                                     status="source coverage only"))
     for raid, (mapid, boss) in RESTORED.items():
         rows = [dict(id=eid, mapping=effective.get(eid), credit=credit)
                 for eid, credit in sorted(credits.items()) if credit == (0, boss)]
@@ -175,7 +201,7 @@ def audit(dbc, overlay, credits, candidates):
                              invalid_scope_bits=[row for row in scoped if row["mapping"][2] >= 32],
                              status="unverified restored variant; no complete roster approved"))
     return dict(status="review-only", matches=matches, issues=issues, extra=extra,
-                conflicts=conflicts, restored=restored, later_coverage=later_coverage,
+                conflicts=conflicts, restored=restored, later_coverage=later_coverage, tbc_coverage=tbc_coverage,
                 unresolved_credit_ids=sorted(set(credits) - set(effective)),
                 note="No approved catalogue, participation or grant authority. "
                      "Loader and complete roster review required.")
