@@ -14,7 +14,7 @@ int main()
     c.installed = c.enabled = c.approved = c.published = KnownRulesMask();
     c.permittedPrices.fill(AllowedRateBits);
     for (std::size_t i = 0; i < c.reviewedSelections.size(); ++i)
-        c.reviewedSelections[i] = ValidSelection(static_cast<RuleMask>(i));
+        c.reviewedSelections[i] = ValidBuilderSelection(static_cast<RuleMask>(i));
     assert(ValidCatalogue(c));
     auto hc = Bit(SETTING_HARDCORE), slow = Bit(SETTING_SLOW_XP_GAIN);
     auto cost = Bit(SETTING_COST_OF_LIVING);
@@ -62,7 +62,7 @@ int main()
         "NXC1:42:cost-of-living:04,4,4,4,4,4,4","NXC1:42:cost-of-living:4,4,4,4,4,4,256",
         "NXC1:42:cost-of-living:4.0,4,4,4,4,4,4","NXC1:42:hardcore:-\n"})
         fail(text, DecodeStatus::Malformed);
-    for (auto text : {"NXC1:41:hardcore:-","NXC1:43:hardcore:-","NXC1:42:hardcore,semi-hardcore:-",
+    for (auto text : {"NXC1:41:hardcore:-","NXC1:43:hardcore:-","NXC1:42:hardcore,semi-hardcore:-","NXC1:42:hardcore,iron-man:-","NXC1:42:semi-hardcore,iron-man:-","NXC1:42:item-quality,iron-man:-","NXC1:42:self-crafted,iron-man:-",
         "NXC1:42:cost-of-living:-","NXC1:42:hardcore:4,4,4,4,4,4,4",
         "NXC1:42:cost-of-living:3,4,4,4,4,4,4","NXC1:42:cost-of-living:21,4,4,4,4,4,4"})
         fail(text, DecodeStatus::Rejected);
