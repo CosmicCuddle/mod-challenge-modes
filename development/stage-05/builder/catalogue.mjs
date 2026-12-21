@@ -11,13 +11,19 @@ const PRICE_CATEGORY_IDS = ["riding","mount","class-training","profession-traini
 const dense = a => Array.isArray(a) && Array.from({length:a.length},(_,i)=>Object.hasOwn(a,i)).every(Boolean);
 const DIFFICULTY_REVISION = 2;
 const SCORED_RULE_IDS = new Set(["hardcore","semi-hardcore","self-crafted","item-quality","slow-xp","very-slow-xp","quest-xp-only","iron-man","cost-of-living"]);
+// Exact reviewed new-selection conflict pairs; native exporter is authoritative.
+const CONFLICT_PAIRS=[
+  ["hardcore","semi-hardcore"],["slow-xp","very-slow-xp"],
+  ["iron-man","hardcore"],["iron-man","semi-hardcore"],
+  ["iron-man","self-crafted"],["iron-man","item-quality"]
+];
 const MAX_RULES = 9;
 const MAX_COMBINATIONS = 215;
 
 export function loadManifest(raw) {
   const reject = () => { throw new Error("Invalid development catalogue"); };
   if (!exactKeys(raw,["schemaVersion","status","catalogueVersion","codeFormat","maxCodeLength","difficultyRevision","rules","reviewedSelections","pricing","presets"]) ||
-      raw.schemaVersion !== 3 || raw.difficultyRevision !== DIFFICULTY_REVISION || raw.status !== "development-only" ||
+      raw.schemaVersion !== 4 || raw.difficultyRevision !== DIFFICULTY_REVISION || raw.status !== "development-only" ||
       !uint32(raw.catalogueVersion) || raw.codeFormat !== "NXC1" ||
       raw.maxCodeLength !== 192 || !Array.isArray(raw.rules) || raw.rules.length > MAX_RULES || !dense(raw.rules) ||
       !Array.isArray(raw.reviewedSelections) || raw.reviewedSelections.length > MAX_COMBINATIONS || !dense(raw.reviewedSelections)) reject();
@@ -32,9 +38,10 @@ export function loadManifest(raw) {
   });
   const positions = new Map(rules.map((r,i)=>[r.id,i]));
   if (positions.size !== rules.length) reject();
-  for (const r of rules)
-    for (const id of r.conflicts)
-      if (!positions.has(id) || !rules[positions.get(id)].conflicts.includes(r.id)) reject();
+  for (const r of rules) {
+    const expected=CONFLICT_PAIRS.flatMap(pair=>pair.includes(r.id)?pair.filter(id=>id!==r.id&&positions.has(id)):[]);
+    if(r.conflicts.length!==expected.length||expected.some(id=>!r.conflicts.includes(id)))reject();
+  }
 
   const reviewed = new Set();
   const normalize = ids => {
