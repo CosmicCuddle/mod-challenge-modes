@@ -56,10 +56,21 @@ def number(text):
 
 def tsv(data, columns):
     lines = data.decode("utf-8-sig").splitlines()
-    if not lines or lines[0].split("\t") != list(columns):
+    # Accept plain TSV and the owner's database export with each field
+    # enclosed in quotes. Refuse mixed/malformed quoting rather than repair it.
+    def fields_of(line):
+        fields = line.split("\t")
+        if all('"' not in field for field in fields):
+            return fields
+        if all(len(field) >= 2 and field[0] == field[-1] == '"'
+               and '"' not in field[1:-1] for field in fields):
+            return [field[1:-1] for field in fields]
+        raise ValueError("malformed TSV quoting")
+
+    if not lines or fields_of(lines[0]) != list(columns):
         raise ValueError("unexpected TSV columns")
     for line in lines[1:]:
-        fields = line.split("\t")
+        fields = fields_of(line)
         if len(fields) != len(columns):
             raise ValueError("malformed TSV record")
         yield fields
