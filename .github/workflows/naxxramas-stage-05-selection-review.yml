@@ -9,6 +9,7 @@ on:
       - 'src/ChallengeBuilderDifficultyDraft.h'
       - 'tests/challenge_builder_difficulty_draft_test.cpp'
       - 'src/ChallengeBuilderManifest.h'
+      - 'src/ChallengeBuilderPresets.h'
       - 'tests/challenge_builder_manifest_fixture.cpp'
       - 'tests/challenge_builder_manifest_test.mjs'
       - 'development/stage-05/builder/catalogue.mjs'
