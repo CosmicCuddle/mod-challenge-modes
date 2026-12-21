@@ -197,3 +197,30 @@ Special cases verified from pinned source:
 - Zul'Aman timed run, optional rewards/chests and scripted events are distinct from the six source boss indices. No new timed reward policy.
 
 Offline audit extends MAPS and TBC coverage. Reviews all observed effective scopes for each included TBC map even when every expected source ID is absent; reports unexpected credit rows and duplicates, missing script indices per observed difficulty (null difficulty when no mapping exists), no guessing normal/heroic. It remains review-only. Source entries now total 125 across 16 base raid identities (75 + 50); 0 approved runtime entries. Exact installed DBC/SQL, loaded script state, custom IP changes, required/optional decisions, personal participation, reward values and assets remain open. No runtime changes or new ID allocation. Next remaining WotLK raid source roster and actual asset evidence.
+
+
+## Batch 05 — Remaining Wrath source roster (21 December 2026)
+
+Pinned core bffb3f51adbaf73db2546c6d432cbcd8651998e4. Base instance_encounters.sql joined to named instance_template.sql scripts and encounter indices from headers under src/server/scripts/Northrend. All 98 additional source rows preserved with exact credit type/entry and lastEncounterDungeon. These are not the effective loaded roster or approved requirements.
+
+| Raid | Map | Base SQL IDs | Source states | Rows |
+| --- | ---: | --- | ---: | ---: |
+| Eye of Eternity | 616 | 734–735 | 1 | 2 |
+| Obsidian Sanctum | 615 | 736–743 | 4 | 8 |
+| Ulduar | 603 | 744–771 | 14 | 28 |
+| Trial of the Crusader | 649 | 629–648 | 5 | 20 |
+| Vault of Archavon | 624 | 772–777,885–886 | 4 | 8 |
+| Icecrown Citadel | 631 | 845–868 | 12 | 24 |
+| Ruby Sanctum | 724 | 887–894 | 4 | 8 |
+
+Headers: Nexus/EyeOfEternity/eye_of_eternity.h; ChamberOfAspects/ObsidianSanctum/obsidian_sanctum.h; Ulduar/Ulduar/ulduar.h; CrusadersColiseum/TrialOfTheCrusader/trial_of_the_crusader.h; VaultOfArchavon/vault_of_archavon.h; IcecrownCitadel/icecrown_citadel.h; ChamberOfAspects/RubySanctum/ruby_sanctum.h.
+
+Important exceptions:
+- Obsidian Sanctum script order is Sartharion=0, Tenebron=1, Vesperon=2, Shadron=3; SQL row order differs. Drakes alive for hard-mode victory versus separately defeated drakes needs an explicit required/optional policy. No decision made.
+- Trial's four difficulties share five source states; Northrend Beasts final Icehowl credit and Faction Champions spell 68184 are aggregate events. Faction champion boss_faction_champions.cpp L125 excludes pets from its DONE notifications; that notification alone is not whole encounter completion. Verify accepted final event, all members and variants.
+- Ulduar uses spell credits for Assembly (65195), Hodir (64899), Thorim (64985), Freya (65074), Algalon (65184). Hodir source boss_hodir.cpp L350–351 explicitly sets DONE then casts credit rather than requiring a lethal hit. Verify other spell paths and hard-mode behavior; do not assume all optional bosses required.
+- ICC base rows map 12 source indices, not 15: Sister Svalna index9 and gauntlet/trash 13/14 are outside the base SQL roster. Gunship credit 72959 and Valithria credit 72706 are spells. boss_valithria_dreamwalker.cpp L325–342 emits credit on healing to full, before later scripted despawn/loot sequence. No damage-only participation metric. Verify accepted completion, not a cast or proximity alone.
+- Ruby Sanctum source indices 0,1,2,6; Halion introduction states 3–5 are not source boss credit rows. boss_halion.cpp L633–643 marks introductory states DONE; no award for those. Physical and twilight Halion deaths require one reviewed encounter identity; no double grant.
+- Exact Map.cpp L2979–2983 redirects heroic ICC (631) and Ruby Sanctum (724) encounter lookup to corresponding normal 10/25 difficulty lists, without changing difficulty_fixed. ObjectMgr.h L953+ itself looks up exact map/difficulty. Offline parser intentionally does not pretend to emulate this native runtime behavior: observed-scope coverage is raw mapping only, missing heroic rows do not prove absent heroic encounter credit. Future effective catalogue must verify exact loaded list and native fallback with actual runtime difficulty/lockout retained, including any IP changes; never reuse a normal lockout as heroic completion evidence.
+
+Offline audit now reports WOTLK per-observed-scope source index coverage, explicitly sparse ICC/Ruby indices, missing scope (null), unexpected credits, and no inferred difficulty fallback. It refuses credit-type mismatches. All 23 base raid names have source rosters (223 source records including difficulty variants; 130 Wrath rows across 9 names). Restored Vanilla Onyxia/Naxxramas, custom installed overlays, final native completion paths, actual personal participation and required/optional policy remain unresolved. Zero runtime-approved entries. World DB/DBC evidence #93 and shared writer #91 remain mandatory. No new IDs, rewards, runtime modifications, publication or production.
