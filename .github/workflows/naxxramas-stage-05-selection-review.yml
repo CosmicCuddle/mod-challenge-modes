@@ -13,6 +13,8 @@ on:
       - 'tests/challenge_builder_manifest_fixture.cpp'
       - 'tests/challenge_builder_manifest_test.mjs'
       - 'development/stage-05/builder/catalogue.mjs'
+      - 'development/stage-05/builder/admin-draft.mjs'
+      - 'tests/challenge_builder_admin_draft_test.mjs'
       - 'src/ChallengeBuilderSelectionCode.h'
       - 'tests/challenge_builder_selection_code_test.cpp'
       - 'tests/challenge_builder_catalogue_test.cpp'
@@ -57,6 +59,9 @@ jobs:
           /tmp/challenge_builder_manifest_fixture empty > /tmp/challenge-manifest-empty.json
           /tmp/challenge_builder_manifest_fixture vectors > /tmp/challenge-code-vectors.jsonl
           node tests/challenge_builder_manifest_test.mjs /tmp/challenge-manifest-synthetic.json /tmp/challenge-manifest-restricted.json /tmp/challenge-manifest-empty.json /tmp/challenge-code-vectors.jsonl
+      - name: Verify local administrator draft model
+        run: |
+          node tests/challenge_builder_admin_draft_test.mjs /tmp/challenge-manifest-synthetic.json /tmp/challenge-manifest-restricted.json /tmp/challenge-manifest-empty.json
       - name: Verify provisional difficulty calibration
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_difficulty_draft_test.cpp -o /tmp/challenge_builder_difficulty_draft
