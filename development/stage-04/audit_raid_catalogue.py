@@ -140,6 +140,41 @@ def source_policy(candidates):
             for eid, (raid, script, _, _, _) in sorted(candidates.items())]
 
 
+# Owner-supplied numeric snapshot, 21 December 2026. NOT a source-script
+# order or live approved catalogue. Retain exact map/difficulty/bit and
+# credit identity separately from the standard source roster.
+RESTORED_SNAPSHOT = {
+    "onyxia-vanilla": {895: ((249, 2, 0), (0, 301000))},
+    "naxxramas-vanilla": {
+        1001 + bit: ((533, 2, bit), (1 if bit == 8 else 0, entry))
+        for bit, entry in enumerate((351009, 351007, 351006, 351008, 351005,
+            351020, 351036, 351035, 59450, 351028, 351003, 351004, 351000,
+            351018, 351019))
+    },
+}
+
+
+def inspect_restored_snapshot(effective, credits):
+    result = []
+    for raid, expected in RESTORED_SNAPSHOT.items():
+        scope = (RESTORED[raid][0], RESTORED_DIFFICULTY)
+        observed = {eid for eid, mapping in effective.items() if mapping[:2] == scope}
+        changed = []
+        for eid, (mapping, credit) in sorted(expected.items()):
+            if effective.get(eid) != mapping or credits.get(eid) != credit:
+                changed.append(dict(id=eid, expected_mapping=mapping,
+                                    actual_mapping=effective.get(eid),
+                                    expected_credit=credit, actual_credit=credits.get(eid)))
+        extra_ids = sorted(observed - set(expected))
+        result.append(dict(raid=raid, expected_count=len(expected),
+                           matching_count=len(expected)-len(changed),
+                           missing_scope_ids=sorted(set(expected)-observed),
+                           extra_scope_ids=extra_ids, changed=changed,
+                           status="matches supplied numeric snapshot" if not changed and not extra_ids
+                           else "review required"))
+    return result
+
+
 def audit(dbc, overlay, credits, candidates):
     # Pinned DBCDatabaseLoader uses SQL row replacement by ID.
     # This models numeric mapping, NOT loader validation, spell/creature
@@ -253,7 +288,8 @@ def audit(dbc, overlay, credits, candidates):
                              status="unverified restored variant; no complete roster approved"))
     return dict(status="review-only", owner_policy_source_classification=source_policy(candidates),
                 matches=matches, issues=issues, extra=extra,
-                conflicts=conflicts, restored=restored, later_coverage=later_coverage, tbc_coverage=tbc_coverage, wotlk_coverage=wotlk_coverage,
+                conflicts=conflicts, restored=restored,
+                restored_numeric_snapshot=inspect_restored_snapshot(effective, credits), later_coverage=later_coverage, tbc_coverage=tbc_coverage, wotlk_coverage=wotlk_coverage,
                 unresolved_credit_ids=sorted(set(credits) - set(effective)),
                 note="No approved catalogue, participation or grant authority. "
                      "Loader and complete roster review required.")
