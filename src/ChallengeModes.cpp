@@ -27,6 +27,8 @@
 #include "Trainer.h"
 #include "ItemTemplate.h"
 #include <limits>
+#include <algorithm>
+#include "DBCStructure.h"
 
 // Playerbots is optional for the module, but the Naxxramas integration
 // must reject random-account enrollment even with a real client socket.
@@ -1580,6 +1582,46 @@ public:
 
     void OnStartup() override
     {
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+        // Read-only inspection after the native spell stores and script bindings
+        // have loaded. Explicit opt-in; not a grant, authorization or startup gate.
+        if (sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentTarnishedSoulDiagnostic", false))
+        {
+            constexpr uint32 id = 90070;
+            auto const* spell = sSpellMgr->GetSpellInfo(id);
+            if (!spell)
+                LOG_INFO("mod-challenge-modes", "Isolated Tarnished Soul SpellInfo: candidate 90070 missing (not granted)");
+            else
+            {
+                bool const shape = NaxxChallenge::HardcoreRecovery::HasExpectedMarkShape(id);
+                bool const exactFlags = spell->Attributes == 0x84000000u &&
+                    spell->AttributesEx3 == 0x00100000u && !spell->AttributesEx &&
+                    !spell->AttributesEx2 && !spell->AttributesEx4 &&
+                    !spell->AttributesEx5 && !spell->AttributesEx6 && !spell->AttributesEx7;
+                bool const dependencies = spell->CastTimeEntry && spell->CastTimeEntry->ID == 1 &&
+                    spell->CastTimeEntry->CastTime == 0 &&
+                    spell->RangeEntry && spell->RangeEntry->ID == 1 && !spell->RangeEntry->Flags &&
+                    spell->RangeEntry->RangeMin[0] == 0.0f && spell->RangeEntry->RangeMin[1] == 0.0f &&
+                    spell->RangeEntry->RangeMax[0] == 0.0f && spell->RangeEntry->RangeMax[1] == 0.0f &&
+                    spell->DurationEntry && spell->DurationEntry->ID == 21 &&
+                    spell->SpellIconID == 3139 && !spell->ActiveIconID;
+                bool const costAndVisual = spell->StackAmount == 1 &&
+                    !spell->RecoveryTime && !spell->CategoryRecoveryTime &&
+                    !spell->StartRecoveryCategory && !spell->StartRecoveryTime &&
+                    spell->EquippedItemClass == -1 && spell->SchoolMask == 1 &&
+                    !spell->SpellVisual[0] && !spell->SpellVisual[1] &&
+                    std::all_of(spell->Reagent.begin(), spell->Reagent.end(), [](auto v) { return v == 0; }) &&
+                    std::all_of(spell->ReagentCount.begin(), spell->ReagentCount.end(), [](auto v) { return v == 0; }) &&
+                    std::all_of(spell->Totem.begin(), spell->Totem.end(), [](auto v) { return v == 0; }) &&
+                    std::all_of(spell->TotemCategory.begin(), spell->TotemCategory.end(), [](auto v) { return v == 0; });
+                auto const scripts = sObjectMgr->GetSpellScriptsBounds(id);
+                bool const noScripts = scripts.first == scripts.second;
+                LOG_INFO("mod-challenge-modes",
+                    "Isolated Tarnished Soul SpellInfo: shape={} exactFlags={} dependencies={} costAndVisual={} noScripts={} (read-only, not granted)",
+                    shape, exactFlags, dependencies, costAndVisual, noScripts);
+            }
+        }
+#endif
         // Inspect even with challenge enrollment disabled; existing runs
         // must never fall back to mutable legacy settings after restart.
         auto result = CharacterDatabase.Query(
