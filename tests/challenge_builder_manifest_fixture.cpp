@@ -87,5 +87,29 @@ int main(int argc, char** argv)
             }
         return std::cout ? 0 : 1;
     }
+    if (mode == "synthetic")
+    {
+        auto cost=Bit(SETTING_COST_OF_LIVING);
+        std::array<Presets::Preset,4> presets{{
+            {"frugal-adventurer","Frugal Adventurer",1,{42,cost|Bit(SETTING_SLOW_XP_GAIN),CostOfLiving::ApprovedPreset.quarters}},
+            {"iron-economy","Iron Economy",1,{42,cost|Bit(SETTING_HARDCORE),CostOfLiving::ApprovedPreset.quarters}},
+            {"long-road","Long Road",1,{42,cost|Bit(SETTING_QUEST_XP_ONLY),CostOfLiving::ApprovedPreset.quarters}},
+            {"crafted-survival","Crafted Survival",1,{42,Bit(SETTING_SELF_CRAFTED)|Bit(SETTING_HARDCORE),{}}}
+        }};
+        assert(Presets::Valid(presets,c));
+        auto bad=presets; bad[0].selection.catalogueVersion=41;
+        assert(!Presets::Valid(bad,c));
+        bad=presets; bad[0].id=bad[1].id; assert(!Presets::Valid(bad,c));
+        bad=presets; bad[0].name=bad[1].name; assert(!Presets::Valid(bad,c));
+        bad=presets; bad[0].revision=0; assert(!Presets::Valid(bad,c));
+        bad=presets; bad[0].id="Bad Id"; assert(!Presets::Valid(bad,c));
+        bad=presets; bad[0].name=" "; assert(!Presets::Valid(bad,c));
+        bad=presets; bad[0].selection.selected=Bit(SETTING_HARDCORE)|Bit(SETTING_SLOW_XP_GAIN);
+        bad[0].selection.pricing.reset(); assert(!Presets::Valid(bad,c));
+        bad=presets; (*bad[0].selection.pricing)[0]=20; assert(!Presets::Valid(bad,c));
+        std::ostringstream refused; assert(!Manifest::ExportDevelopment(refused,c,bad));
+        assert(refused.str().empty());
+        return Manifest::ExportDevelopment(std::cout,c,presets) ? 0 : 1;
+    }
     return Manifest::ExportDevelopment(std::cout,c) ? 0 : 1;
 }
