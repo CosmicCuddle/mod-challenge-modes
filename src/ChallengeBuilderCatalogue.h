@@ -17,6 +17,24 @@ constexpr std::uint32_t RateBit(std::uint32_t quarters)
         ? 1u << (quarters - CostOfLiving::MinQuarters) : 0;
 }
 
+// Owner-approved Stage 2 overlap exclusions for NEW builder selections.
+// Preserve the legacy registry and persisted snapshot validator unchanged.
+constexpr RuleMask SelectionConflicts(Rule const& rule)
+{
+    constexpr auto iron = Bit(SETTING_IRON_MAN);
+    constexpr auto overlap = Bit(SETTING_HARDCORE) | Bit(SETTING_SEMI_HARDCORE) |
+        Bit(SETTING_SELF_CRAFTED) | Bit(SETTING_ITEM_QUALITY_LEVEL);
+    return rule.conflicts | (rule.slot == SETTING_IRON_MAN ? overlap :
+        ((Bit(rule.slot) & overlap) ? iron : 0));
+}
+constexpr bool ValidBuilderSelection(RuleMask mask)
+{
+    if (!ValidSelection(mask)) return false;
+    for (auto const& rule : Rules)
+        if ((mask & Bit(rule.slot)) && (mask & SelectionConflicts(rule))) return false;
+    return true;
+}
+
 struct Catalogue
 {
     std::uint32_t version = 0;
@@ -39,7 +57,7 @@ constexpr bool ValidCatalogue(Catalogue const& c)
             return false;
     for (std::size_t i = 0; i < c.reviewedSelections.size(); ++i)
         if (c.reviewedSelections[i] &&
-            (!ValidSelection(static_cast<RuleMask>(i)) || (i & ~c.published)))
+            (!ValidBuilderSelection(static_cast<RuleMask>(i)) || (i & ~c.published)))
             return false;
     return true;
 }
@@ -64,7 +82,7 @@ constexpr Status Inspect(Selection const& s, Catalogue const& c)
         return Status::InvalidCatalogue;
     if (s.catalogueVersion != c.version)
         return Status::StaleVersion;
-    if (!ValidSelection(s.selected))
+    if (!ValidBuilderSelection(s.selected))
         return Status::InvalidSelection;
     if (s.selected & ~c.published)
         return Status::Unpublished;
