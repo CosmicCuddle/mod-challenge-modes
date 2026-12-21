@@ -5,6 +5,7 @@ on:
       - naxxramas/stage-05-public-builder
     paths:
       - 'development/stage-05/builder/**'
+      - 'development/stage-05/package-player-preview.py'
       - 'src/ChallengeBuilder*.h'
       - 'src/ChallengeRuleRegistry.h'
       - 'src/ChallengeCostOfLivingPolicy.h'
@@ -22,6 +23,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify isolated player preview package
+        run: |
+          python3 development/stage-05/package-player-preview.py /tmp/player-preview.zip
+          python3 development/stage-05/package-player-preview.py /tmp/player-preview-repeat.zip
+          cmp /tmp/player-preview.zip /tmp/player-preview-repeat.zip
+          if python3 development/stage-05/package-player-preview.py /tmp/player-preview.zip; then
+            echo "Existing archive unexpectedly replaced"; exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          expected = ("index.html", "builder.css", "builder.mjs", "catalogue.mjs")
+          source = Path("development/stage-05/builder")
+          with ZipFile("/tmp/player-preview.zip") as archive:
+              assert tuple(archive.namelist()) == expected
+              assert archive.testzip() is None
+              for name in expected:
+                  assert archive.read(name) == (source / name).read_bytes()
+          print("PASS: deterministic player preview, four exact assets, no administrator files or catalogue, overwrite refusal")
+          PY
       - name: Generate disposable native manifest fixtures
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_manifest_fixture.cpp -o /tmp/challenge_builder_manifest
