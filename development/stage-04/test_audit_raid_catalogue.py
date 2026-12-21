@@ -121,9 +121,37 @@ class AuditTests(unittest.TestCase):
         self.assertEqual([x["difficulty"] for x in r["tbc_coverage"]], [0, 1])
         self.assertEqual(r["status"], "review-only")
 
+    def test_wotlk_sparse_indices_and_no_difficulty_fallback_inference(self):
+        candidates = {847: ("icecrown-citadel", 2, 1, 72959, 0),
+                      854: ("icecrown-citadel", 10, 1, 72706, 0),
+                      887: ("ruby-sanctum", 6, 0, 39863, 293)}
+        r = audit({847: (631, 0, 2), 854: (631, 0, 9),
+                   990: (631, 2, 0), 887: (724, 1, 3)}, {},
+                  {847: (1, 72959), 854: (1, 72706),
+                   990: (0, 36612), 887: (0, 39863)}, candidates)
+        coverage = {(x["raid"], x["difficulty"]): x for x in r["wotlk_coverage"]}
+        icc = coverage[("icecrown-citadel", 0)]
+        self.assertEqual(icc["matched_script_indices"], [2, 10])
+        self.assertNotIn(9, icc["missing_script_indices"])
+        self.assertNotIn(13, icc["missing_script_indices"])
+        self.assertEqual(coverage[("icecrown-citadel", 2)]["matched_script_indices"], [])
+        self.assertEqual(coverage[("ruby-sanctum", 1)]["missing_script_indices"], [0, 1, 2])
+        self.assertEqual([x["id"] for x in r["extra"]], [990])
+        self.assertEqual(r["status"], "review-only")
+
+    def test_wotlk_scripted_credit_type_and_missing_scope(self):
+        candidates = {637: ("trial-of-the-crusader", 2, 1, 68184, 0),
+                      748: ("ulduar", 4, 1, 65195, 0)}
+        r = audit({637: (649, 3, 2)}, {}, {637: (0, 68184)}, candidates)
+        self.assertFalse(r["matches"])
+        self.assertEqual(len(r["issues"]), 2)
+        coverage = {x["raid"]: x for x in r["wotlk_coverage"]}
+        self.assertEqual(coverage["ulduar"]["difficulty"], None)
+        self.assertEqual(coverage["ulduar"]["missing_script_indices"], list(range(14)))
+
     def test_pinned_source_candidates(self):
         records = parse_candidates((ROOT / "raid-catalogue-source-candidates.tsv").read_bytes())
-        self.assertEqual(len(records), 125)
+        self.assertEqual(len(records), 223)
         self.assertEqual(records[671], ("molten-core", 8, 0, 12018, 0))
         self.assertEqual(records[788], ("zulgurub", 9, 0, 15083, 0))
         self.assertEqual(records[710], ("temple-of-ahnqiraj", 1, 0, 15544, 0))
@@ -134,6 +162,11 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(records[660], ("karazhan", 8, 0, 22520, 0))
         self.assertEqual(records[608], ("black-temple", 7, 0, 23426, 0))
         self.assertEqual(records[728], ("sunwell-plateau", 4, 0, 25840, 0))
+        self.assertEqual(records[637], ("trial-of-the-crusader", 2, 1, 68184, 0))
+        self.assertEqual(records[738], ("obsidian-sanctum", 3, 0, 30451, 0))
+        self.assertEqual(records[751], ("ulduar", 7, 1, 64899, 0))
+        self.assertEqual(records[854], ("icecrown-citadel", 10, 1, 72706, 0))
+        self.assertEqual(records[887], ("ruby-sanctum", 6, 0, 39863, 293))
 
 
 if __name__ == "__main__":
