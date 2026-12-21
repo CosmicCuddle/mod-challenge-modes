@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {chromium} from "playwright";
 
 const [url,synthetic,restricted,empty]=process.argv.slice(2);
@@ -45,10 +46,11 @@ try{
   await page.getByRole("button",{name:"Load preset"}).click();
   await expectCode("NXC1:42:slow-xp,cost-of-living:10,10,12,8,6,8,8");
   assert.equal(await page.locator("#rule-slow-xp").isChecked(),true);
-  assert.equal(await page.locator("#price-riding").inputValue(),"10");
+  assert.equal(await page.locator("#price-riding").inputValue(),"1");
+  assert.match(await page.locator("#price-riding-value").innerText(),/2.50×/);
   assert.match(await page.locator("#preset-status").innerText(),/Exact development preset/);
   assert.match(await page.locator("#difficulty-summary").innerText(),/Tough \(5 points\)/);
-  await page.locator("#price-riding").selectOption("4");
+  await page.locator("#price-riding").press("Home");
   assert.match(await page.locator("#preset-status").innerText(),/Load to replace/);
   await page.getByRole("button",{name:"Load preset"}).click();
   await expectCode("NXC1:42:slow-xp,cost-of-living:10,10,12,8,6,8,8");
@@ -74,17 +76,18 @@ try{
   await expectCode("");
   await page.getByRole("button",{name:"Reset selection"}).click();
   await choose("cost-of-living");
-  assert.equal(await page.locator("#price-controls select").count(),7);
+  assert.equal(await page.locator("#price-controls input[type=range]").count(),7);
   await expectCode("NXC1:42:cost-of-living:4,4,4,4,4,4,4");
   assert.match(await page.locator("#difficulty-summary").innerText(),/Mild \(1 points\)/);
-  await page.locator("#price-riding").selectOption("10");
+  await page.locator("#price-riding").press("ArrowRight");
   await expectCode("NXC1:42:cost-of-living:10,4,4,4,4,4,4");
   assert.match(await page.locator("#price-preview").innerText(),/Riding 25.00g/);
   assert.match(await page.locator("#difficulty-summary").innerText(),/Medium \(3 points\)/);
   await page.locator("#rule-cost-of-living").uncheck();
   assert.equal(await page.locator("#prices").isHidden(),true);
   await choose("cost-of-living");
-  assert.equal(await page.locator("#price-riding").inputValue(),"10");
+  assert.equal(await page.locator("#price-riding").inputValue(),"1");
+  assert.match(await page.locator("#price-riding-value").innerText(),/2.50×/);
 
   await page.locator("#category").selectOption("death");
   assert.equal(await page.locator("#rules .rule:visible").count(),2);
@@ -107,6 +110,33 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await choose("hardcore");
   assert.equal(await page.locator("#summary li").count(),1);
+  // Sparse and singleton allowlists, actual values rather than slider indexes.
+  const sparse=JSON.parse(readFileSync(synthetic,"utf8"));
+  sparse.presets=[];
+  sparse.pricing.categories[0].allowedQuarters=[4,10,20];
+  sparse.pricing.categories[1].allowedQuarters=[10];
+  await page.locator("#manifest-file").setInputFiles({name:"sparse.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(sparse))});
+  await page.locator("#load-status").filter({hasText:"loaded. No server connection."}).waitFor({state:"visible"});
+  await choose("cost-of-living");
+  await expectCode("NXC1:42:cost-of-living:4,10,4,4,4,4,4");
+  assert.equal(await page.locator("#price-mount").isDisabled(),true);
+  assert.match(await page.locator("#price-mount-value").innerText(),/2.50×/);
+  await page.locator("#price-riding").press("ArrowRight");
+  await expectCode("NXC1:42:cost-of-living:10,10,4,4,4,4,4");
+  assert.match(await page.locator("#price-riding").getAttribute("aria-valuetext"),/2.50×/);
+  await page.locator("#price-riding").press("ArrowRight");
+  await expectCode("NXC1:42:cost-of-living:20,10,4,4,4,4,4");
+  await page.locator("#price-riding").press("ArrowRight");
+  await expectCode("NXC1:42:cost-of-living:20,10,4,4,4,4,4");
+  for(const [id,q] of [["class-training",12],["profession-training",8],["vendor",6],["flight",8],["repair",8]]){
+    await page.locator("#price-"+id).press("End");
+    assert.match(await page.locator("#price-"+id+"-value").innerText(),new RegExp((q/4).toFixed(2)+"×"));
+  }
+  await expectCode("NXC1:42:cost-of-living:20,10,12,8,6,8,8");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await page.getByRole("button",{name:"Reset selection"}).click();
+  await choose("cost-of-living");
+  await expectCode("NXC1:42:cost-of-living:4,10,4,4,4,4,4");
   await load(restricted);
   assert.equal(await page.locator("#preset").isDisabled(),true);
   assert.equal(await page.locator("#rules input").count(),1);
@@ -142,7 +172,9 @@ try{
   await page.locator("#preset-id").fill("new-riding");
   await page.locator("#preset-name").fill("New Riding");
   await page.locator("#draft-rule-cost-of-living").check();
-  await page.locator("#draft-price-0").selectOption("20");
+  assert.equal(await page.locator("#draft-prices input[type=range]").count(),7);
+  await page.locator("#draft-price-0").press("End");
+  assert.match(await page.locator("#draft-price-0-value").innerText(),/5.00×/);
   await page.getByRole("button",{name:"Add or replace preset"}).click();
   assert.match(await page.locator("#preset-message").innerText(),/saved in local draft/);
   const saved=await draftJson.inputValue();
@@ -176,6 +208,6 @@ try{
   assert.equal(JSON.parse(await draftJson.inputValue()).presets.length,0);
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
-  console.log("PASS: desktop/mobile Chromium, clipboard, keyboard, conflict/price/category+difficulty filters/live estimates/reset/import/presets, restricted/empty/invalid catalogue, administrator draft edit/export/import/reset, no external requests");
+  console.log("PASS: desktop/mobile Chromium, clipboard, keyboard, conflict/seven exact allowlist sliders/category+difficulty filters/live estimates/reset/import/presets, restricted/empty/invalid catalogue, administrator draft edit/export/import/reset, no external requests");
   await context.close();
 }finally{await browser.close();}
