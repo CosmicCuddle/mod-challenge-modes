@@ -13,7 +13,7 @@ int main()
     c.installed = c.enabled = c.approved = c.published = KnownRulesMask();
     c.permittedPrices.fill(AllowedRateBits);
     for (std::size_t i=0;i<c.reviewedSelections.size();++i)
-        c.reviewedSelections[i]=ValidSelection(static_cast<RuleMask>(i));
+        c.reviewedSelections[i]=ValidBuilderSelection(static_cast<RuleMask>(i));
 
     assert(Classify(1)==Band::Mild && Classify(2)==Band::Mild);
     assert(Classify(3)==Band::Medium && Classify(4)==Band::Medium);
@@ -35,9 +35,9 @@ int main()
     auto verySlow=Bit(SETTING_VERY_SLOW_XP_GAIN), semi=Bit(SETTING_SEMI_HARDCORE);
     auto ironOnly=InspectDraft({42,iron,{}},c);
     assert(ironOnly && ironOnly->band==Band::Extreme);
-    assert(InspectDraft({42,iron|quality,{}},c)->points==ironOnly->points);
-    assert(InspectDraft({42,iron|hc,{}},c)->points==ironOnly->points);
-    assert(InspectDraft({42,iron|semi,{}},c)->points==ironOnly->points);
+    assert(!InspectDraft({42,iron|quality,{}},c));
+    assert(!InspectDraft({42,iron|hc,{}},c));
+    assert(!InspectDraft({42,iron|semi,{}},c));
     assert(InspectDraft({42,crafted|quality,{}},c)->burden.equipment==5);
     assert(InspectDraft({42,quest|slow,{}},c)->burden.experience==5);
     assert(InspectDraft({42,quest|verySlow,{}},c)->burden.experience==6);
