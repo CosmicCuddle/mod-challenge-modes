@@ -11,7 +11,7 @@ constexpr std::string_view Description(Rule const& rule)
     switch (rule.slot)
     {
         case SETTING_HARDCORE:
-            return "Death ends the Hardcore run permanently. Approved recovery design: a recorded death at level 11 or above may allow a deliberate Spirit Healer recovery outside Hardcore, retaining compatible challenges and earned boons, with cosmetic Tarnished Soul and loss of Hardcore-exclusive titles. Planned Unbroken Soul milestones are levels 60, 70 and 80; recovery and permanent reward delivery are not active in this preview.";
+            return "Death ends the Hardcore run permanently. The approved design removes Hardcore-exclusive titles on death. Recovery design: a recorded death at level 11 or above may allow a deliberate Spirit Healer recovery outside Hardcore, retaining compatible challenges and earned boons, with cosmetic Tarnished Soul (no stat penalty). Planned Unbroken Soul milestones are levels 60, 70 and 80; recovery and permanent reward delivery are not active in this preview.";
         case SETTING_SEMI_HARDCORE:
             return "Being killed by a creature forfeits equipped gear and carried money. The penalty targets gear equipped at death, rather than all bag or bank inventory. Durable penalty handling and its gameplay acceptance remain subject to integration testing.";
         case SETTING_SELF_CRAFTED:
