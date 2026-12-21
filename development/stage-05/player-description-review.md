@@ -1,0 +1,14 @@
+# Stage 5 — source-reviewed player descriptions
+
+Development-only copy, not installed-realm certification. Reviewed exact baseline dfbb7c5f30ff34bbd1d183dd6caaa636f791cf1d. ChallengeBuilderRuleCopy.h is separate from the legacy registry and gameplay handlers; manifest exports its descriptions only for the published development subset. Every registered handler revision must have bounded ASCII copy; compile-time coverage fails on an unreviewed revision. Schema2 and NXC1 remain unchanged.
+
+## Source and policy review
+- ChallengeModes.cpp L735+ RecordDevelopmentSemiPenalty records equipped item GUIDs at creature death; L1932+ legacy and snapshot creature-kill handlers remove equipped gear and carried money. Do not promise all death types or destruction of all inventory. Actual durable penalty acceptance remains outstanding.
+- L1840+ Hardcore death/lifecycle and resurrection veto; approved Stage4 recovery at recorded death level >=11, permanent failure, deliberate Spirit Healer recovery, retained compatible rules and earned boons. Planned Unbroken Soul levels60/70/80, no live reward or recovery delivery. Later owner approval in rolling handover supersedes early recovery/boon proposal notes.
+- L1983+ Self Crafted checks template HasSignature and exact character creator GUID, not account ownership. L2012+ Item Quality limits equipped quality to normal or lower. No invented starting gear exceptions.
+- L1500+ final XP pipeline and IndividualXP anti-bypass guard; L2070+ Quest XP Only allows quest and dungeon-finder quest sources, pet kill XP path preserved. Slow and Very Slow exact configured multipliers/disable level must be supplied by verified release configuration; no invented numbers, no change to composition.
+- L2102+ Iron Man active snapshot resurrection/talent veto, normal/poor equipment, enchant application restriction, trade skill exceptions, potion/elixir/flask and specific buff food restrictions, group invitation/acceptance. No blanket claim about all buffs or all bot paths.
+- ChallengeCostOfLivingPolicy.h and Stage3 approved handover: seven eligible copper categories, exact quarter values, pet-only and fixed-price Plainsrunning exclusions, no guild repair; no actual protected payment delivery. Other currencies remain unchanged.
+
+## Remaining publication requirements
+Exact installed rule/configuration identity and reviewed XP multipliers, completion levels, eligibility/combination exceptions, actual reward values/assets and verified gameplay. Do not infer entitlement or active effects from source copy. Current synthetic manifest is not approved release copy. Difficulty balancing, protected release packaging and native Shrine entry remain outstanding. Stage4 return and #91/#93 retained. No production changes, public activation, stable merge or Stage6.
