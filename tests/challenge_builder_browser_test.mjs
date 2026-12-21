@@ -20,6 +20,10 @@ try{
   assert.equal(await copy.isDisabled(),true);
   await load(synthetic);
   assert.equal(await page.locator("#rules input").count(),9);
+  assert.match(await page.locator("#desc-hardcore").innerText(),/recovery and permanent reward delivery are not active/);
+  assert.match(await page.locator("#desc-semi-hardcore").innerText(),/Being killed by a creature/);
+  assert.match(await page.locator("#desc-cost-of-living").innerText(),/Protected payments are not active/);
+  assert.match(await page.locator("#desc-quest-xp-only").innerText(),/dungeon-finder quest XP sources/);
   assert.equal(await page.locator("#difficulty").isDisabled(),true);
   assert.equal(await page.locator("#preset option").count(),5);
   await page.locator("#preset").selectOption("frugal-adventurer");
@@ -38,6 +42,7 @@ try{
   await expectCode("");
   await choose("hardcore");
   await expectCode("NXC1:42:hardcore:-");
+  assert.match(await page.locator("#summary").innerText(),/Planned Unbroken Soul milestones/);
   await copy.click();
   await page.locator("#copy-status").filter({hasText:"Development code copied."}).waitFor({state:"visible"});
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"NXC1:42:hardcore:-");
