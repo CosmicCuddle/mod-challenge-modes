@@ -105,6 +105,7 @@ try{
   await expectCode("");
   assert.equal(await page.locator("#rules input").count(),0);
   // Separate local authoring surface; no publication action.
+  await page.setViewportSize({width:1280,height:900});
   await page.goto(url+"admin.html");
   await page.locator("#base").setInputFiles(synthetic);
   await page.locator("#base-status").filter({hasText:"Development base 42 loaded."}).waitFor({state:"visible"});
@@ -127,11 +128,15 @@ try{
   assert.match(await review.innerText(),/Draft blocked/);
   assert.equal(await draftJson.inputValue(),"");
   assert.equal(await page.getByRole("button",{name:"Copy draft JSON"}).isDisabled(),true);
+  await page.setViewportSize({width:375,height:812});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await page.getByRole("button",{name:"Reset draft to base"}).click();
   assert.equal(JSON.parse(await draftJson.inputValue()).presets.length,4);
   await page.locator("#import-draft").setInputFiles({name:"draft.json",mimeType:"application/json",buffer:Buffer.from(saved)});
   await page.locator("#import-message").filter({hasText:"Draft imported"}).waitFor({state:"visible"});
   assert.equal(JSON.parse(await draftJson.inputValue()).presets.length,5);
+  assert.equal(await page.locator("#preset-id").inputValue(),"");
+  assert.equal(await page.locator("#draft-prices").isHidden(),true);
   const malformed=JSON.parse(saved);malformed.targetVersion=42;
   await page.locator("#import-draft").setInputFiles({name:"stale.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(malformed))});
   await page.locator("#import-message").filter({hasText:"Draft rejected"}).waitFor({state:"visible"});
@@ -139,6 +144,7 @@ try{
   await page.locator("#base").setInputFiles(restricted);
   await page.locator("#base-status").filter({hasText:"Development base 42 loaded."}).waitFor({state:"visible"});
   assert.equal(JSON.parse(await draftJson.inputValue()).pricingOptions,null);
+  assert.equal(await page.locator("#draft-prices").isHidden(),true);
   await page.locator("#import-draft").setInputFiles({name:"wrong-base.json",mimeType:"application/json",buffer:Buffer.from(saved)});
   await page.locator("#import-message").filter({hasText:"Draft rejected"}).waitFor({state:"visible"});
   assert.equal(JSON.parse(await draftJson.inputValue()).presets.length,0);
