@@ -46,7 +46,7 @@ inline bool ExportDevelopment(std::ostream& out, Catalogue const& c, std::span<P
     if (!Presets::Valid(presets,c))
         return false;
 
-    out << "{\"schemaVersion\":3,\"status\":\"development-only\",\"catalogueVersion\":" << c.version
+    out << "{\"schemaVersion\":4,\"status\":\"development-only\",\"catalogueVersion\":" << c.version
         << ",\"difficultyRevision\":" << Difficulty::DraftRevision
         << ",\"codeFormat\":\"NXC1\",\"maxCodeLength\":" << Code::MaxLength
         << ",\"rules\":[";
@@ -63,7 +63,7 @@ inline bool ExportDevelopment(std::ostream& out, Catalogue const& c, std::span<P
             out << ",\"description\":";
             WriteString(out, Copy::Description(rule));
             out << ",\"handlerVersion\":" << rule.handlerVersion << ",\"conflicts\":";
-            WriteIds(out, rule.conflicts & c.published);
+            WriteIds(out, SelectionConflicts(rule) & c.published);
             out << '}';
         }
 
