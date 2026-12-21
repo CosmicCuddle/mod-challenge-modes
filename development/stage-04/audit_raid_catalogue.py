@@ -114,6 +114,21 @@ def parse_candidates(data):
     return records
 
 
+# Owner-approved Option A for the pinned source roster only. These are
+# script indices, never native mask bits or approved installed identities.
+OPTIONAL_SOURCE_INDICES = {"zulgurub": frozenset((6, 7, 8, 9)),
+                           "obsidian-sanctum": frozenset((1, 2, 3)),
+                           "ulduar": frozenset((13,))}
+
+
+def source_policy(candidates):
+    return [dict(id=eid, raid=raid, script_index=script,
+                 proposed_installed_status="unverified",
+                 owner_policy="optional" if script in OPTIONAL_SOURCE_INDICES.get(raid, ())
+                 else "required-if-reviewed")
+            for eid, (raid, script, _, _, _) in sorted(candidates.items())]
+
+
 def audit(dbc, overlay, credits, candidates):
     # Pinned DBCDatabaseLoader uses SQL row replacement by ID.
     # This models numeric mapping, NOT loader validation, spell/creature
@@ -225,7 +240,8 @@ def audit(dbc, overlay, credits, candidates):
                              scope_credit_rows=scoped, anchor_scope_issues=wrong_scope,
                              invalid_scope_bits=[row for row in scoped if row["mapping"][2] >= 32],
                              status="unverified restored variant; no complete roster approved"))
-    return dict(status="review-only", matches=matches, issues=issues, extra=extra,
+    return dict(status="review-only", owner_policy_source_classification=source_policy(candidates),
+                matches=matches, issues=issues, extra=extra,
                 conflicts=conflicts, restored=restored, later_coverage=later_coverage, tbc_coverage=tbc_coverage, wotlk_coverage=wotlk_coverage,
                 unresolved_credit_ids=sorted(set(credits) - set(effective)),
                 note="No approved catalogue, participation or grant authority. "
