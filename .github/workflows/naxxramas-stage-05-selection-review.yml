@@ -19,6 +19,7 @@ on:
       - 'development/stage-05/catalogue-history-review.mjs'
       - 'tests/challenge_catalogue_history_review_test.mjs'
       - 'development/stage-05/catalogue-schema-02-history.mjs'
+      - 'development/stage-05/catalogue-schema-03-history.mjs'
       - 'development/stage-05/catalogue-successor-review.mjs'
       - 'tests/challenge_catalogue_successor_review_test.mjs'
       - 'development/stage-05/catalogue-artifact-review.mjs'
