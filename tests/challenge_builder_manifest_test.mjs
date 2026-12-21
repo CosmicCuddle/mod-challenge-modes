@@ -13,6 +13,20 @@ assert.equal(restricted.encode(["hardcore"]),"NXC1:42:hardcore:-");
 assert.equal(restricted.encode(["slow-xp"]),null);
 assert.equal(restricted.describe().pricing,null);
 assert.equal(catalogue.describe().rules.length,9);
+const copy=new Map(catalogue.describe().rules.map(r=>[r.id,r.description]));
+for(const [id,fragment] of [
+  ["hardcore","Recovery and permanent reward delivery are not active"],
+  ["semi-hardcore","Being killed by a creature"],
+  ["self-crafted","identify your character as its creator"],
+  ["item-quality","poor (grey) or normal (white)"],
+  ["slow-xp","reviewed configuration"],
+  ["very-slow-xp","configured multiplier"],
+  ["quest-xp-only","dungeon-finder quest XP sources"],
+  ["iron-man","no group invitations or acceptance"],
+  ["cost-of-living","Protected payments are not active"]
+])assert.ok(copy.get(id).includes(fragment),id);
+assert.equal(restricted.describe().rules[0].description,copy.get("hardcore"));
+assert.equal(empty.describe().rules.length,0);
 assert.equal(catalogue.describe().pricing.length,7);
 assert.equal(catalogue.describe().presets.length,4);
 assert.equal(restricted.describe().presets.length,0);
