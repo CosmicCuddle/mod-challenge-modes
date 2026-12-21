@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Naxxramas | Local administrator draft editor</title>
+<link rel="stylesheet" href="./builder.css">
+<script type="module" src="./admin.mjs"></script>
+</head>
+<body>
+<header class="masthead">
+<p class="eyebrow">Naxxramas · Development tools</p>
+<h1>Administrator draft editor</h1>
+<p class="notice">Local development only. This is not an authenticated administration service. Drafts require independent review. No publishing, server connection or character changes.</p>
+</header>
+<main>
+<section class="panel source">
+<h2>Base development catalogue</h2>
+<label for="base">Load native catalogue JSON</label>
+<input id="base" type="file" accept=".json,application/json">
+<p id="base-status" role="status">No base loaded.</p>
+</section>
+<div class="layout" id="editor" hidden>
+<section class="panel">
+<h2>Proposed pricing options</h2>
+<p>Choose any exact quarter-step values from 1× to 5×. These are proposals, not approved public options.</p>
+<div id="options"></div>
+<h2>Named preset draft</h2>
+<label for="preset-id">Stable preset ID</label>
+<input id="preset-id" type="text" maxlength="64" placeholder="example-preset">
+<label for="preset-name">Display name</label>
+<input id="preset-name" type="text" maxlength="80">
+<div id="draft-rules"></div>
+<div id="draft-prices" hidden></div>
+<button id="save-preset" type="button">Add or replace preset</button>
+<p id="preset-message" role="status"></p>
+<h3>Existing draft presets</h3>
+<div id="presets"></div>
+<button id="reset-draft" type="button">Reset draft to base</button>
+</section>
+<section class="panel preview">
+<h2>Draft review</h2>
+<p id="review-status" role="status" aria-live="polite"></p>
+<div id="preview"></div>
+<label for="draft-json">Exportable draft JSON (not a public catalogue)</label>
+<textarea id="draft-json" readonly rows="10" spellcheck="false"></textarea>
+<button id="copy-draft" type="button" disabled>Copy draft JSON</button>
+<p id="copy-message" role="status"></p>
+<hr>
+<label for="import-draft">Import draft JSON for this exact base</label>
+<input id="import-draft" type="file" accept=".json,application/json">
+<p id="import-message" role="status"></p>
+</section>
+</div>
+</main>
+</body>
+</html>
