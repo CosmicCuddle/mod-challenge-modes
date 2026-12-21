@@ -141,3 +141,33 @@ Vanilla raids. Zero runtime-approved catalogue entries. Exact installed
 SQL, DBC map/difficulty/index and IP restored variants still require
 review. A missing or ambiguous native event must be held, not replaced
 by fabricated participation. No change to raid scripts or SQL.
+
+
+## Batch 03 — later Naxxramas and Onyxia, restored scope separation (21 December 2026)
+
+Pinned core bffb3f51adbaf73db2546c6d432cbcd8651998e4. Base SQL rows 673–708 (with gaps) contain 30 Naxxramas and two Onyxia records. Joined 15 Naxxramas script states from Northrend/Naxxramas/naxxramas.h to credit IDs, not DBC bits. Source candidate pairs below are **not** a determination of which ID belongs to 10 or 25 players; that requires effective DBC/SQL.
+
+| Script index | Encounter | Base SQL IDs | Credit type / entry |
+| ---: | --- | --- | --- |
+| 0 | Patchwerk | 694,695 | 0 / 16028 |
+| 1 | Grobbulus | 696,697 | 0 / 15931 |
+| 2 | Gluth | 698,699 | 0 / 15932 |
+| 3 | Noth | 681,682 | 0 / 15954 |
+| 4 | Heigan | 683,684 | 0 / 15936 |
+| 5 | Loatheb | 685,686 | 0 / 16011 |
+| 6 | Anub'Rekhan | 673,674 | 0 / 15956 |
+| 7 | Faerlina | 677,678 | 0 / 15953 |
+| 8 | Maexxna | 679,680 | 0 / 15952 |
+| 9 | Thaddius | 700,701 | 0 / 15928 |
+| 10 | Razuvious | 687,689 | 0 / 16061 |
+| 11 | Gothik | 690,691 | 0 / 16060 |
+| 12 | Four Horsemen | 692,693 | 1 / 59450 |
+| 13 | Sapphiron | 702,703 | 0 / 15989 |
+| 14 | Kel'Thuzad | 704,706 | 0 / 15990 |
+| 0 (Onyxia) | Onyxia | 707,708 | 0 / 10184 |
+
+Four Horsemen: instance_naxxramas.cpp L585+ counts dead members of HorsemanDataGroup; L632–636 returns false unless all four are dead, then casts SPELL_THE_FOUR_HORSEMAN_CREDIT (59450) using the Baron Rivendare creature. This is scripted aggregate credit, not proof of individual participation or a direct boss-kill event. Restored variant may differ; do not assume this exact event covers it.
+
+Core src/server/shared/DataStores/DBCEnums.h defines raid difficulties 0/1 normal and 2/3 heroic. Prior exact IP 40b101f750152edbd8d21a5a7ff19a7454baeb3a source review recorded RAID_DIFFICULTY_10MAN_HEROIC (2) for restored 40-player Onyxia/Naxxramas. This is a pinned source expectation, not live evidence. IP default branch connector searches for restored entry IDs and encounter SQL yielded no results; no conclusion about absence of installed overlays. No fresh pinned IP file enumeration this checkpoint.
+
+Offline audit now rejects later candidate rows mapped into restored difficulty scope; independently reports source-index coverage for expected later normal difficulties 0/1, missing/duplicate states, every effective credit in restored source scopes (maps 249/533, difficulty 2), wrong-scope/missing restored final-boss anchors, out-of-range bits and conflicts. A missing final-boss anchor does not hide other scoped records. Mapping audit remains review-only, not native loaded-state verification or a required encounter catalogue. No new required/optional decision, personal participation evidence, reward ID or reward amount assigned. Original source candidates preserved. Cumulative 75 candidate rows across seven base raid names, 32 added; zero approved runtime entries. Need current effective SQL and DBC evidence per #93, including restored roster and client patch identity; shared writer #91 remains blocked. No production, schema, raid scripts, enrollment or award changes.
