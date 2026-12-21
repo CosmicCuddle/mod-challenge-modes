@@ -3,6 +3,7 @@
 // Digests identify reviewed content; they do not authenticate or approve it.
 import {createHash} from "node:crypto";
 import {loadManifest} from "./builder/catalogue.mjs";
+import {loadManifest as loadHistoricalSchema2} from "./catalogue-schema-02-history.mjs";
 
 function canonical(value) {
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
@@ -19,9 +20,15 @@ const reject=message=>{throw new Error(message);};
 export function reviewHistory(history) {
   if (!Array.isArray(history)||history.length===0) reject("Missing catalogue history");
   const retired=new Set(), entries=[];
-  let prior=null, previousVersion=null;
+  let prior=null, previousVersion=null, previousSchema=0;
   for (const raw of history) {
-    const model=loadManifest(raw), view=model.describe();
+    // Do not normalize or relabel historical records before hashing them.
+    // Once schema 3 appears, a return to schema 2 is not a valid successor.
+    const schema=raw?.schemaVersion;
+    if((schema!==2&&schema!==3)||schema<previousSchema)
+      reject("Unsupported or regressing historical catalogue schema");
+    const model=(schema===2?loadHistoricalSchema2:loadManifest)(raw), view=model.describe();
+    previousSchema=schema;
     if (previousVersion!==null && view.version!==previousVersion+1)
       reject("Catalogue versions must advance exactly once; no reuse or gaps");
     const current=new Map(view.presets.map(p=>{
