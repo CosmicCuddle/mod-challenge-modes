@@ -7,7 +7,7 @@ const ruleInputs=new Map(),optionInputs=[],priceInputs=[];
 function clear(){
   editor=null;draft=null;view=null;ruleInputs.clear();optionInputs.length=0;priceInputs.length=0;
   for(const id of ["options","draft-rules","draft-prices","presets","preview"])el(id).replaceChildren();
-  el("editor").hidden=true;el("draft-json").value="";el("copy-draft").disabled=true;
+  el("editor").hidden=true;el("draft-prices").hidden=true;el("draft-json").value="";el("copy-draft").disabled=true;
   for(const id of ["preset-id","preset-name","import-draft"])el(id).value="";
   for(const id of ["preset-message","import-message","copy-message","review-status"])el(id).textContent="";
   ++revision;
@@ -113,7 +113,11 @@ el("import-draft").addEventListener("change",async()=>{
     const text=await file.text();
     if(request!==importGeneration||baseGeneration!==generation||oldRevision!==revision)return;
     const next=editor.parse(text);
-    draft=next;render();el("import-message").textContent="Draft imported for the exact loaded base.";
+    draft=next;
+    el("preset-id").value="";el("preset-name").value="";
+    for(const b of ruleInputs.values())b.checked=false;
+    el("draft-prices").hidden=true;el("preset-message").textContent="";
+    render();el("import-message").textContent="Draft imported for the exact loaded base.";
   }catch(e){if(request===importGeneration&&baseGeneration===generation&&oldRevision===revision)
     el("import-message").textContent="Draft rejected; existing draft unchanged. "+e.message;}
 });
