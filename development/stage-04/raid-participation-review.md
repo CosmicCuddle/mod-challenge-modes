@@ -74,3 +74,7 @@ altbot behavior and retention with single existing durable writer. No new
 writer, global damage collector, raw SQL, runtime activation or historical
 backfill. Existing Cost of Living and recovery gates remain. Native policy
 and five-unit compilation have passed at 927d805; no in-game acceptance.
+
+
+## Owner approval and next decision (21 December 2026)
+Option A above was explicitly approved on 20 December; the historical statement that neither option was approved applies to the original proposal only. Preserve one permanent reward per stable raid identity, all reviewed required personal encounters within one lockout, separate restored/later identities, no repeat per difficulty/reset, no role-specific threshold. The [remaining gameplay decision package](raid-full-clear-policy-decision.md) proposes explicit optional-boss, disconnect/rejoin and controlled-alt participation handling for owner review. No approval inferred for those new details. Current candidate evidence join cannot prove completion-time presence from a single earlier participation observation; native lifecycle/provenance and shared writer remain required. No actual reward catalogue, code changes or runtime approval.
