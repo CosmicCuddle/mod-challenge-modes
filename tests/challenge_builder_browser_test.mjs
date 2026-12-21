@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
-import {readFile} from "node:fs/promises";
 
 const [url,synthetic,restricted,empty]=process.argv.slice(2);
 const browser=await chromium.launch({headless:true,executablePath:process.env.BUILDER_CHROME});
@@ -14,7 +13,7 @@ try{
   const code=page.locator("#code"),copy=page.getByRole("button",{name:"Copy selection code"});
   const load=async path=>{
     await page.locator("#manifest-file").setInputFiles(path);
-    await page.waitForFunction(()=>document.getElementById("load-status").textContent.includes("loaded. No server connection."));
+    await page.locator("#load-status").filter({hasText:"loaded. No server connection."}).waitFor({state:"visible"});
   };
   const choose=id=>page.locator("#rule-"+id).check();
   const expectCode=async expected=>assert.equal(await code.inputValue(),expected);
@@ -25,7 +24,7 @@ try{
   await choose("hardcore");
   await expectCode("NXC1:42:hardcore:-");
   await copy.click();
-  await page.waitForFunction(()=>document.getElementById("copy-status").textContent==="Development code copied.");
+  await page.locator("#copy-status").filter({hasText:"Development code copied."}).waitFor({state:"visible"});
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"NXC1:42:hardcore:-");
 
   await choose("semi-hardcore");
@@ -79,13 +78,13 @@ try{
   assert.equal(await copy.isDisabled(),true);
   assert.equal(await page.locator("#rules input").count(),0);
   await page.locator("#manifest-file").setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from('{"status":"published"}')});
-  await page.waitForFunction(()=>document.getElementById("load-status").textContent.includes("Catalogue rejected"));
+  await page.locator("#load-status").filter({hasText:"Catalogue rejected"}).waitFor({state:"visible"});
   assert.equal(await copy.isDisabled(),true);
   await expectCode("");
   // Reject oversize before parsing. No old catalogue survives a failed load.
   await load(synthetic);await choose("hardcore");
   await page.locator("#manifest-file").setInputFiles({name:"large.json",mimeType:"application/json",buffer:Buffer.alloc(262145,32)});
-  await page.waitForFunction(()=>document.getElementById("load-status").textContent.includes("Catalogue rejected"));
+  await page.locator("#load-status").filter({hasText:"Catalogue rejected"}).waitFor({state:"visible"});
   await expectCode("");
   assert.equal(await page.locator("#rules input").count(),0);
   assert.deepEqual(errors,[]);
