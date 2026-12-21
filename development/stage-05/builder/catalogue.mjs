@@ -6,6 +6,9 @@ const exactKeys = (o, keys) => o !== null && typeof o === "object" &&
   keys.every(k => Object.hasOwn(o,k));
 const uint32 = n => Number.isInteger(n) && n > 0 && n <= 0xffffffff;
 const safeId = s => typeof s === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(s);
+// Wire category order is part of NXC1, not a freely reorderable label list.
+const PRICE_CATEGORY_IDS = ["riding","mount","class-training","profession-training","vendor","flight","repair"];
+const dense = a => Array.isArray(a) && Array.from({length:a.length},(_,i)=>Object.hasOwn(a,i)).every(Boolean);
 const MAX_RULES = 9;
 const MAX_COMBINATIONS = 215;
 
@@ -14,13 +17,13 @@ export function loadManifest(raw) {
   if (!exactKeys(raw,["schemaVersion","status","catalogueVersion","codeFormat","maxCodeLength","rules","reviewedSelections","pricing"]) ||
       raw.schemaVersion !== 1 || raw.status !== "development-only" ||
       !uint32(raw.catalogueVersion) || raw.codeFormat !== "NXC1" ||
-      raw.maxCodeLength !== 192 || !Array.isArray(raw.rules) || raw.rules.length > MAX_RULES ||
-      !Array.isArray(raw.reviewedSelections) || raw.reviewedSelections.length > MAX_COMBINATIONS) reject();
+      raw.maxCodeLength !== 192 || !Array.isArray(raw.rules) || raw.rules.length > MAX_RULES || !dense(raw.rules) ||
+      !Array.isArray(raw.reviewedSelections) || raw.reviewedSelections.length > MAX_COMBINATIONS || !dense(raw.reviewedSelections)) reject();
   const rules = raw.rules.map(r => {
     if (!exactKeys(r,["id","category","description","handlerVersion","conflicts"]) ||
         !safeId(r.id) || !safeId(r.category) || typeof r.description !== "string" ||
         !r.description.length || r.description.length > 512 || !uint32(r.handlerVersion) ||
-        !Array.isArray(r.conflicts) || r.conflicts.length >= MAX_RULES ||
+        !Array.isArray(r.conflicts) || r.conflicts.length >= MAX_RULES || !dense(r.conflicts) ||
         new Set(r.conflicts).size !== r.conflicts.length ||
         r.conflicts.some(id => !safeId(id) || id === r.id)) reject();
     return {...r, conflicts:[...r.conflicts]};
@@ -33,7 +36,7 @@ export function loadManifest(raw) {
 
   const reviewed = new Set();
   const normalize = ids => {
-    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_RULES ||
+    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_RULES || !dense(ids) ||
         new Set(ids).size !== ids.length || ids.some(id=>!positions.has(id))) return null;
     return [...ids].sort((a,b)=>positions.get(a)-positions.get(b));
   };
@@ -48,10 +51,10 @@ export function loadManifest(raw) {
   if (positions.has("cost-of-living")) {
     const p=raw.pricing;
     if (!exactKeys(p,["unit","guildRepairsAllowed","categories"]) || p.unit !== "quarter-multiplier" ||
-        p.guildRepairsAllowed !== false || !Array.isArray(p.categories) || p.categories.length !== 7) reject();
-    pricing = p.categories.map(cat=>{
-      if (!exactKeys(cat,["id","allowedQuarters"]) || !safeId(cat.id) ||
-          !Array.isArray(cat.allowedQuarters) || !cat.allowedQuarters.length || cat.allowedQuarters.length>17 ||
+        p.guildRepairsAllowed !== false || !Array.isArray(p.categories) || p.categories.length !== 7 || !dense(p.categories)) reject();
+    pricing = p.categories.map((cat,i)=>{
+      if (!exactKeys(cat,["id","allowedQuarters"]) || cat.id !== PRICE_CATEGORY_IDS[i] ||
+          !Array.isArray(cat.allowedQuarters) || !cat.allowedQuarters.length || cat.allowedQuarters.length>17 || !dense(cat.allowedQuarters) ||
           cat.allowedQuarters.some((q,i,a)=>!Number.isInteger(q)||q<4||q>20||(i>0&&q<=a[i-1]))) reject();
       return {id:cat.id,allowedQuarters:[...cat.allowedQuarters]};
     });
@@ -67,7 +70,7 @@ export function loadManifest(raw) {
     if(!sorted || !reviewed.has(sorted.join(","))) return null;
     const cost=sorted.includes("cost-of-living");
     if(cost) {
-      if(!Array.isArray(rates)||rates.length!==7||
+      if(!Array.isArray(rates)||rates.length!==7||!dense(rates)||
          rates.some((q,i)=>!Number.isInteger(q)||!pricing[i].allowedQuarters.includes(q))) return null;
     } else if(rates!==null) return null;
     const code="NXC1:"+version+":"+sorted.join(",")+":"+(cost?rates.join(","):"-");
