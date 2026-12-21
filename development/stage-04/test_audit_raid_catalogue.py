@@ -1,7 +1,8 @@
 import struct
 import unittest
 from audit_raid_catalogue import (audit, parse_dbc, parse_overlay, parse_credits,
-                                  parse_candidates, source_policy, ROOT)
+                                  parse_candidates, source_policy, ROOT,
+                                  inspect_restored_snapshot, RESTORED_SNAPSHOT)
 
 
 def dbc(rows):
@@ -164,6 +165,28 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(sum(x["owner_policy"] == "required-if-reviewed" for x in policy), 211)
         self.assertTrue(all(x["proposed_installed_status"] == "unverified" for x in policy))
         self.assertTrue(all(x["owner_policy"] == "required-if-reviewed" for x in policy if x["raid"] == "karazhan"))
+
+    def test_restored_owner_snapshot(self):
+        rows = {eid: pair for roster in RESTORED_SNAPSHOT.values()
+                for eid, pair in roster.items()}
+        mapping = {eid: pair[0] for eid, pair in rows.items()}
+        credits = {eid: pair[1] for eid, pair in rows.items()}
+        self.assertEqual(len(rows), 16)
+        self.assertEqual(rows[1009], ((533, 2, 8), (1, 59450)))
+        self.assertEqual(rows[895], ((249, 2, 0), (0, 301000)))
+        self.assertEqual(rows[1015], ((533, 2, 14), (0, 351019)))
+        report = inspect_restored_snapshot(mapping, credits)
+        self.assertEqual([x["matching_count"] for x in report], [1, 15])
+        self.assertTrue(all(x["status"] == "matches supplied numeric snapshot" for x in report))
+        del credits[1001]
+        mapping[1009] = (533, 0, 8)
+        mapping[1016] = (533, 2, 15)  # detect extra even without credit
+        report = inspect_restored_snapshot(mapping, credits)[1]
+        self.assertEqual(report["matching_count"], 13)
+        self.assertEqual(report["missing_scope_ids"], [1009])
+        self.assertEqual(report["extra_scope_ids"], [1016])
+        self.assertEqual([x["id"] for x in report["changed"]], [1001, 1009])
+        self.assertEqual(report["status"], "review required")
 
     def test_pinned_source_candidates(self):
         records = parse_candidates((ROOT / "raid-catalogue-source-candidates.tsv").read_bytes())
