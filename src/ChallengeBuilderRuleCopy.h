@@ -11,7 +11,7 @@ constexpr std::string_view Description(Rule const& rule)
     switch (rule.slot)
     {
         case SETTING_HARDCORE:
-            return "Death ends the Hardcore run permanently. Approved recovery design: a recorded death at level 11 or above may allow a deliberate Spirit Healer recovery outside Hardcore, retaining compatible challenges and earned boons. Planned Unbroken Soul milestones are levels 60, 70 and 80; recovery and permanent reward delivery are not active in this preview.";
+            return "Death ends the Hardcore run permanently. Approved recovery design: a recorded death at level 11 or above may allow a deliberate Spirit Healer recovery outside Hardcore, retaining compatible challenges and earned boons, with cosmetic Tarnished Soul and loss of Hardcore-exclusive titles. Planned Unbroken Soul milestones are levels 60, 70 and 80; recovery and permanent reward delivery are not active in this preview.";
         case SETTING_SEMI_HARDCORE:
             return "Being killed by a creature forfeits equipped gear and carried money. The penalty targets gear equipped at death, rather than all bag or bank inventory. Durable penalty handling and its gameplay acceptance remain subject to integration testing.";
         case SETTING_SELF_CRAFTED:
@@ -25,7 +25,7 @@ constexpr std::string_view Description(Rule const& rule)
         case SETTING_QUEST_XP_ONLY:
             return "Character experience is restricted to quest and dungeon-finder quest XP sources. Creature kills do not award character XP under this rule; the existing pet XP path is preserved. Progression gates and other active XP restrictions still apply.";
         case SETTING_IRON_MAN:
-            return "No resurrection while active, no talents, poor or normal equipment only, no enchantment application, restricted trade skills with existing class-skill exceptions, no potions, elixirs or flasks, restrictions on buff foods, and no group invitations or acceptance. Exact combinations and admission remain subject to review.";
+            return "No resurrection while active, no talents, poor or normal equipment only, no enchantment application, restricted trade skills with existing class-skill exceptions, no potions, elixirs or flasks, restrictions on buff foods, and no group invitations or acceptance. Talent milestone rewards are incompatible while Iron Man applies. Actual reward settings and admission require server review.";
         case SETTING_COST_OF_LIVING:
             return "Seven independent multipliers apply to eligible riding, mounts, class and profession training, vendor purchases, flights and repairs. Only copper is scaled; pet-only and the established fixed-price Plainsrunning rite are excluded. Guild-funded repairs are blocked. Protected payments are not active in this preview.";
         default: return {};
