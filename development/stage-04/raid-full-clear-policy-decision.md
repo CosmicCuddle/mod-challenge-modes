@@ -37,3 +37,7 @@ Pinned Core bffb3f51adbaf73db2546c6d432cbcd8651998e4:
 ## Decision requested
 
 Approve A (specific exceptions and all other reviewed base roster bosses required), role-appropriate personal participation including eligible controlled alts with independent proof, and same-lockout disconnect/rejoin policy above; or amend individual items. This is approval for isolated design/pure validation only, not actual catalogue publication, reward values, production, stable merge or Stage 6.
+
+
+## Owner approval — 21 December 2026
+CosmicCuddle explicitly approved Option A for encounter requirements, the proposed personal participation policy and the proposed disconnect/rejoin policy. Isolated development only; preserve every outstanding test and integration requirement. No runtime reward activation, actual installed catalogue approval, ID allocation, stable merge, production deployment, public publishing or Stage 6. Implement pure classification/validation against this scope; installed/native provenance and durable shared writer gates remain.
