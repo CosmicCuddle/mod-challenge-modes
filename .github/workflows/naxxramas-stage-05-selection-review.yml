@@ -16,6 +16,8 @@ on:
       - 'development/stage-05/builder/catalogue.mjs'
       - 'development/stage-05/builder/admin-draft.mjs'
       - 'tests/challenge_builder_admin_draft_test.mjs'
+      - 'development/stage-05/catalogue-history-review.mjs'
+      - 'tests/challenge_catalogue_history_review_test.mjs'
       - 'src/ChallengeBuilderSelectionCode.h'
       - 'tests/challenge_builder_selection_code_test.cpp'
       - 'tests/challenge_builder_catalogue_test.cpp'
@@ -63,6 +65,9 @@ jobs:
       - name: Verify local administrator draft model
         run: |
           node tests/challenge_builder_admin_draft_test.mjs /tmp/challenge-manifest-synthetic.json /tmp/challenge-manifest-restricted.json /tmp/challenge-manifest-empty.json
+      - name: Verify immutable development catalogue history
+        run: |
+          node tests/challenge_catalogue_history_review_test.mjs /tmp/challenge-manifest-synthetic.json
       - name: Verify provisional difficulty calibration
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_difficulty_draft_test.cpp -o /tmp/challenge_builder_difficulty_draft
