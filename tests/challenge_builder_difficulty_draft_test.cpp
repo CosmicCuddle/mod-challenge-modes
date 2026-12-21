@@ -22,10 +22,27 @@ int main()
     assert(PricePoints(neutral)==1);
     assert(PricePoints(CostOfLiving::ApprovedPreset.quarters)==4);
     assert(PricePoints(max)==9);
+    static_assert(DraftRevision==2);
+    auto peak=neutral;
+    peak[0]=20;
+    assert(PricePoints(peak)==5);
     auto cost=Bit(SETTING_COST_OF_LIVING);
     auto hc=Bit(SETTING_HARDCORE), slow=Bit(SETTING_SLOW_XP_GAIN);
     assert(InspectDraft({42,hc,{}},c)->band==Band::Extreme);
-    assert(InspectDraft({42,slow|cost,CostOfLiving::ApprovedPreset.quarters},c)->points==6);
+    assert(InspectDraft({42,slow|cost,CostOfLiving::ApprovedPreset.quarters},c)->points==5);
+    auto iron=Bit(SETTING_IRON_MAN), quality=Bit(SETTING_ITEM_QUALITY_LEVEL);
+    auto crafted=Bit(SETTING_SELF_CRAFTED), quest=Bit(SETTING_QUEST_XP_ONLY);
+    auto verySlow=Bit(SETTING_VERY_SLOW_XP_GAIN), semi=Bit(SETTING_SEMI_HARDCORE);
+    auto ironOnly=InspectDraft({42,iron,{}},c);
+    assert(ironOnly && ironOnly->band==Band::Extreme);
+    assert(InspectDraft({42,iron|quality,{}},c)->points==ironOnly->points);
+    assert(InspectDraft({42,iron|hc,{}},c)->points==ironOnly->points);
+    assert(InspectDraft({42,iron|semi,{}},c)->points==ironOnly->points);
+    assert(InspectDraft({42,crafted|quality,{}},c)->burden.equipment==5);
+    assert(InspectDraft({42,quest|slow,{}},c)->burden.experience==5);
+    assert(InspectDraft({42,quest|verySlow,{}},c)->burden.experience==6);
+    assert(InspectDraft({42,cost,peak},c)->band==Band::Tough);
+    assert(InspectDraft({42,cost,max},c)->band==Band::Extreme);
     assert(!InspectDraft({41,hc,{}},c));
     assert(!InspectDraft({42,0,{}},c));
     assert(!InspectDraft({42,1u<<8,{}},c));
@@ -60,7 +77,7 @@ int main()
             if(more.selected&cost)more.pricing=CostOfLiving::ApprovedPreset.quarters;
             auto increased=InspectDraft(more,c);
             if(!increased)continue;
-            assert(increased->points>estimate->points);
+            assert(increased->points>=estimate->points);
             assert(increased->band>=estimate->band);
             ++monotonic;
         }
@@ -77,6 +94,6 @@ int main()
                 assert(previous && next && *next>=*previous);
                 ++priceTransitions;
             }
-    std::cout<<"PASS: "<<valid<<" synthetic difficulty estimates, "<<monotonic<<" compatible additions, "<<priceTransitions<<" monotonic price transitions; distribution "
+    std::cout<<"PASS: "<<valid<<" synthetic overlap-aware difficulty estimates, "<<monotonic<<" compatible additions, "<<priceTransitions<<" monotonic price transitions; distribution "
              <<counts[0]<<"/"<<counts[1]<<"/"<<counts[2]<<"/"<<counts[3]<<" (not a gameplay balance result)\n";
 }
