@@ -1585,16 +1585,21 @@ public:
 #if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
         // Read-only inspection after the native spell stores and script bindings
         // have loaded. Explicit opt-in; not a grant, authorization or startup gate.
-        if (sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentTarnishedSoulDiagnostic", false))
+        bool const inspectTarnished = sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentTarnishedSoulDiagnostic", false);
+        bool const inspectUnbroken = sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentUnbrokenSoulDiagnostic", false);
+        for (uint32 id : {90070u,90071u,90072u,90073u})
         {
-            constexpr uint32 id = 90070;
+            bool const tarnished = id == 90070;
+            if (tarnished ? !inspectTarnished : !inspectUnbroken)
+                continue;
+            uint32 const icon = tarnished ? 3139u : 3273u + (id - 90071u);
             auto const* spell = sSpellMgr->GetSpellInfo(id);
             if (!spell)
-                LOG_INFO("mod-challenge-modes", "Isolated Tarnished Soul SpellInfo: candidate 90070 missing (not granted)");
+                LOG_INFO("mod-challenge-modes", "Isolated Soul SpellInfo: candidate {} missing (not granted)", id);
             else
             {
-                bool const shape = NaxxChallenge::HardcoreRecovery::HasExpectedMarkShape(id);
-                bool const exactFlags = spell->Attributes == 0x84000000u &&
+                bool const shape = NaxxChallenge::HardcoreRecovery::HasExpectedSoulShape(id, tarnished);
+                bool const exactFlags = spell->Attributes == (tarnished ? 0x84000000u : 0x80000000u) &&
                     spell->AttributesEx3 == 0x00100000u && !spell->AttributesEx &&
                     !spell->AttributesEx2 && !spell->AttributesEx4 &&
                     !spell->AttributesEx5 && !spell->AttributesEx6 && !spell->AttributesEx7;
@@ -1604,7 +1609,7 @@ public:
                     spell->RangeEntry->RangeMin[0] == 0.0f && spell->RangeEntry->RangeMin[1] == 0.0f &&
                     spell->RangeEntry->RangeMax[0] == 0.0f && spell->RangeEntry->RangeMax[1] == 0.0f &&
                     spell->DurationEntry && spell->DurationEntry->ID == 21 &&
-                    spell->SpellIconID == 3139 && !spell->ActiveIconID;
+                    spell->SpellIconID == icon && !spell->ActiveIconID;
                 bool const costAndVisual = spell->StackAmount == 1 &&
                     !spell->RecoveryTime && !spell->CategoryRecoveryTime &&
                     !spell->StartRecoveryCategory && !spell->StartRecoveryTime &&
@@ -1617,8 +1622,8 @@ public:
                 auto const scripts = sObjectMgr->GetSpellScriptsBounds(id);
                 bool const noScripts = scripts.first == scripts.second;
                 LOG_INFO("mod-challenge-modes",
-                    "Isolated Tarnished Soul SpellInfo: shape={} exactFlags={} dependencies={} costAndVisual={} noScripts={} (read-only, not granted)",
-                    shape, exactFlags, dependencies, costAndVisual, noScripts);
+                    "Isolated Soul SpellInfo: id={} shape={} exactFlags={} dependencies={} costAndVisual={} noScripts={} (read-only, not granted)",
+                    id, shape, exactFlags, dependencies, costAndVisual, noScripts);
             }
         }
 #endif
