@@ -29,9 +29,19 @@ function mount(){
       });
     }
     optionInputs.push(controls);el("options").append(group);
-    const label=node("label",title(c.id)),select=node("select");
-    select.id="draft-price-"+i;label.htmlFor=select.id;
-    priceInputs.push(select);el("draft-prices").append(label,select);
+    const label=node("label",title(c.id)),slider=node("input"),output=node("output");
+    slider.type="range";slider.min="0";slider.step="1";slider.id="draft-price-"+i;
+    label.htmlFor=slider.id;output.id=slider.id+"-value";output.htmlFor=slider.id;
+    slider.setAttribute("aria-describedby",output.id);
+    const control={slider,output,allowed:[],value:null};
+    slider.addEventListener("input",()=>{
+      const index=slider.valueAsNumber;
+      if(Number.isInteger(index)&&Object.hasOwn(control.allowed,index))
+        control.value=control.allowed[index];
+      showPrice(control);
+    });
+    const wrapper=node("div");wrapper.className="price-slider";wrapper.append(label,output,slider);
+    priceInputs.push(control);el("draft-prices").append(wrapper);
   }
   if(!view.pricing)el("options").append(node("p","Cost of Living is not available in this base."));
   for(const r of view.rules){
@@ -43,14 +53,23 @@ function mount(){
   }
   el("editor").hidden=false;render();
 }
+function showPrice(control){
+  const {slider,output,allowed,value}=control;
+  const index=allowed.indexOf(value);
+  slider.max=String(Math.max(0,allowed.length-1));
+  slider.disabled=allowed.length<=1;
+  slider.value=String(Math.max(0,index));
+  const text=index<0?"No permitted value":(value/4).toFixed(2)+"× (+"+((value-4)*25)+"%)";
+  output.textContent=text;slider.setAttribute("aria-valuetext",text);
+}
 function render(){
   ++revision;el("copy-message").textContent="";
   for(const [i,controls] of optionInputs.entries())
     controls.forEach((b,j)=>b.checked=draft.pricingOptions[i].includes(j+4));
-  for(const [i,select] of priceInputs.entries()){
-    const old=select.value;
-    select.replaceChildren(...draft.pricingOptions[i].map(q=>new Option((q/4).toFixed(2)+"×",String(q))));
-    if(draft.pricingOptions[i].includes(Number(old)))select.value=old;
+  for(const [i,control] of priceInputs.entries()){
+    control.allowed=[...draft.pricingOptions[i]];
+    if(!control.allowed.includes(control.value))control.value=control.allowed[0]??null;
+    showPrice(control);
   }
   el("presets").replaceChildren();
   for(const p of draft.presets){
@@ -61,7 +80,10 @@ function render(){
       el("preset-id").value=p.id;el("preset-name").value=p.name;
       for(const [id,input] of ruleInputs)input.checked=p.ids.includes(id);
       el("draft-prices").hidden=!p.rates;
-      if(p.rates)priceInputs.forEach((s,i)=>s.value=String(p.rates[i]));
+      if(p.rates)priceInputs.forEach((control,i)=>{
+        control.value=control.allowed.includes(p.rates[i])?p.rates[i]:null;
+        showPrice(control);
+      });
       el("preset-message").textContent="Editing "+p.name+". Save to apply proposed changes.";
     });
     const remove=node("button","Remove "+p.name);remove.type="button";
@@ -91,7 +113,7 @@ el("base").addEventListener("change",async()=>{
 el("save-preset").addEventListener("click",()=>{
   if(!editor)return;
   const ids=[...ruleInputs].filter(([,b])=>b.checked).map(([id])=>id);
-  const rates=ids.includes("cost-of-living")?priceInputs.map(s=>s.value===""?null:Number(s.value)):null;
+  const rates=ids.includes("cost-of-living")?priceInputs.map(control=>control.value):null;
   try{
     draft=editor.proposal(draft,el("preset-id").value,el("preset-name").value,ids,rates);
     render();el("preset-message").textContent="Preset saved in local draft only.";
@@ -100,6 +122,7 @@ el("save-preset").addEventListener("click",()=>{
 el("reset-draft").addEventListener("click",()=>{
   if(!editor)return;
   ++importGeneration;draft=editor.fresh();
+  for(const control of priceInputs)control.value=null;
   el("preset-id").value="";el("preset-name").value="";
   for(const b of ruleInputs.values())b.checked=false;
   el("draft-prices").hidden=true;el("preset-message").textContent="";el("import-message").textContent="";
