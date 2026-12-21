@@ -66,12 +66,47 @@ class AuditTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 parse_credits(data)
 
+    def test_later_and_restored_scopes_never_interchange(self):
+        candidates = {707: ("onyxia-wotlk", 0, 0, 10184, 46),
+                      708: ("onyxia-wotlk", 0, 0, 10184, 257),
+                      692: ("naxxramas-wotlk", 12, 1, 59450, 0)}
+        # Synthetic mappings only, not installed DBC evidence.
+        mapping = {707: (249, 2, 0), 708: (249, 1, 0),
+                   692: (533, 0, 12), 900: (249, 2, 0), 901: (533, 2, 33)}
+        credits = {707: (0, 10184), 708: (0, 10184), 692: (1, 59450),
+                   900: (0, 301000), 901: (0, 123)}
+        r = audit(mapping, {}, credits, candidates)
+        self.assertEqual([m["id"] for m in r["matches"]], [692, 708])
+        self.assertEqual(r["issues"][0]["id"], 707)
+        self.assertEqual(r["later_coverage"][0]["missing_script_indices"], [0])
+        self.assertEqual(r["later_coverage"][1]["matched_script_indices"], [0])
+        self.assertEqual([row["id"] for row in r["restored"][0]["scope_credit_rows"]], [707, 900])
+        self.assertEqual([row["id"] for row in r["restored"][1]["invalid_scope_bits"]], [901])
+        self.assertEqual(r["conflicts"][0]["reason"], "duplicate bit")
+        self.assertFalse(r["restored"][1]["observed_credit_rows"])
+        self.assertEqual(r["status"], "review-only")
+
+    def test_wrong_scope_restored_anchor_and_duplicate_later_index(self):
+        candidates = {707: ("onyxia-wotlk", 0, 0, 10184, 46),
+                      708: ("onyxia-wotlk", 0, 0, 10184, 257)}
+        r = audit({707: (249, 0, 0), 708: (249, 0, 1), 900: (249, 1, 2)},
+                  {}, {707: (0, 10184), 708: (0, 10184), 900: (0, 301000),
+                       901: (0, 351019)}, candidates)
+        self.assertEqual(r["later_coverage"][0]["duplicate_script_indices"], [0])
+        self.assertEqual(r["later_coverage"][1]["missing_script_indices"], [0])
+        self.assertEqual(r["restored"][0]["anchor_scope_issues"][0]["id"], 900)
+        self.assertEqual(r["restored"][1]["anchor_scope_issues"][0]["id"], 901)
+        self.assertEqual(r["unresolved_credit_ids"], [901])
+
     def test_pinned_source_candidates(self):
         records = parse_candidates((ROOT / "raid-catalogue-source-candidates.tsv").read_bytes())
-        self.assertEqual(len(records), 43)
+        self.assertEqual(len(records), 75)
         self.assertEqual(records[671], ("molten-core", 8, 0, 12018, 0))
         self.assertEqual(records[788], ("zulgurub", 9, 0, 15083, 0))
         self.assertEqual(records[710], ("temple-of-ahnqiraj", 1, 0, 15544, 0))
+        self.assertEqual(records[692], ("naxxramas-wotlk", 12, 1, 59450, 0))
+        self.assertEqual(records[706], ("naxxramas-wotlk", 14, 0, 15990, 227))
+        self.assertEqual(records[708], ("onyxia-wotlk", 0, 0, 10184, 257))
 
 
 if __name__ == "__main__":
