@@ -31,12 +31,13 @@
       <p id="preset-status" role="status" aria-live="polite">No preset selected.</p>
       <label for="category">Gameplay category</label>
       <select id="category" disabled><option value="">All categories</option></select>
-      <label for="difficulty">Difficulty filter</label>
+      <label for="difficulty">Individual challenge and preset difficulty filter</label>
       <select id="difficulty" disabled>
-        <option>All difficulties — pending balancing</option>
+        <option value="">All difficulties</option>
         <option>Mild</option><option>Medium</option><option>Tough</option><option>Extreme</option>
       </select>
-      <p class="muted">Difficulty labels and scoring are not approved yet.</p>
+      <p class="muted">Revision 2 estimate, approved for isolated testing only. Filters do not change your selection. Cost of Living uses your current price choices.</p>
+      <p id="filter-status" role="status" aria-live="polite"></p>
       <div id="rules"></div>
       <section id="prices" hidden aria-labelledby="prices-heading">
         <h3 id="prices-heading">Cost of Living</h3>
@@ -48,6 +49,7 @@
     <section class="panel preview" aria-labelledby="preview-heading">
       <h2 id="preview-heading">Your selection</h2>
       <p id="selection-status" role="status" aria-live="polite">Load a development catalogue to start.</p>
+      <p id="difficulty-summary" role="status" aria-live="polite">Difficulty: not available.</p>
       <ul id="summary"></ul>
       <p id="price-preview" hidden></p>
       <label for="code">Development selection code</label>
