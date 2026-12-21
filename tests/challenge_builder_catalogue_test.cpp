@@ -33,6 +33,17 @@ int main()
     assert(Inspect({7,hc,CostOfLiving::ApprovedPreset.quarters},c) == Status::UnexpectedPricing);
     assert(Inspect({7,cost,{}},c) == Status::MissingPricing);
     assert(Inspect({7,cost,CostOfLiving::ApprovedPreset.quarters},c) == Status::Candidate);
+    auto full=c;full.installed=full.enabled=full.approved=full.published=all;
+    auto iron=Bit(SETTING_IRON_MAN);
+    for(auto excluded:{SETTING_HARDCORE,SETTING_SEMI_HARDCORE,SETTING_SELF_CRAFTED,SETTING_ITEM_QUALITY_LEVEL})
+    {
+        auto mask=iron|Bit(excluded);
+        assert(!ValidBuilderSelection(mask));
+        assert(Inspect({7,mask,{}},full)==Status::InvalidSelection);
+        auto invalid=full;invalid.reviewedSelections[mask]=true;
+        assert(!ValidCatalogue(invalid));
+    }
+    assert(ValidSelection(iron|hc)); // Legacy registry is deliberately unchanged.
     unsigned tested=0;
     for (std::size_t i=0;i<c.permittedPrices.size();++i)
         for (unsigned q=0;q<256;++q)
