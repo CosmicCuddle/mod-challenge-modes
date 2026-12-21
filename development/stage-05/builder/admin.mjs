@@ -80,11 +80,16 @@ function render(){
       el("preset-id").value=p.id;el("preset-name").value=p.name;
       for(const [id,input] of ruleInputs)input.checked=p.ids.includes(id);
       el("draft-prices").hidden=!p.rates;
+      let replaced=false;
       if(p.rates)priceInputs.forEach((control,i)=>{
-        control.value=control.allowed.includes(p.rates[i])?p.rates[i]:null;
+        const valid=control.allowed.includes(p.rates[i]);
+        control.value=valid?p.rates[i]:control.allowed[0]??null;
+        replaced ||= !valid;
         showPrice(control);
       });
-      el("preset-message").textContent="Editing "+p.name+". Save to apply proposed changes.";
+      el("preset-message").textContent="Editing "+p.name+". "+(replaced?
+        "Some saved rates are no longer permitted. Review the proposed replacements before saving.":
+        "Save to apply proposed changes.");
     });
     const remove=node("button","Remove "+p.name);remove.type="button";
     remove.addEventListener("click",()=>{draft.presets=draft.presets.filter(x=>x.id!==p.id);render();});
@@ -137,6 +142,7 @@ el("import-draft").addEventListener("change",async()=>{
     if(request!==importGeneration||baseGeneration!==generation||oldRevision!==revision)return;
     const next=editor.parse(text);
     draft=next;
+    for(const control of priceInputs)control.value=null;
     el("preset-id").value="";el("preset-name").value="";
     for(const b of ruleInputs.values())b.checked=false;
     el("draft-prices").hidden=true;el("preset-message").textContent="";
