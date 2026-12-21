@@ -14,6 +14,11 @@ assert.equal(restricted.encode(["slow-xp"]),null);
 assert.equal(restricted.describe().pricing,null);
 assert.equal(catalogue.describe().rules.length,9);
 assert.equal(catalogue.describe().pricing.length,7);
+assert.equal(catalogue.describe().presets.length,4);
+assert.equal(restricted.describe().presets.length,0);
+assert.equal(empty.describe().presets.length,0);
+assert.equal(catalogue.describe().presets[0].code,"NXC1:42:slow-xp,cost-of-living:10,10,12,8,6,8,8");
+for(const p of catalogue.describe().presets) assert.ok(catalogue.decode(p.code));
 
 const lines=readFileSync(vectorsPath,"utf8").trim().split("\n");
 let compared=0, passed=0, refused=0, unknown=0;
@@ -45,7 +50,14 @@ const invalid=["NXC1:41:hardcore:-","NXC1:42:hardcore,slow-xp:-","NXC1:42:hardco
 for(const code of invalid) assert.equal(catalogue.decode(code),null);
 const mutations=[
   x=>x.status="published",
-  x=>x.schemaVersion=2,
+  x=>x.schemaVersion=1,
+  x=>delete x.presets,
+  x=>x.presets.push(x.presets[0]),
+  x=>x.presets[0].name=x.presets[1].name,
+  x=>x.presets[0].revision=0,
+  x=>x.presets[0].code="NXC1:41:hardcore:-",
+  x=>x.presets[0].code="NXC1:42:hardcore,slow-xp:-",
+  x=>x.presets[0].code="NXC1:42:cost-of-living:20,4,4,4,4,4,4",
   x=>x.catalogueVersion=0,
   x=>x.secrets="not-allowed",
   x=>x.rules.push(x.rules[0]),
@@ -68,9 +80,12 @@ for(const mutate of mutations) {
 }
 assert.equal(catalogue.encode(["cost-of-living"],Array(7)),null);
 assert.equal(catalogue.encode(Array(1)),null);
+raw.presets[0].name="changed";
 raw.reviewedSelections.length=0;
 raw.pricing.categories[0].allowedQuarters.push(20);
 const view=catalogue.describe();
+view.presets[0].name="changed again";
+assert.equal(catalogue.describe().presets[0].name,"Frugal Adventurer");
 view.rules.length=0;
 view.pricing[0].allowedQuarters.push(20);
 assert.equal(catalogue.encode(["hardcore"]),"NXC1:42:hardcore:-");
