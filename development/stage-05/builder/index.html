@@ -25,6 +25,10 @@
   <div class="layout">
     <section class="panel" aria-labelledby="rules-heading">
       <h2 id="rules-heading">Choose your challenges</h2>
+      <label for="preset">Named development preset</label>
+      <select id="preset" disabled><option value="">Custom selection</option></select>
+      <button id="apply-preset" type="button" disabled>Load preset</button>
+      <p id="preset-status" role="status" aria-live="polite">No preset selected.</p>
       <label for="category">Gameplay category</label>
       <select id="category" disabled><option value="">All categories</option></select>
       <label for="difficulty">Difficulty filter</label>
