@@ -2,6 +2,7 @@
 
 #include "ChallengeBuilderPresets.h"
 #include "ChallengeBuilderRuleCopy.h"
+#include "ChallengeBuilderDifficultyDraft.h"
 #include <ostream>
 
 namespace NaxxChallenge::Builder::Manifest
@@ -45,7 +46,8 @@ inline bool ExportDevelopment(std::ostream& out, Catalogue const& c, std::span<P
     if (!Presets::Valid(presets,c))
         return false;
 
-    out << "{\"schemaVersion\":2,\"status\":\"development-only\",\"catalogueVersion\":" << c.version
+    out << "{\"schemaVersion\":3,\"status\":\"development-only\",\"catalogueVersion\":" << c.version
+        << ",\"difficultyRevision\":" << Difficulty::DraftRevision
         << ",\"codeFormat\":\"NXC1\",\"maxCodeLength\":" << Code::MaxLength
         << ",\"rules\":[";
     bool first = true;
