@@ -10,6 +10,9 @@ function clearCatalogue(){
   model=null;view=null;selected=new Set();rates=[];ruleControls.clear();priceControls.length=0;
   el("rules").replaceChildren();el("price-controls").replaceChildren();
   el("category").replaceChildren(new Option("All categories",""));
+  el("preset").replaceChildren(new Option("Custom selection",""));
+  el("preset").disabled=true;el("apply-preset").disabled=true;
+  el("preset-status").textContent="No preset selected.";
   el("category").disabled=true;el("reset").disabled=true;el("import").disabled=true;
   el("import-code").disabled=true;el("import-code").value="";clearMessages();render();
 }
@@ -20,9 +23,12 @@ function filter(){
 function reset(){
   if(!view)return;
   selected.clear();rates=view.pricing?.map(c=>c.allowedQuarters[0])??[];
+  el("preset").value="";el("preset-status").textContent="No preset selected.";el("apply-preset").disabled=true;
   el("category").value="";el("import-code").value="";filter();clearMessages();render();
 }
 function mount(){
+  for(const p of view.presets)el("preset").add(new Option(p.name+" (v"+p.revision+")",p.id));
+  el("preset").disabled=!view.presets.length;
   const categories=[...new Set(view.rules.map(r=>r.category))];
   for(const c of categories)el("category").add(new Option(title(c),c));
   el("category").disabled=!categories.length;
@@ -74,6 +80,10 @@ function render(){
     !code?"This exact combination or pricing selection has not been reviewed for this catalogue.":
     "Valid development selection — not permission to enroll.";
   el("code").value=code??"";el("copy").disabled=!code;
+  const p=view?.presets.find(p=>p.id===el("preset").value);
+  el("apply-preset").disabled=!p;
+  el("preset-status").textContent=p?(p.code===code?"Exact development preset: "+p.name:
+    "Preset available: "+p.name+". Load to replace your selection."):"No preset selected.";
   el("price-preview").hidden=!cost||!view?.pricing;
   el("price-preview").textContent=cost&&view?.pricing?
     "Illustrative 10 gold discounted cost: "+view.pricing.map((c,i)=>title(c.id)+" "+(rates[i]*2.5).toFixed(2)+"g").join(" · "):"";
@@ -95,6 +105,15 @@ el("manifest-file").addEventListener("change",async()=>{
   }
 });
 el("category").addEventListener("change",filter);
+el("preset").addEventListener("change",render);
+el("apply-preset").addEventListener("click",()=>{
+  const p=view?.presets.find(p=>p.id===el("preset").value);
+  const result=p&&model?.decode(p.code);
+  if(!result)return;
+  selected=new Set(result.ids);
+  rates=result.rates??(view.pricing?.map(c=>c.allowedQuarters[0])??[]);
+  el("category").value="";filter();clearMessages();render();
+});
 el("reset").addEventListener("click",reset);
 el("import").addEventListener("click",()=>{
   const result=model?.decode(el("import-code").value);
