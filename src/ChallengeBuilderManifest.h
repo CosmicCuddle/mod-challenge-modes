@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ChallengeBuilderPresets.h"
+#include "ChallengeBuilderRuleCopy.h"
 #include <ostream>
 
 namespace NaxxChallenge::Builder::Manifest
@@ -58,7 +59,7 @@ inline bool ExportDevelopment(std::ostream& out, Catalogue const& c, std::span<P
             out << ",\"category\":";
             WriteString(out, rule.category);
             out << ",\"description\":";
-            WriteString(out, rule.description);
+            WriteString(out, Copy::Description(rule));
             out << ",\"handlerVersion\":" << rule.handlerVersion << ",\"conflicts\":";
             WriteIds(out, rule.conflicts & c.published);
             out << '}';
