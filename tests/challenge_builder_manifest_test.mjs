@@ -37,6 +37,11 @@ assert.equal(empty.describe().presets.length,0);
 assert.equal(catalogue.describe().presets[0].code,"NXC1:42:slow-xp,cost-of-living:10,10,12,8,6,8,8");
 for(const p of catalogue.describe().presets) assert.ok(catalogue.decode(p.code));
 
+for(const id of ["hardcore","semi-hardcore","self-crafted","item-quality"]){
+  assert.equal(catalogue.encode([id,"iron-man"]),null);
+  assert.equal(catalogue.estimate([id,"iron-man"]),null);
+  assert.ok(catalogue.describe().rules.find(r=>r.id===id).conflicts.includes("iron-man"));
+}
 const lines=readFileSync(vectorsPath,"utf8").trim().split("\n");
 let compared=0, passed=0, refused=0, unknown=0;
 for(const line of lines) {
@@ -72,6 +77,7 @@ const mutations=[
   x=>x.status="published",
   x=>x.schemaVersion=1,
   x=>x.schemaVersion=2,
+  x=>x.schemaVersion=3,
   x=>x.difficultyRevision=1,
   x=>delete x.difficultyRevision,
   x=>x.rules[0].handlerVersion=2,
@@ -87,6 +93,8 @@ const mutations=[
   x=>x.rules.push(x.rules[0]),
   x=>x.rules[0].handlerVersion=0,
   x=>x.rules[0].conflicts=[],
+  x=>{for(const r of x.rules)if(r.id==="iron-man")r.conflicts=r.conflicts.filter(id=>id!=="hardcore");else if(r.id==="hardcore")r.conflicts=r.conflicts.filter(id=>id!=="iron-man");},
+  x=>x.reviewedSelections.push(["hardcore","iron-man"]),
   x=>x.reviewedSelections.push(["hardcore","semi-hardcore"]),
   x=>x.reviewedSelections.push(["unpublished"]),
   x=>x.pricing.guildRepairsAllowed=true,
