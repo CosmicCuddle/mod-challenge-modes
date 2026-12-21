@@ -69,6 +69,19 @@ int main(int argc, char** argv)
             auto code = Code::Encode(s,c);
             if (code) Manifest::WriteString(std::cout,*code);
             else std::cout << "null";
+            std::cout << ",\"difficulty\":";
+            auto d=Difficulty::InspectDraft(s,c);
+            if (!d) std::cout << "null";
+            else
+            {
+                constexpr std::array<std::string_view,4> bands{"Mild","Medium","Tough","Extreme"};
+                auto const& a=d->burden;
+                std::cout << "{\"points\":" << d->points << ",\"band\":";
+                Manifest::WriteString(std::cout,bands[static_cast<unsigned>(d->band)]);
+                std::cout << ",\"burden\":{\"death\":" << a.death << ",\"equipment\":" << a.equipment
+                    << ",\"experience\":" << a.experience << ",\"economy\":" << a.economy
+                    << ",\"other\":" << a.other << "}}";
+            }
             std::cout << "}\n";
         };
         auto cost=Bit(SETTING_COST_OF_LIVING);
