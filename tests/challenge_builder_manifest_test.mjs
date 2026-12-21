@@ -15,7 +15,7 @@ assert.equal(restricted.describe().pricing,null);
 assert.equal(catalogue.describe().rules.length,9);
 const copy=new Map(catalogue.describe().rules.map(r=>[r.id,r.description]));
 for(const [id,fragment] of [
-  ["hardcore","Recovery and permanent reward delivery are not active"],
+  ["hardcore","recovery and permanent reward delivery are not active"],
   ["semi-hardcore","Being killed by a creature"],
   ["self-crafted","identify your character as its creator"],
   ["item-quality","poor (grey) or normal (white)"],
