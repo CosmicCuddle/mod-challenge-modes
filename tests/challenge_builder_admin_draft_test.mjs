@@ -18,6 +18,7 @@ draft=editor.proposal(draft,"frugal-adventurer","Changed name",["cost-of-living"
 assert.equal(draft.presets[0].revision,2);
 assert.throws(()=>editor.proposal(draft,"bad","Bad",["hardcore","slow-xp"],null));
 assert.throws(()=>editor.proposal(draft,"bad","Bad",["hardcore","semi-hardcore"],null));
+assert.throws(()=>editor.proposal(draft,"bad","Bad",["hardcore","iron-man"],null));
 assert.throws(()=>editor.proposal(draft,"bad","Bad",["hardcore"],[4,4,4,4,4,4,4]));
 assert.throws(()=>editor.proposal(draft,"bad","Bad",["unknown"],null));
 assert.throws(()=>editor.proposal(draft,"bad","Long Road",["hardcore"],null));
