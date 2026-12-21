@@ -171,3 +171,29 @@ Four Horsemen: instance_naxxramas.cpp L585+ counts dead members of HorsemanDataG
 Core src/server/shared/DataStores/DBCEnums.h defines raid difficulties 0/1 normal and 2/3 heroic. Prior exact IP 40b101f750152edbd8d21a5a7ff19a7454baeb3a source review recorded RAID_DIFFICULTY_10MAN_HEROIC (2) for restored 40-player Onyxia/Naxxramas. This is a pinned source expectation, not live evidence. IP default branch connector searches for restored entry IDs and encounter SQL yielded no results; no conclusion about absence of installed overlays. No fresh pinned IP file enumeration this checkpoint.
 
 Offline audit now rejects later candidate rows mapped into restored difficulty scope; independently reports source-index coverage for expected later normal difficulties 0/1, missing/duplicate states, every effective credit in restored source scopes (maps 249/533, difficulty 2), wrong-scope/missing restored final-boss anchors, out-of-range bits and conflicts. A missing final-boss anchor does not hide other scoped records. Mapping audit remains review-only, not native loaded-state verification or a required encounter catalogue. No new required/optional decision, personal participation evidence, reward ID or reward amount assigned. Original source candidates preserved. Cumulative 75 candidate rows across seven base raid names, 32 added; zero approved runtime entries. Need current effective SQL and DBC evidence per #93, including restored roster and client patch identity; shared writer #91 remains blocked. No production, schema, raid scripts, enrollment or award changes.
+
+
+## Batch 04 — Burning Crusade source roster (21 December 2026)
+
+Pinned core bffb3f51adbaf73db2546c6d432cbcd8651998e4, base instance_encounters.sql and instance_template.sql. Joined source SQL credit rows to the encounter enum order in the following headers (under src/server/scripts). The numeric map IDs are independently confirmed by instance_template's named script. All 50 rows use creditType 0; this does not imply a direct player kill. Source index is not the DBC bit; no difficulty assignment inferred from raid size.
+
+| Raid | Map | Base SQL entry range | Count | Header |
+| --- | ---: | --- | ---: | --- |
+| Black Temple | 564 | 601–609 | 9 | Outland/BlackTemple/black_temple.h |
+| Hyjal | 534 | 618–622 | 5 | Kalimdor/CavernsOfTime/BattleForMountHyjal/hyjal.h |
+| Serpentshrine Cavern | 548 | 623–628 | 6 | Outland/CoilfangReservoir/SerpentShrine/serpent_shrine.h |
+| Gruul's Lair | 565 | 649–650 | 2 | Outland/GruulsLair/gruuls_lair.h |
+| Magtheridon's Lair | 544 | 651 | 1 | Outland/HellfireCitadel/MagtheridonsLair/magtheridons_lair.h |
+| Karazhan | 532 | 652–662 | 11 | EasternKingdoms/Karazhan/karazhan.h |
+| Sunwell Plateau | 580 | 724–729 | 6 | EasternKingdoms/SunwellPlateau/sunwell_plateau.h |
+| Tempest Keep: The Eye | 550 | 730–733 | 4 | Outland/TempestKeep/Eye/the_eye.h |
+| Zul'Aman | 568 | 778–783 | 6 | EasternKingdoms/ZulAman/zulaman.h |
+
+Special cases verified from pinned source:
+- Karazhan instance_karazhan.cpp L320 explicitly updates kill-creature encounter credit 16812 (Barnes) on Opera completion. Do not require Barnes's death, or treat the individual performances as three independent reward encounters. Actual performance and participant evidence still required.
+- Karazhan base chess credit is 22520. boss_chess_event.cpp L557/L626 shows PvE success paths setting DATA_CHESS_EVENT DONE and CHESS_PHASE_PVE_FINISHED; L567/L636 also show SPECIAL paths returning DONE. Do not accept a bare DONE state or every chess piece death as earned PvE participation. Exact origin of credit 22520 and replay behavior remain to be verified. Header lists optional servants' quarter bosses and DATA_MIRKBLOOD outside the 11 base encounter indices; no reward-required/optional policy inferred.
+- Black Temple boss_illidari_council.cpp L187–193 explicitly emits encounter credit using the controller's entry then kills surviving members. Base credit is 23426, not four separate council rewards. Reliquary source base credit 23420 differs from the header's main controller entry 22856; final essence phase and complete credit path need further review.
+- Sunwell source header distinguishes Sathrovarr (24892) from Kalecgos (24850), Entropius (25840) from M'uru (25741), and individual twins. Base rows 724/727/728 use Sathrovarr, Sacrolash and Entropius respectively. boss_eredar_twins.cpp L181/L315 branches on sister-dead state. Need both kill orders and actual accepted aggregate credit; no first-death or phase-transition entitlement.
+- Zul'Aman timed run, optional rewards/chests and scripted events are distinct from the six source boss indices. No new timed reward policy.
+
+Offline audit extends MAPS and TBC coverage. Reviews all observed effective scopes for each included TBC map even when every expected source ID is absent; reports unexpected credit rows and duplicates, missing script indices per observed difficulty (null difficulty when no mapping exists), no guessing normal/heroic. It remains review-only. Source entries now total 125 across 16 base raid identities (75 + 50); 0 approved runtime entries. Exact installed DBC/SQL, loaded script state, custom IP changes, required/optional decisions, personal participation, reward values and assets remain open. No runtime changes or new ID allocation. Next remaining WotLK raid source roster and actual asset evidence.
