@@ -11,9 +11,9 @@ constexpr std::string_view Description(Rule const& rule)
     switch (rule.slot)
     {
         case SETTING_HARDCORE:
-            return "Death ends the Hardcore run permanently. Approved recovery design: a recorded death at level 11 or above may allow a deliberate Spirit Healer recovery outside Hardcore, retaining compatible challenges and earned boons. Recovery and permanent reward delivery are not active in this preview.";
+            return "Death ends the Hardcore run permanently. Approved recovery design: a recorded death at level 11 or above may allow a deliberate Spirit Healer recovery outside Hardcore, retaining compatible challenges and earned boons. Planned Unbroken Soul milestones are levels 60, 70 and 80; recovery and permanent reward delivery are not active in this preview.";
         case SETTING_SEMI_HARDCORE:
-            return "Being killed by a creature forfeits equipped gear and carried money. The existing penalty does not target banked or bagged items. Durable penalty handling and its gameplay acceptance remain subject to integration testing.";
+            return "Being killed by a creature forfeits equipped gear and carried money. The penalty targets gear equipped at death, rather than all bag or bank inventory. Durable penalty handling and its gameplay acceptance remain subject to integration testing.";
         case SETTING_SELF_CRAFTED:
             return "Equipment must support a creator signature and identify your character as its creator. Items crafted by another character do not qualify. Starting equipment and other admission checks are resolved by the server.";
         case SETTING_ITEM_QUALITY_LEVEL:
