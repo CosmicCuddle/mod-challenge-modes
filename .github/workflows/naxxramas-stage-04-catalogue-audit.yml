@@ -9,6 +9,8 @@ on:
       - 'development/stage-04/raid-catalogue-source-candidates.tsv'
       - 'development/stage-04/audit_reward_assets.py'
       - 'development/stage-04/test_audit_reward_assets.py'
+      - 'development/stage-04/stage_spell_dbc.py'
+      - 'development/stage-04/test_stage_spell_dbc.py'
       - '.github/workflows/naxxramas-stage-04-catalogue-audit.yml'
   workflow_dispatch:
 permissions:
@@ -23,4 +25,4 @@ jobs:
           persist-credentials: false
       - name: Verify offline parser and source reconciliation
         working-directory: development/stage-04
-        run: python3 -m unittest -v test_audit_raid_catalogue.py test_audit_reward_assets.py
+        run: python3 -m unittest -v test_audit_raid_catalogue.py test_audit_reward_assets.py test_stage_spell_dbc.py
