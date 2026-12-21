@@ -164,7 +164,7 @@ assert any("challenge" in k.lower() for k in module_files)
 for path in [world] + [etc / "modules" / n.removesuffix(".dist") for n in module_files if "challenge" in n.lower()]:
     raw = path.read_text(encoding="utf-8")
     for key, value in alpha_options.items():
-        assert re.findall(r"(?m)^[ \\t]*" + re.escape(key) + r"[ \\t]*=[ \\t]*(.*)$", raw) == [value], (path.name, key)
+        assert re.findall(r"(?m)^[ \t]*" + re.escape(key) + r"[ \t]*=[ \t]*(.*)$", raw) == [value], (path.name, key)
 print("PASS: Alpha smoke configuration, all 32 reward maps empty, enrollment and diagnostics off", flush=True)
 out = logs / "worldserver.stdout"
 with out.open("w") as stream:
