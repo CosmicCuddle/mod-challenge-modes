@@ -1,0 +1,30 @@
+name: Challenge Modes private Alpha scope
+on:
+  push:
+    branches:
+      - naxxramas/alpha-preparation
+    paths:
+      - 'src/**'
+      - 'tests/challenge_alpha_scope_test.cpp'
+      - '.github/workflows/naxxramas-alpha-scope.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify restricted Alpha boundary and existing policies
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_alpha_scope_test.cpp -o /tmp/alpha-scope
+          /tmp/alpha-scope
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/alpha-snapshot
+          /tmp/alpha-snapshot
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_cost_of_living_test.cpp -o /tmp/alpha-pricing
+          /tmp/alpha-pricing
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_hardcore_recovery_test.cpp -o /tmp/alpha-recovery
+          /tmp/alpha-recovery
