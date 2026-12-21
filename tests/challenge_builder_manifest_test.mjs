@@ -13,6 +13,9 @@ assert.equal(restricted.encode(["hardcore"]),"NXC1:42:hardcore:-");
 assert.equal(restricted.encode(["slow-xp"]),null);
 assert.equal(restricted.describe().pricing,null);
 assert.equal(catalogue.describe().rules.length,9);
+assert.equal(catalogue.describe().difficultyRevision,2);
+assert.equal(empty.estimate(["hardcore"]),null);
+assert.equal(restricted.estimate(["hardcore"]).band,"Extreme");
 const copy=new Map(catalogue.describe().rules.map(r=>[r.id,r.description]));
 for(const [id,fragment] of [
   ["hardcore","recovery and permanent reward delivery are not active"],
@@ -41,10 +44,13 @@ for(const line of lines) {
   if(row.unknownBits) {
     // Reserved/internal bits cannot be expressed as public IDs.
     assert.equal(row.code,null);
+    assert.equal(row.difficulty,null);
     unknown++;
     continue;
   }
   assert.equal(catalogue.encode(row.ids,row.pricing),row.code);
+  assert.deepEqual(catalogue.estimate(row.ids,row.pricing),row.difficulty);
+  assert.deepEqual(catalogue.estimate([...row.ids].reverse(),row.pricing),row.difficulty);
   if(row.code!==null) {
     const decoded=catalogue.decode(row.code);
     assert.deepEqual(decoded,{catalogueVersion:42,ids:row.ids,rates:row.pricing});
@@ -65,6 +71,10 @@ for(const code of invalid) assert.equal(catalogue.decode(code),null);
 const mutations=[
   x=>x.status="published",
   x=>x.schemaVersion=1,
+  x=>x.schemaVersion=2,
+  x=>x.difficultyRevision=1,
+  x=>delete x.difficultyRevision,
+  x=>x.rules[0].handlerVersion=2,
   x=>delete x.presets,
   x=>x.presets.push(x.presets[0]),
   x=>x.presets[0].name=x.presets[1].name,
@@ -104,4 +114,4 @@ view.rules.length=0;
 view.pricing[0].allowedQuarters.push(20);
 assert.equal(catalogue.encode(["hardcore"]),"NXC1:42:hardcore:-");
 assert.equal(catalogue.encode(["cost-of-living"],[20,4,4,4,4,4,4]),null);
-console.log("PASS: "+compared+" native/browser code parity cases ("+passed+" candidates, "+refused+" refusals), "+unknown+" reserved-bit refusals, malformed manifest and immutable view checks");
+console.log("PASS: "+compared+" native/browser code and difficulty parity cases ("+passed+" candidates, "+refused+" refusals), "+unknown+" reserved-bit refusals, malformed manifest and immutable view checks");
