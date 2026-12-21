@@ -21,6 +21,21 @@ try{
   await load(synthetic);
   assert.equal(await page.locator("#rules input").count(),9);
   assert.equal(await page.locator("#difficulty").isDisabled(),true);
+  assert.equal(await page.locator("#preset option").count(),5);
+  await page.locator("#preset").selectOption("frugal-adventurer");
+  await expectCode("");
+  await page.getByRole("button",{name:"Load preset"}).click();
+  await expectCode("NXC1:42:slow-xp,cost-of-living:10,10,12,8,6,8,8");
+  assert.equal(await page.locator("#rule-slow-xp").isChecked(),true);
+  assert.equal(await page.locator("#price-riding").inputValue(),"10");
+  assert.match(await page.locator("#preset-status").innerText(),/Exact development preset/);
+  await page.locator("#price-riding").selectOption("4");
+  assert.match(await page.locator("#preset-status").innerText(),/Load to replace/);
+  await page.getByRole("button",{name:"Load preset"}).click();
+  await expectCode("NXC1:42:slow-xp,cost-of-living:10,10,12,8,6,8,8");
+  await page.getByRole("button",{name:"Reset selection"}).click();
+  assert.equal(await page.locator("#preset").inputValue(),"");
+  await expectCode("");
   await choose("hardcore");
   await expectCode("NXC1:42:hardcore:-");
   await copy.click();
@@ -69,11 +84,13 @@ try{
   await choose("hardcore");
   assert.equal(await page.locator("#summary li").count(),1);
   await load(restricted);
+  assert.equal(await page.locator("#preset").isDisabled(),true);
   assert.equal(await page.locator("#rules input").count(),1);
   await expectCode("");
   await choose("hardcore");
   await expectCode("NXC1:42:hardcore:-");
   await load(empty);
+  assert.equal(await page.locator("#preset").isDisabled(),true);
   assert.match(await page.locator("#selection-status").innerText(),/No selectable rules/);
   assert.equal(await copy.isDisabled(),true);
   assert.equal(await page.locator("#rules input").count(),0);
@@ -89,6 +106,6 @@ try{
   assert.equal(await page.locator("#rules input").count(),0);
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
-  console.log("PASS: desktop/mobile Chromium, clipboard, keyboard, conflict/price/filter/reset/import, restricted/empty/invalid catalogue, no external requests");
+  console.log("PASS: desktop/mobile Chromium, clipboard, keyboard, conflict/price/filter/reset/import/presets, restricted/empty/invalid catalogue, no external requests");
   await context.close();
 }finally{await browser.close();}
