@@ -53,6 +53,13 @@ class AuditTests(unittest.TestCase):
         self.assertFalse(r["restored"][1]["observed_credit_rows"])
         self.assertIn("unverified", r["restored"][0]["status"])
 
+    def test_quoted_database_exports(self):
+        self.assertEqual(parse_overlay(b'"ID"\t"MapID"\t"Difficulty"\t"Bit"\r\n"895"\t"249"\t"2"\t"0"\r\n'), {895: (249, 2, 0)})
+        self.assertEqual(parse_credits(b'"entry"\t"creditType"\t"creditEntry"\r\n"1009"\t"1"\t"59450"\r\n'), {1009: (1, 59450)})
+        for line in [b'"1"\t0\t"1"', b'"1\t"0"\t"1"', b'"1"""\t"0"\t"1"', b'"1"\t"0"\t"-1"', b'"1"\t"0"\t"4294967296"']:
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                parse_credits(b'"entry"\t"creditType"\t"creditEntry"\n'+line+b'\n')
+
     def test_bad_inputs_refused(self):
         for data in [b"", dbc([(663, 409, 0, 9)])[:-1],
                      dbc([(663, 409, 0, 9), (663, 409, 0, 2)]),
