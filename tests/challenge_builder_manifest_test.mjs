@@ -56,12 +56,18 @@ const mutations=[
   x=>x.pricing.guildRepairsAllowed=true,
   x=>x.pricing.categories[0].allowedQuarters=[3],
   x=>x.pricing.categories[0].allowedQuarters=[4,4],
-  x=>x.pricing.categories.pop()
+  x=>x.pricing.categories.pop(),
+  x=>x.pricing.categories.reverse(),
+  x=>delete x.pricing.categories[0].allowedQuarters[0],
+  x=>delete x.rules[0],
+  x=>delete x.reviewedSelections[0]
 ];
 for(const mutate of mutations) {
   const bad=structuredClone(raw);mutate(bad);
   assert.throws(()=>loadManifest(bad),/Invalid development catalogue/);
 }
+assert.equal(catalogue.encode(["cost-of-living"],Array(7)),null);
+assert.equal(catalogue.encode(Array(1)),null);
 raw.reviewedSelections.length=0;
 raw.pricing.categories[0].allowedQuarters.push(20);
 const view=catalogue.describe();
