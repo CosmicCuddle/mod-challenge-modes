@@ -74,11 +74,22 @@ function mount(){
   }
   if(!view.rules.length)el("rules").append(node("p","No selectable rules in this catalogue."));
   for(const [i,c] of (view.pricing??[]).entries()){
-    const id="price-"+c.id,label=node("label",title(c.id)),select=node("select");
-    label.htmlFor=id;select.id=id;
-    for(const q of c.allowedQuarters)select.add(new Option((q/4).toFixed(2)+"× (+"+((q-4)*25)+"%)",String(q)));
-    select.addEventListener("change",()=>{rates[i]=Number(select.value);clearMessages();render();});
-    priceControls.push(select);el("price-controls").append(label,select);
+    // Range positions are indexes into the exact allowlist, not multipliers.
+    // Sparse options therefore cannot accidentally expose intermediate rates.
+    const id="price-"+c.id,label=node("label",title(c.id)),slider=node("input"),output=node("output");
+    label.htmlFor=id;slider.id=id;slider.type="range";slider.min="0";
+    slider.max=String(c.allowedQuarters.length-1);slider.step="1";
+    slider.disabled=c.allowedQuarters.length===1;
+    output.id=id+"-value";output.htmlFor=id;
+    slider.setAttribute("aria-describedby",output.id);
+    slider.addEventListener("input",()=>{
+      const index=slider.valueAsNumber;
+      if(Number.isInteger(index)&&Object.hasOwn(c.allowedQuarters,index))rates[i]=c.allowedQuarters[index];
+      clearMessages();render();
+    });
+    const wrapper=node("div");wrapper.className="price-slider";
+    wrapper.append(label,output,slider);
+    priceControls.push({slider,output,allowed:c.allowedQuarters});el("price-controls").append(wrapper);
   }
   reset();
 }
@@ -86,7 +97,14 @@ function render(){
   ++revision;
   const cost=selected.has("cost-of-living");
   for(const [id,{box}] of ruleControls)box.checked=selected.has(id);
-  priceControls.forEach((select,i)=>select.value=String(rates[i]));
+  priceControls.forEach(({slider,output,allowed},i)=>{
+    const index=allowed.indexOf(rates[i]);
+    if(index<0)return; // Existing catalogue validation remains authoritative.
+    slider.value=String(index);
+    const value=(rates[i]/4).toFixed(2)+"× (+"+((rates[i]-4)*25)+"%)";
+    output.textContent=value;
+    slider.setAttribute("aria-valuetext",value+(allowed.length===1?" — fixed allowed value":""));
+  });
   el("prices").hidden=!cost||!view?.pricing;
   el("summary").replaceChildren();
   for(const rule of view?.rules??[])if(selected.has(rule.id))el("summary").append(node("li",title(rule.id)+": "+rule.description));
