@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {loadManifest} from "../development/stage-05/builder/catalogue.mjs";
+
+const [syntheticPath,restrictedPath,emptyPath,vectorsPath]=process.argv.slice(2);
+const read=p=>JSON.parse(readFileSync(p,"utf8"));
+const raw=read(syntheticPath);
+const catalogue=loadManifest(raw);
+const restricted=loadManifest(read(restrictedPath));
+const empty=loadManifest(read(emptyPath));
+assert.equal(empty.encode(["hardcore"]),null);
+assert.equal(restricted.encode(["hardcore"]),"NXC1:42:hardcore:-");
+assert.equal(restricted.encode(["slow-xp"]),null);
+assert.equal(restricted.describe().pricing,null);
+assert.equal(catalogue.describe().rules.length,9);
+assert.equal(catalogue.describe().pricing.length,7);
+
+const lines=readFileSync(vectorsPath,"utf8").trim().split("\n");
+let compared=0, passed=0, refused=0, unknown=0;
+for(const line of lines) {
+  const row=JSON.parse(line);
+  if(row.unknownBits) {
+    // Reserved/internal bits cannot be expressed as public IDs.
+    assert.equal(row.code,null);
+    unknown++;
+    continue;
+  }
+  assert.equal(catalogue.encode(row.ids,row.pricing),row.code);
+  if(row.code!==null) {
+    const decoded=catalogue.decode(row.code);
+    assert.deepEqual(decoded,{catalogueVersion:42,ids:row.ids,rates:row.pricing});
+    assert.equal(catalogue.encode([...row.ids].reverse(),row.pricing),row.code);
+    passed++;
+  } else refused++;
+  compared++;
+}
+assert.equal(lines.length,2816);
+assert.equal(unknown,512);
+assert.equal(compared,2304);
+assert.ok(passed>0&&refused>0);
+const invalid=["NXC1:41:hardcore:-","NXC1:42:hardcore,slow-xp:-","NXC1:42:hardcore,hardcore:-",
+  "NXC1:42:unknown:-","NXC1:042:hardcore:-","NXC1:42:hardcore:- ","NXC1:42:hardcore:-\n",
+  "NXC1:42:hardcore:-\0","NXC1:42:cost-of-living:4,4,4,4,4,4,256",
+  "NXC1:42:cost-of-living:4,4,4,4,4,4,4,4","NXC2:42:hardcore:-","x".repeat(193)];
+for(const code of invalid) assert.equal(catalogue.decode(code),null);
+const mutations=[
+  x=>x.status="published",
+  x=>x.schemaVersion=2,
+  x=>x.catalogueVersion=0,
+  x=>x.secrets="not-allowed",
+  x=>x.rules.push(x.rules[0]),
+  x=>x.rules[0].handlerVersion=0,
+  x=>x.rules[0].conflicts=[],
+  x=>x.reviewedSelections.push(["hardcore","semi-hardcore"]),
+  x=>x.reviewedSelections.push(["unpublished"]),
+  x=>x.pricing.guildRepairsAllowed=true,
+  x=>x.pricing.categories[0].allowedQuarters=[3],
+  x=>x.pricing.categories[0].allowedQuarters=[4,4],
+  x=>x.pricing.categories.pop()
+];
+for(const mutate of mutations) {
+  const bad=structuredClone(raw);mutate(bad);
+  assert.throws(()=>loadManifest(bad),/Invalid development catalogue/);
+}
+raw.reviewedSelections.length=0;
+raw.pricing.categories[0].allowedQuarters.push(20);
+const view=catalogue.describe();
+view.rules.length=0;
+view.pricing[0].allowedQuarters.push(20);
+assert.equal(catalogue.encode(["hardcore"]),"NXC1:42:hardcore:-");
+assert.equal(catalogue.encode(["cost-of-living"],[20,4,4,4,4,4,4]),null);
+console.log("PASS: "+compared+" native/browser code parity cases ("+passed+" candidates, "+refused+" refusals), "+unknown+" reserved-bit refusals, malformed manifest and immutable view checks");
