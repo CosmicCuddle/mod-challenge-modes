@@ -7,25 +7,25 @@
 
 namespace NaxxChallenge::HardcoreRecovery
 {
-// Read-only check of one prospective runtime SpellInfo. No ID allocated,
-// no caller that applies an aura. Not proof against external SQL/scripts,
+// Read-only check of one provisionally allocated Soul SpellInfo.
+// No caller that applies an aura. Not proof against external SQL/scripts,
 // global aura hooks, incoming references or mismatched client assets.
-inline bool HasExpectedMarkShape(uint32 id)
+inline bool HasExpectedSoulShape(uint32 id, bool tarnished)
 {
-    if (!id || id >= SPELL_LINKED_MAX_SPELLS)
+    if ((tarnished ? id != 90070 : (id < 90071 || id > 90073)) || id >= SPELL_LINKED_MAX_SPELLS)
         return false;
     auto const* spell = sSpellMgr->GetSpellInfo(id);
     if (!spell || spell->Id != id || !spell->SpellName[0] ||
-        std::string_view(spell->SpellName[0]) != "Tarnished Soul" ||
-        spell->IsPassive() || spell->IsPositive() ||
-        !spell->HasAttribute(SPELL_ATTR0_AURA_IS_DEBUFF) ||
+        std::string_view(spell->SpellName[0]) != (tarnished ? "Tarnished Soul" : "Unbroken Soul") ||
+        spell->IsPassive() || spell->IsPositive() == tarnished ||
+        spell->HasAttribute(SPELL_ATTR0_AURA_IS_DEBUFF) != tarnished ||
         !spell->HasAttribute(SPELL_ATTR0_NO_AURA_CANCEL) ||
         !spell->HasAttribute(SPELL_ATTR3_ALLOW_AURA_WHILE_DEAD) ||
         spell->GetDuration() != -1 || spell->GetMaxDuration() != -1 ||
         spell->Dispel != DISPEL_NONE || spell->Mechanic != MECHANIC_NONE ||
         spell->SpellFamilyName != SPELLFAMILY_GENERIC ||
         spell->SpellFamilyFlags[0] || spell->SpellFamilyFlags[1] || spell->SpellFamilyFlags[2] ||
-        spell->StackAmount > 1 || spell->ProcFlags || spell->ProcChance || spell->ProcCharges ||
+        spell->StackAmount != 1 || spell->ProcFlags || spell->ProcChance || spell->ProcCharges ||
         spell->AuraInterruptFlags || spell->ManaCost || spell->ManaCostPerlevel ||
         spell->ManaPerSecond || spell->ManaPerSecondPerLevel || spell->ManaCostPercentage ||
         spell->RuneCostID || !spell->SpellIconID || spell->ChainEntry ||
@@ -52,6 +52,10 @@ inline bool HasExpectedMarkShape(uint32 id)
     auto const area = sSpellMgr->GetSpellAreaMapBounds(id);
     auto const dependentArea = sSpellMgr->GetSpellAreaForAuraMapBounds(id);
     return area.first == area.second && dependentArea.first == dependentArea.second;
+}
+inline bool HasExpectedMarkShape(uint32 id)
+{
+    return HasExpectedSoulShape(id, true);
 }
 }
 #endif
