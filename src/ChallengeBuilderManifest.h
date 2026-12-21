@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ChallengeBuilderSelectionCode.h"
+#include "ChallengeBuilderPresets.h"
 #include <ostream>
 
 namespace NaxxChallenge::Builder::Manifest
@@ -39,12 +39,12 @@ inline void WriteIds(std::ostream& out, RuleMask mask)
     out << ']';
 }
 
-inline bool ExportDevelopment(std::ostream& out, Catalogue const& c)
+inline bool ExportDevelopment(std::ostream& out, Catalogue const& c, std::span<Presets::Preset const> presets = {})
 {
-    if (!ValidCatalogue(c))
+    if (!Presets::Valid(presets,c))
         return false;
 
-    out << "{\"schemaVersion\":1,\"status\":\"development-only\",\"catalogueVersion\":" << c.version
+    out << "{\"schemaVersion\":2,\"status\":\"development-only\",\"catalogueVersion\":" << c.version
         << ",\"codeFormat\":\"NXC1\",\"maxCodeLength\":" << Code::MaxLength
         << ",\"rules\":[";
     bool first = true;
@@ -97,7 +97,19 @@ inline bool ExportDevelopment(std::ostream& out, Catalogue const& c)
         }
         out << "]}";
     }
-    out << "}\n";
+    out << ",\"presets\":[";
+    first = true;
+    for (auto const& p : presets)
+    {
+        if (!first) out << ',';
+        first = false;
+        out << "{\"id\":"; WriteString(out,p.id);
+        out << ",\"name\":"; WriteString(out,p.name);
+        out << ",\"revision\":" << p.revision << ",\"code\":";
+        WriteString(out,*Code::Encode(p.selection,c));
+        out << '}';
+    }
+    out << "]}\n";
     return static_cast<bool>(out);
 }
 }
