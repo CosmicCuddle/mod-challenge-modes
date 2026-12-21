@@ -2,6 +2,7 @@
 #define NAXXRAMAS_CHALLENGE_RAID_PARTICIPATION_POLICY_H
 
 #include "ChallengeMilestoneRewardPolicy.h"
+#include <initializer_list>
 
 // Isolated policy only. No native collection, persistence or grant path.
 // All verification fields require independent native provenance.
@@ -36,7 +37,8 @@ constexpr ParticipationStatus InspectCompletion(
     if (!(presence.attempt == c.attempt) || presence.guid != p.guid ||
         presence.runActivatedAt != p.runActivatedAt ||
         presence.completedEvent != c.completedEvent ||
-        !presence.participationAttachment || !presence.completionAttachment)
+        !presence.participationAttachment ||
+        (presence.connected == Verification::VerifiedYes && !presence.completionAttachment))
         return S::Invalid;
 
     auto joined = InspectAttemptParticipation(c,evidence.participation,evidence.identified);
