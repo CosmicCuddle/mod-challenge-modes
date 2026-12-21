@@ -14,8 +14,8 @@ const MAX_COMBINATIONS = 215;
 
 export function loadManifest(raw) {
   const reject = () => { throw new Error("Invalid development catalogue"); };
-  if (!exactKeys(raw,["schemaVersion","status","catalogueVersion","codeFormat","maxCodeLength","rules","reviewedSelections","pricing"]) ||
-      raw.schemaVersion !== 1 || raw.status !== "development-only" ||
+  if (!exactKeys(raw,["schemaVersion","status","catalogueVersion","codeFormat","maxCodeLength","rules","reviewedSelections","pricing","presets"]) ||
+      raw.schemaVersion !== 2 || raw.status !== "development-only" ||
       !uint32(raw.catalogueVersion) || raw.codeFormat !== "NXC1" ||
       raw.maxCodeLength !== 192 || !Array.isArray(raw.rules) || raw.rules.length > MAX_RULES || !dense(raw.rules) ||
       !Array.isArray(raw.reviewedSelections) || raw.reviewedSelections.length > MAX_COMBINATIONS || !dense(raw.reviewedSelections)) reject();
@@ -92,9 +92,20 @@ export function loadManifest(raw) {
     if(encode(ids,rates,v)!==code) return null;
     return {catalogueVersion:v,ids,rates};
   }
+  const presets=[];
+  if(!Array.isArray(raw.presets)||raw.presets.length>64||!dense(raw.presets))reject();
+  for(const p of raw.presets){
+    if(!exactKeys(p,["id","name","revision","code"])||!safeId(p.id)||
+      typeof p.name!=="string"||p.name.length<1||p.name.length>80||
+      p.name.trim()!==p.name||!/^[\x20-\x7e]+$/.test(p.name)||
+      !uint32(p.revision)||!decode(p.code)||
+      presets.some(old=>old.id===p.id||old.name===p.name))reject();
+    presets.push({id:p.id,name:p.name,revision:p.revision,code:p.code});
+  }
   function describe() {
     return {version,rules:rules.map(r=>({...r,conflicts:[...r.conflicts]})),
-      pricing:pricing?.map(c=>({id:c.id,allowedQuarters:[...c.allowedQuarters]}))??null};
+      pricing:pricing?.map(c=>({id:c.id,allowedQuarters:[...c.allowedQuarters]}))??null,
+      presets:presets.map(p=>({...p}))};
   }
   return Object.freeze({encode,decode,describe});
 }
