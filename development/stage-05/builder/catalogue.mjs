@@ -9,20 +9,22 @@ const safeId = s => typeof s === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(s);
 // Wire category order is part of NXC1, not a freely reorderable label list.
 const PRICE_CATEGORY_IDS = ["riding","mount","class-training","profession-training","vendor","flight","repair"];
 const dense = a => Array.isArray(a) && Array.from({length:a.length},(_,i)=>Object.hasOwn(a,i)).every(Boolean);
+const DIFFICULTY_REVISION = 2;
+const SCORED_RULE_IDS = new Set(["hardcore","semi-hardcore","self-crafted","item-quality","slow-xp","very-slow-xp","quest-xp-only","iron-man","cost-of-living"]);
 const MAX_RULES = 9;
 const MAX_COMBINATIONS = 215;
 
 export function loadManifest(raw) {
   const reject = () => { throw new Error("Invalid development catalogue"); };
-  if (!exactKeys(raw,["schemaVersion","status","catalogueVersion","codeFormat","maxCodeLength","rules","reviewedSelections","pricing","presets"]) ||
-      raw.schemaVersion !== 2 || raw.status !== "development-only" ||
+  if (!exactKeys(raw,["schemaVersion","status","catalogueVersion","codeFormat","maxCodeLength","difficultyRevision","rules","reviewedSelections","pricing","presets"]) ||
+      raw.schemaVersion !== 3 || raw.difficultyRevision !== DIFFICULTY_REVISION || raw.status !== "development-only" ||
       !uint32(raw.catalogueVersion) || raw.codeFormat !== "NXC1" ||
       raw.maxCodeLength !== 192 || !Array.isArray(raw.rules) || raw.rules.length > MAX_RULES || !dense(raw.rules) ||
       !Array.isArray(raw.reviewedSelections) || raw.reviewedSelections.length > MAX_COMBINATIONS || !dense(raw.reviewedSelections)) reject();
   const rules = raw.rules.map(r => {
     if (!exactKeys(r,["id","category","description","handlerVersion","conflicts"]) ||
-        !safeId(r.id) || !safeId(r.category) || typeof r.description !== "string" ||
-        !r.description.length || r.description.length > 512 || !uint32(r.handlerVersion) ||
+        !SCORED_RULE_IDS.has(r.id) || !safeId(r.category) || typeof r.description !== "string" ||
+        !r.description.length || r.description.length > 512 || r.handlerVersion !== 1 ||
         !Array.isArray(r.conflicts) || r.conflicts.length >= MAX_RULES || !dense(r.conflicts) ||
         new Set(r.conflicts).size !== r.conflicts.length ||
         r.conflicts.some(id => !safeId(id) || id === r.id)) reject();
@@ -92,6 +94,26 @@ export function loadManifest(raw) {
     if(encode(ids,rates,v)!==code) return null;
     return {catalogueVersion:v,ids,rates};
   }
+  // Isolated display mirror of native revision 2. The native parity vectors
+  // verify exact results; a browser estimate can never authorize enrollment.
+  function estimate(ids,rates=null,catalogueVersion=version) {
+    if(!encode(ids,rates,catalogueVersion))return null;
+    const has=id=>ids.includes(id), iron=has("iron-man");
+    const death=has("hardcore")||iron?8:has("semi-hardcore")?5:0;
+    const quality=has("item-quality")||iron, crafted=has("self-crafted");
+    const equipment=crafted?(quality?5:4):(quality?3:0);
+    const rate=has("very-slow-xp")?4:has("slow-xp")?2:0;
+    const experience=has("quest-xp-only")?4+rate/2:rate;
+    const economy=has("cost-of-living")?1+Math.max(
+      Math.ceil(rates.reduce((sum,q)=>sum+q-4,0)/14),
+      Math.ceil((Math.max(...rates)-4)/4)):0;
+    const other=iron?5:0;
+    const axes=[death,equipment,experience,economy,other];
+    const strongest=Math.max(...axes);
+    const points=strongest+Math.ceil((axes.reduce((a,b)=>a+b,0)-strongest)/3);
+    return {points,band:points>=8?"Extreme":points>=5?"Tough":points>=3?"Medium":"Mild",
+      burden:{death,equipment,experience,economy,other}};
+  }
   const presets=[];
   if(!Array.isArray(raw.presets)||raw.presets.length>64||!dense(raw.presets))reject();
   for(const p of raw.presets){
@@ -103,9 +125,9 @@ export function loadManifest(raw) {
     presets.push({id:p.id,name:p.name,revision:p.revision,code:p.code});
   }
   function describe() {
-    return {version,rules:rules.map(r=>({...r,conflicts:[...r.conflicts]})),
+    return {version,difficultyRevision:DIFFICULTY_REVISION,rules:rules.map(r=>({...r,conflicts:[...r.conflicts]})),
       pricing:pricing?.map(c=>({id:c.id,allowedQuarters:[...c.allowedQuarters]}))??null,
       presets:presets.map(p=>({...p}))};
   }
-  return Object.freeze({encode,decode,describe});
+  return Object.freeze({encode,decode,estimate,describe});
 }
