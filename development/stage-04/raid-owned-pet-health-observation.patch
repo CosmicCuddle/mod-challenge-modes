@@ -1,0 +1,101 @@
+diff --git a/src/server/game/Scripting/ScriptDefines/UnitScript.h b/src/server/game/Scripting/ScriptDefines/UnitScript.h
+--- a/src/server/game/Scripting/ScriptDefines/UnitScript.h
++++ b/src/server/game/Scripting/ScriptDefines/UnitScript.h
+@@ -45,8 +45,9 @@
+     UNITHOOK_ON_UNIT_DEATH,
+     UNITHOOK_ON_UNIT_SET_SHAPESHIFT_FORM,
+     UNITHOOK_ON_RAID_HEALTH_DELTA,
+-    UNITHOOK_ON_RAID_PRE_REWARD_KILL,
+-    UNITHOOK_END
++    UNITHOOK_ON_RAID_PRE_REWARD_KILL,
++    UNITHOOK_ON_RAID_OWNED_PET_HEALTH_DELTA,
++    UNITHOOK_END
+ };
+ 
+ enum ReputationRank : uint8;
+@@ -117,7 +118,10 @@
+     virtual void OnRaidHealthDelta(Unit const* /*actor*/, Unit const* /*target*/, int32 /*healthDelta*/) { }
+ 
+     // Pre-reward candidate only: death and encounter acceptance are not yet proven.
+-    virtual void OnRaidPreRewardKill(Unit const* /*killer*/, Unit const* /*victim*/) { }
++    virtual void OnRaidPreRewardKill(Unit const* /*killer*/, Unit const* /*victim*/) { }
++
++    // Observation only: owner and pet are separate identities, not entitlement.
++    virtual void OnRaidOwnedPetHealthDelta(Unit const* /*pet*/, Player const* /*owner*/, Unit const* /*target*/, int32 /*healthDelta*/) { }
+ };
+ 
+ #endif
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -592,7 +592,8 @@
+     void OnHeal(Unit* healer, Unit* reciever, uint32& gain);
+     void OnDamage(Unit* attacker, Unit* victim, uint32& damage);
+     void OnRaidHealthDelta(Unit const* actor, Unit const* target, int32 healthDelta);
+-    void OnRaidPreRewardKill(Unit const* killer, Unit const* victim);
++    void OnRaidPreRewardKill(Unit const* killer, Unit const* victim);
++    void OnRaidOwnedPetHealthDelta(Unit const* pet, Player const* owner, Unit const* target, int32 healthDelta);
+     void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo);
+     void ModifyMeleeDamage(Unit* target, Unit* attacker, uint32& damage);
+     void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
+diff --git a/src/server/game/Scripting/ScriptDefines/UnitScript.cpp b/src/server/game/Scripting/ScriptDefines/UnitScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/UnitScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/UnitScript.cpp
+@@ -34,10 +34,15 @@
+     CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_HEALTH_DELTA, script->OnRaidHealthDelta(actor, target, healthDelta));
+ }
+ 
+-void ScriptMgr::OnRaidPreRewardKill(Unit const* killer, Unit const* victim)
+-{
+-    CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_PRE_REWARD_KILL, script->OnRaidPreRewardKill(killer, victim));
+-}
++void ScriptMgr::OnRaidPreRewardKill(Unit const* killer, Unit const* victim)
++{
++    CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_PRE_REWARD_KILL, script->OnRaidPreRewardKill(killer, victim));
++}
++
++void ScriptMgr::OnRaidOwnedPetHealthDelta(Unit const* pet, Player const* owner, Unit const* target, int32 healthDelta)
++{
++    CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_OWNED_PET_HEALTH_DELTA, script->OnRaidOwnedPetHealthDelta(pet, owner, target, healthDelta));
++}
+ 
+ void ScriptMgr::ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo)
+ {
+diff --git a/src/server/game/Entities/Unit/Unit.cpp b/src/server/game/Entities/Unit/Unit.cpp
+--- a/src/server/game/Entities/Unit/Unit.cpp
++++ b/src/server/game/Entities/Unit/Unit.cpp
+@@ -1270,7 +1270,16 @@
+             ((attacker->IsPlayer() && victim->IsCreature()) || (attacker->IsCreature() && victim->IsPlayer())) &&
+             damagetype != NODAMAGE && !skipCombat && attacker->IsInWorld() && victim->IsInWorld() &&
+             attacker->FindMap() && attacker->FindMap() == victim->FindMap() && attacker->FindMap()->IsRaid())
+-            sScriptMgr->OnRaidHealthDelta(attacker, victim, observedDelta);
++            sScriptMgr->OnRaidHealthDelta(attacker, victim, observedDelta);
++
++        // Initial pet-only observation. Never transfer credit to a temporary charmer.
++        if (observedDelta < 0 && attacker && attacker->IsPet() && !attacker->GetCharmerGUID() &&
++            attacker->GetOwnerGUID().IsPlayer() && attacker->IsControlledByPlayer() && victim->IsCreature() &&
++            damagetype != NODAMAGE && !skipCombat && attacker->IsInWorld() && victim->IsInWorld() &&
++            attacker->FindMap() && attacker->FindMap() == victim->FindMap() && attacker->FindMap()->IsRaid())
++            if (Player const* owner = attacker->GetCharmerOrOwnerPlayerOrPlayerItself())
++                if (owner->GetGUID() == attacker->GetOwnerGUID() && owner->IsInWorld() && owner->FindMap() == attacker->FindMap())
++                    sScriptMgr->OnRaidOwnedPetHealthDelta(attacker, owner, victim, observedDelta);
+ 
+         if (damagetype == DIRECT_DAMAGE || damagetype == SPELL_DIRECT_DAMAGE)
+             victim->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_DIRECT_DAMAGE, spellProto ? spellProto->Id : 0);
+@@ -7898,7 +7907,15 @@
+     if (gain > 0 && healer && healer->IsPlayer() && victim->IsPlayer() &&
+         healer->IsInWorld() && victim->IsInWorld() && healer->FindMap() &&
+         healer->FindMap() == victim->FindMap() && healer->FindMap()->IsRaid())
+-        sScriptMgr->OnRaidHealthDelta(healer, victim, gain);
++        sScriptMgr->OnRaidHealthDelta(healer, victim, gain);
++
++    if (gain > 0 && healer && healer->IsPet() && !healer->GetCharmerGUID() &&
++        healer->GetOwnerGUID().IsPlayer() && healer->IsControlledByPlayer() && victim->IsPlayer() &&
++        healer->IsInWorld() && victim->IsInWorld() && healer->FindMap() &&
++        healer->FindMap() == victim->FindMap() && healer->FindMap()->IsRaid())
++        if (Player const* owner = healer->GetCharmerOrOwnerPlayerOrPlayerItself())
++            if (owner->GetGUID() == healer->GetOwnerGUID() && owner->IsInWorld() && owner->FindMap() == healer->FindMap())
++                sScriptMgr->OnRaidOwnedPetHealthDelta(healer, owner, victim, gain);
+ 
+     // Hook for OnHeal Event
+     sScriptMgr->OnHeal(healer, victim, (uint32&)gain);
