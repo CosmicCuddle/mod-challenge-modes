@@ -38,6 +38,16 @@ std::uint64_t RegisteredGuid(Map const* map,uint32 encounter)
     return slot && script ? script->GetGuidData(*slot).GetRawValue():0;
 }
 
+#if defined(NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC == 1
+bool MatchesNativeSpawn(Map const* map,Creature const* creature,NaxxChallenge::RestoredRaidCapture::Binding const& binding)
+{
+    auto const* instance=map->ToInstanceMap();
+    auto const* script=instance?instance->GetInstanceScript():nullptr;
+    return script && creature && creature->FindMap()==map && creature->GetEntry()==binding.expectedCreature &&
+        creature->GetSpawnId() && script->MatchesRegisteredBossSpawn(creature->GetSpawnId(),binding.stateId);
+}
+#endif
+
 struct MapDiagnostic final:DataMap::Base
 {
     MapDiagnostic(Identity id,std::uint64_t generation,bool load,uint32 mask,bool activity)
@@ -122,8 +132,8 @@ public:
                     s.generation,static_cast<uint32>(correlation.status),correlation.unresolved);
                 for (std::size_t bit=0;bit<correlation.directCandidates.size();++bit)
                     if (correlation.directCandidates[bit])
-                        LOG_INFO("mod-challenge-modes","Raid activity window: generation={} bit={} directCandidates={} nativeSlotMatches={}",
-                            s.generation,bit,correlation.directCandidates[bit],correlation.registeredCandidates[bit]);
+                        LOG_INFO("mod-challenge-modes","Raid activity window: generation={} bit={} directCandidates={} nativeSlotMatches={} nativeSpawnMatches={}",
+                            s.generation,bit,correlation.directCandidates[bit],correlation.registeredCandidates[bit],correlation.nativeSpawnCandidates[bit]);
             }
 #endif
             // Emit bounded numeric rows only; no player identities or pointers.
@@ -187,6 +197,11 @@ public:
                     d.creatureEntry=creature->GetEntry();
                     d.creatureSpawn=creature->GetSpawnId();
                     d.creatureGuid=creature->GetGUID().GetRawValue();
+#if defined(NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC == 1
+                    if (auto const* binding=NaxxChallenge::RestoredRaidCapture::Find(identity,d))
+                        if (binding->credit.creditType==0)
+                            d.nativeSpawnMatch=MatchesNativeSpawn(map,creature,*binding);
+#endif
                 }
                 state->trace.Observe(identity,d);
             }
@@ -211,6 +226,7 @@ void RecordActivity(Unit const* actor,Unit const* target,Player const* owner,Act
     if (auto const* creature=target->ToCreature())
     {
         a.targetEntry=creature->GetEntry();
+        a.targetSpawn=creature->GetSpawnId();
         auto const identity=Identify(map);
         if (identity.difficulty==2)
         {
@@ -221,6 +237,10 @@ void RecordActivity(Unit const* actor,Unit const* target,Player const* owner,Act
                 {
                     auto const guid=RegisteredGuid(map,binding.credit.encounterId);
                     if (guid==a.target) a.registeredTarget=guid;
+#if defined(NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC == 1
+                    if (binding.credit.creditType==0)
+                        a.nativeSpawnMatch=MatchesNativeSpawn(map,creature,binding);
+#endif
                 }
             };
             if (identity.mapId==249) observe(Onyxia);
