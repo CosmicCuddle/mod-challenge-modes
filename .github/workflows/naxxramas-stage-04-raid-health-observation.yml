@@ -5,6 +5,7 @@ on:
       - naxxramas/stage-04-hardcore-recovery
     paths:
       - 'development/stage-04/raid-effective-health-observation.patch'
+      - 'development/stage-04/raid-incoming-health-kill-observation.patch'
       - '.github/workflows/naxxramas-stage-04-raid-health-observation.yml'
   workflow_dispatch:
 permissions:
@@ -25,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Verify stacked patches and unchanged native health effects
         run: |
-          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation; do
+          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation; do
             git -C core apply --check "$PWD/development/stage-04/$patch.patch"
             git -C core apply "$PWD/development/stage-04/$patch.patch"
           done
@@ -42,8 +43,11 @@ jobs:
           start=after.index("    // Observe the actual native health gain before the mutable OnHeal hook.")
           end=after.index("    // Hook for OnHeal Event",start)
           after=after[:start]+after[end:]
+          start=after.index("        // Observe the actual killer, never substitute the loot recipient.")
+          end=after.index("        player->RewardPlayerAndGroupAtKill(victim, false);",start)
+          after=after[:start]+after[end:]
           assert before==after
-          print("PASS original health mutation and mutable hooks preserved exactly after removing observation")
+          print("PASS original health mutation, reward ordering and mutable hooks preserved exactly after removing observations")
           PY
       - name: Install focused prerequisites
         run: |
