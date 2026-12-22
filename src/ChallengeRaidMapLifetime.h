@@ -44,6 +44,12 @@ struct Stamp
 };
 // Numeric diagnostic only. Creature identifiers are captured synchronously;
 // no player GUIDs, object pointers, or claims of participation/provenance.
+struct HorsemanMember
+{
+    std::uint64_t guid{},life{};
+    std::uint32_t entry{},spawn{};
+    bool alive{}, registered{};
+};
 struct Detail
 {
     Kind kind;
@@ -56,6 +62,7 @@ struct Detail
     std::uint64_t registeredGuid{};
     bool nativeSpawnMatch{};
     std::uint64_t creatureLife{};
+    std::array<HorsemanMember,4> horsemen{};
 };
 struct Captured
 {
