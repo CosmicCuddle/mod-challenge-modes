@@ -6,6 +6,10 @@ on:
     paths:
       - 'development/stage-04/accepted-boss-state-observation.patch'
       - 'development/stage-04/accepted-encounter-credit-observation.patch'
+      - 'src/ChallengeRaidMapLifetime.h'
+      - 'src/ChallengeRaidLifecycleObservation.cpp'
+      - 'src/ChallengeModes_loader.cpp'
+      - 'tests/challenge_raid_map_lifetime_test.cpp'
       - '.github/workflows/naxxramas-stage-04-boss-observation.yml'
   workflow_dispatch:
 permissions:
@@ -99,4 +103,32 @@ jobs:
               subprocess.run(args,cwd=x["directory"],check=True)
               assert out.stat().st_size>0
               print("PASS",name,flush=True)
+          PY
+      - name: Verify process-local lifetime diagnostic policy
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -Isrc tests/challenge_raid_map_lifetime_test.cpp -o /tmp/challenge_raid_map_lifetime_test
+          /tmp/challenge_raid_map_lifetime_test
+      - name: Compile opt-in native diagnostic and default-off loader
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,shlex,subprocess
+          root=pathlib.Path.cwd()
+          build=root/"build"
+          entries=json.loads((build/"compile_commands.json").read_text())
+          entry,=[x for x in entries if x["file"].endswith("/game/Maps/Map.cpp")]
+          for filename in ("ChallengeRaidLifecycleObservation.cpp","ChallengeModes_loader.cpp"):
+              source=root/"src"/filename
+              for enabled in (0,1):
+                  args=list(entry["arguments"]) if "arguments" in entry else shlex.split(entry["command"])
+                  old=entry["file"]
+                  assert args.count(old)==1 and args.count("-o")==1
+                  args[args.index(old)]=str(source)
+                  output=build/(filename+str(enabled)+".o")
+                  args[args.index("-o")+1]=str(output)
+                  args.append("-DNAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC="+str(enabled))
+                  subprocess.run(args,cwd=entry["directory"],check=True)
+                  assert output.stat().st_size>0
+                  symbols=subprocess.check_output(["nm","-C",str(output)],text=True)
+                  assert ("AddSC_NaxxChallengeRaidLifetimeDiagnostic()" in symbols)==bool(enabled)
+                  print("PASS native diagnostic",filename,"enabled="+str(enabled),flush=True)
           PY
