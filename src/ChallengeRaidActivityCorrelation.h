@@ -15,6 +15,7 @@ struct Window
     std::uint64_t startRegistered{},creditRegistered{};
     std::uint32_t spawn{};
     bool spawnMatch{};
+    std::uint64_t life{};
 };
 struct Report
 {
@@ -23,6 +24,7 @@ struct Report
     std::uint64_t unresolved{};
     std::array<std::uint64_t,15> registeredCandidates{};
     std::array<std::uint64_t,15> nativeSpawnCandidates{};
+    std::array<std::uint64_t,15> lifeCandidates{};
 };
 
 // Only source-reviewed native ObjectData slots in restored IP40b101f4.
@@ -63,7 +65,7 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
         auto& w=windows[binding->credit.bit];
         if (d.kind==Kind::AcceptedState)
         {
-            if (d.newState==1) w=Window{row.stamp.event,0,0,0,0,d.registeredGuid,0,0,false};
+            if (d.newState==1) w=Window{row.stamp.event,0,0,0,0,d.registeredGuid,0,0,false,0};
             else if (d.newState==3) w.done=row.stamp.event;
             else w=Window{}; // prior failed attempt discarded
         }
@@ -75,6 +77,7 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
             w.creditRegistered=d.registeredGuid;
             w.spawn=d.creatureSpawn;
             w.spawnMatch=d.nativeSpawnMatch;
+            w.life=d.creatureLife;
         }
     }
 
@@ -120,7 +123,11 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
             // Independent corroboration from native BossAI spawn registration.
             // Not a live identity token or continuous registration proof.
             if (w.spawn && w.spawnMatch && d.nativeSpawnMatch && d.targetSpawn==w.spawn)
+            {
                 ++result.nativeSpawnCandidates[index];
+                if (w.life && d.targetLife==w.life)
+                    ++result.lifeCandidates[index];
+            }
         }
         else ++result.unresolved;
     }
