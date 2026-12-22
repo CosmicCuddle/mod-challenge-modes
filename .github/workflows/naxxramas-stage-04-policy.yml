@@ -50,3 +50,7 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_raid_participant_trace_test.cpp -o /tmp/challenge_raid_participant_trace_test
           /tmp/challenge_raid_participant_trace_test
+      - name: Verify effective health role evidence and trace composition
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_raid_health_role_policy_test.cpp -o /tmp/challenge_raid_health_role_policy_test
+          /tmp/challenge_raid_health_role_policy_test
