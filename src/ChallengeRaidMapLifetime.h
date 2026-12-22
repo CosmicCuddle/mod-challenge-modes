@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <memory>
 #include <optional>
 
 // Process-local diagnostic identities only. Not a durable lockout identity,
@@ -63,6 +64,36 @@ struct Capture
     std::size_t count{};
     bool incomplete{};
 };
+// Opt-in, process-local candidate samples only. Numeric unit identities
+// stay in map-owned memory; only aggregate counts may be logged.
+enum class ActivityKind : std::uint8_t
+{
+    Damage, Healing, IncomingDamage, PreRewardKill, PetDamage, PetHealing,
+    Aura, Dispel, Interrupt, Count
+};
+inline constexpr std::size_t ActivityKinds=static_cast<std::size_t>(ActivityKind::Count);
+inline constexpr std::size_t ActivityLimit=1024;
+struct Activity
+{
+    ActivityKind kind;
+    std::uint64_t actor{}, owner{}, target{};
+    std::uint32_t actorEntry{}, targetEntry{};
+    std::int32_t healthDelta{};
+    std::uint32_t spell{}, affectedSpell{}, effectIndex{}, auraType{}, before{}, after{};
+};
+struct ActivitySample
+{
+    std::uint64_t generation{}, boundaryEvent{}, ordinal{};
+    Activity activity{};
+};
+struct ActivityCapture
+{
+    std::array<ActivitySample,ActivityLimit> samples{};
+    std::array<std::uint64_t,ActivityKinds> counts{};
+    std::uint64_t seen{};
+    std::size_t count{};
+    bool incomplete{};
+};
 struct Summary
 {
     Identity identity;
@@ -75,8 +106,9 @@ struct Summary
 class Trace
 {
 public:
-    Trace(Identity identity,std::uint64_t generation,bool loaded,std::uint32_t initialMask)
-        : summary_{identity,generation,0,0,initialMask,loaded,Phase::Pending}
+    Trace(Identity identity,std::uint64_t generation,bool loaded,std::uint32_t initialMask,bool activity=false)
+        : summary_{identity,generation,0,0,initialMask,loaded,Phase::Pending},
+          activity_(activity?std::make_unique<ActivityCapture>():nullptr)
     {
         if (!identity.mapId || !identity.instanceId || identity.difficulty>3 ||
             !generation || (!loaded && initialMask))
@@ -137,6 +169,42 @@ public:
         return stamp;
     }
 
+    // Shares the boundary lock without incrementing the existing encounter
+    // sequence. This is local callback ordering, not native causal proof.
+    bool ObserveActivity(Identity identity,Activity const& a)
+    {
+        std::lock_guard lock(mutex_);
+        if (!activity_ || summary_.phase!=Phase::Ready) return false;
+        auto& c=*activity_;
+        auto k=static_cast<std::size_t>(a.kind);
+        bool const pet=a.kind==ActivityKind::PetDamage || a.kind==ActivityKind::PetHealing;
+        if (!(identity==summary_.identity) || k>=ActivityKinds || !a.actor || !a.target ||
+            (pet?(!a.owner || a.owner==a.actor):a.owner!=0) ||
+            c.seen==std::numeric_limits<std::uint64_t>::max())
+        {
+            c.incomplete=true;
+            return false;
+        }
+        ++c.seen;
+        ++c.counts[k];
+        if (c.count==ActivityLimit)
+        {
+            c.incomplete=true;
+            return false;
+        }
+        c.samples[c.count++]={summary_.generation,sequence_,c.seen,a};
+        return true;
+    }
+
+    std::optional<ActivityCapture> SnapshotActivity() const
+    {
+        std::lock_guard lock(mutex_);
+        if (!activity_) return std::nullopt;
+        auto copy=*activity_;
+        copy.incomplete |= capture_.incomplete || summary_.phase==Phase::Invalid || summary_.phase==Phase::Pending;
+        return copy;
+    }
+
     Capture Snapshot() const
     {
         std::lock_guard lock(mutex_);
@@ -190,6 +258,7 @@ private:
     Capture capture_;
     Summary summary_;
     std::uint64_t sequence_{};
+    std::unique_ptr<ActivityCapture> activity_;
 };
 }
 #endif
