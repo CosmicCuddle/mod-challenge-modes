@@ -10,6 +10,8 @@ on:
       - 'development/stage-04/raid-aura-effect-candidate-observation.patch'
       - 'development/stage-04/raid-disruption-candidate-observation.patch'
       - 'development/stage-04/raid-native-boss-spawn-query.patch'
+      - 'development/stage-04/raid-creature-respawn-boundary-observation.patch'
+      - 'src/ChallengeRaidCreatureLife.h'
       - 'src/ChallengeRaidLifecycleObservation.cpp'
       - 'src/ChallengeRaidMapLifetime.h'
       - 'tests/challenge_raid_activity_capture_test.cpp'
@@ -36,7 +38,7 @@ jobs:
           persist-credentials: false
       - name: Verify stacked patches and unchanged native health effects
         run: |
-          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation raid-aura-effect-candidate-observation raid-disruption-candidate-observation raid-native-boss-spawn-query; do
+          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation raid-aura-effect-candidate-observation raid-disruption-candidate-observation raid-native-boss-spawn-query raid-creature-respawn-boundary-observation; do
             git -C core apply --check "$PWD/development/stage-04/$patch.patch"
             git -C core apply "$PWD/development/stage-04/$patch.patch"
           done
@@ -83,6 +85,13 @@ jobs:
           end=after.index("    static std::string GetBossStateName",start)
           assert after[:start]+after[end:]==before
           print("PASS native spawn registration unchanged; additive const query only")
+          for path in ("src/server/game/Entities/Creature/Creature.cpp","src/server/game/Scripting/ScriptDefines/AllCreatureScript.cpp","src/server/game/Scripting/ScriptDefines/AllCreatureScript.h"):
+              before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+              after=(Path("core")/path).read_text()
+              diff=list(difflib.ndiff(before.splitlines(keepends=True),after.splitlines(keepends=True)))
+              assert not any(x.startswith("- ") for x in diff),path
+              assert "".join(x[2:] for x in diff if x.startswith("  "))==before
+          print("PASS original creature respawn and script dispatch preserved; observation-only additions")
           PY
       - name: Install focused prerequisites
         run: |
@@ -97,9 +106,9 @@ jobs:
           import json,pathlib,shlex,subprocess
           build=pathlib.Path("build").resolve()
           entries=json.loads((build/"compile_commands.json").read_text())
-          paths=("/game/Entities/Unit/Unit.cpp","/game/Scripting/ScriptDefines/UnitScript.cpp","/game/Spells/Auras/SpellAuraEffects.cpp","/game/Spells/SpellEffects.cpp")
+          paths=("/game/Entities/Unit/Unit.cpp","/game/Scripting/ScriptDefines/UnitScript.cpp","/game/Spells/Auras/SpellAuraEffects.cpp","/game/Spells/SpellEffects.cpp","/game/Entities/Creature/Creature.cpp","/game/Scripting/ScriptDefines/AllCreatureScript.cpp")
           chosen=[x for x in entries if x["file"].endswith(paths)]
-          assert len(chosen)==4 and len({pathlib.Path(x["file"]).name for x in chosen})==4
+          assert len(chosen)==6 and len({pathlib.Path(x["file"]).name for x in chosen})==6
           for x in chosen:
               name=pathlib.Path(x["file"]).name
               args=list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
@@ -131,7 +140,7 @@ jobs:
               args[args.index(old)]=str(root/"src/ChallengeRaidLifecycleObservation.cpp")
               output=build/("ChallengeRaidActivityDiagnostic"+str(enabled)+".o")
               args[args.index("-o")+1]=str(output)
-              args.extend(("-DNAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC=1","-DNAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC="+str(enabled),"-DNAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC="+str(enabled)))
+              args.extend(("-DNAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC=1","-DNAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC="+str(enabled),"-DNAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC="+str(enabled),"-DNAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC="+str(enabled)))
               subprocess.run(args,cwd=entry["directory"],check=True)
               assert output.stat().st_size>0
               print("PASS native combat diagnostic enabled="+str(enabled),flush=True)
