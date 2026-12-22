@@ -2,6 +2,7 @@
 // participation proof, reward delivery or writes to any database.
 #if defined(NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC == 1
 #include "ChallengeRaidMapLifetime.h"
+#include "ChallengeRestoredRaidCaptureReview.h"
 #include "AllMapScript.h"
 #include "GlobalScript.h"
 #include "Config.h"
@@ -86,6 +87,10 @@ public:
                 s.loaded,s.initialMask,s.stateCount,s.creditCount,static_cast<uint32>(s.phase));
             LOG_INFO("mod-challenge-modes","Raid observation capture: generation={} records={} incomplete={} (diagnostic only)",
                 s.generation,capture.count,capture.incomplete);
+            auto const review=NaxxChallenge::RestoredRaidCapture::Inspect(s,capture);
+            if (review.status!=NaxxChallenge::RestoredRaidCapture::Status::Unsupported)
+                LOG_INFO("mod-challenge-modes","Restored raid capture review: generation={} status={} matchedMask={} aggregateNeedsProofMask={} (not entitlement)",
+                    s.generation,static_cast<uint32>(review.status),review.matchedMask,review.aggregateNeedsProofMask);
             // Emit bounded numeric rows only; no player identities or pointers.
             for (std::size_t i=0;i<capture.count;++i)
             {
