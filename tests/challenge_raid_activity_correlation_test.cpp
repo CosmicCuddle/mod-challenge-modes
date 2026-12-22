@@ -130,5 +130,30 @@ int main()
     assert(Inspect(s,spawned,acts).nativeSpawnCandidates[0]==0);
     assert(hr.nativeSpawnCandidates[8]==0);
     std::cout<<"PASS native BossAI spawn corroboration without ObjectData slots, mismatch and absent proof refusal\n";
+    auto lived=c;auto lifeActs=a;
+    for(std::size_t i=0;i<lived.count;++i)
+        if(lived.records[i].detail.kind==Kind::ExactCredit &&
+           lived.records[i].detail.encounterId==1001)
+        {
+            lived.records[i].detail.creatureSpawn=123;
+            lived.records[i].detail.nativeSpawnMatch=true;
+            lived.records[i].detail.creatureLife=2;
+        }
+    for(std::size_t i=0;i<lifeActs.count;++i)
+        if(lifeActs.samples[i].activity.target==99)
+        {
+            lifeActs.samples[i].activity.targetSpawn=123;
+            lifeActs.samples[i].activity.nativeSpawnMatch=true;
+            lifeActs.samples[i].activity.targetLife=2;
+        }
+    // Same GUID/spawn but older in-place respawn generation.
+    lifeActs.samples[2].activity.targetLife=1;
+    auto lr=Inspect(s,lived,lifeActs);
+    assert(lr.nativeSpawnCandidates[0]==3 && lr.lifeCandidates[0]==2);
+    lifeActs.lifeIncomplete=true;
+    lr=Inspect(s,lived,lifeActs);
+    assert(lr.nativeSpawnCandidates[0]==3 && lr.lifeCandidates[0]==0);
+    assert(hr.lifeCandidates[8]==0);
+    std::cout<<"PASS same observed creature lifetime corroboration and earlier respawn exclusion\n";
     std::cout<<"PASS restored raid activity window correlation, failed attempt exclusion, exact target, overlapping encounters, aggregate hold and incomplete refusal\n";
 }
