@@ -6,6 +6,9 @@
 #include "ChallengeRestoredRaidCaptureReview.h"
 #include "ChallengeRaidActivityCorrelation.h"
 #include "AllMapScript.h"
+#if defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+#include "AllCreatureScript.h"
+#endif
 #include "GlobalScript.h"
 #include "Config.h"
 #include "InstanceScript.h"
@@ -59,6 +62,54 @@ MapDiagnostic* Find(Map const* map)
 {
     return map?map->CustomData.Get<MapDiagnostic>(Key):nullptr;
 }
+
+#if defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+NaxxChallenge::RaidCreatureLife::Key LifeKey(Creature const* creature)
+{
+    return {creature->GetGUID().GetRawValue(),creature->GetSpawnId(),creature->GetEntry()};
+}
+
+bool ReviewedDirectCreature(Map const* map,Creature const* creature)
+{
+    if (!map || !creature || !creature->GetSpawnId()) return false;
+    auto const id=Identify(map);
+    using namespace NaxxChallenge::RestoredRaidCapture;
+    if (id.difficulty!=2) return false;
+    if (id.mapId==249) return creature->GetEntry()==Onyxia.expectedCreature;
+    if (id.mapId==533)
+        for (auto const& b:Naxx)
+            if (b.credit.creditType==0 && b.expectedCreature==creature->GetEntry()) return true;
+    return false;
+}
+
+class RaidCreatureLifeScript final:public AllCreatureScript
+{
+public:
+    RaidCreatureLifeScript():AllCreatureScript("NaxxChallengeRaidCreatureLifeDiagnostic") {}
+    void OnCreatureAddWorld(Creature* creature) override
+    {
+        Observe(creature,NaxxChallenge::RaidCreatureLife::Event::Add);
+    }
+    void OnCreatureRemoveWorld(Creature* creature) override
+    {
+        Observe(creature,NaxxChallenge::RaidCreatureLife::Event::Remove);
+    }
+    void OnRaidCreatureRespawnBoundary(Creature const* creature,bool completed) override
+    {
+        Observe(creature,completed?NaxxChallenge::RaidCreatureLife::Event::AfterRespawn:
+            NaxxChallenge::RaidCreatureLife::Event::BeforeRespawn);
+    }
+private:
+    static void Observe(Creature const* creature,NaxxChallenge::RaidCreatureLife::Event event)
+    {
+        if (!creature) return;
+        auto const* map=creature->FindMap();
+        if (auto* state=Find(map))
+            if (ReviewedDirectCreature(map,creature))
+                state->trace.ObserveCreatureLife(Identify(map),LifeKey(creature),event);
+    }
+};
+#endif
 
 class RaidLifetimeMapScript final:public AllMapScript
 {
@@ -132,8 +183,8 @@ public:
                     s.generation,static_cast<uint32>(correlation.status),correlation.unresolved);
                 for (std::size_t bit=0;bit<correlation.directCandidates.size();++bit)
                     if (correlation.directCandidates[bit])
-                        LOG_INFO("mod-challenge-modes","Raid activity window: generation={} bit={} directCandidates={} nativeSlotMatches={} nativeSpawnMatches={}",
-                            s.generation,bit,correlation.directCandidates[bit],correlation.registeredCandidates[bit],correlation.nativeSpawnCandidates[bit]);
+                        LOG_INFO("mod-challenge-modes","Raid activity window: generation={} bit={} directCandidates={} nativeSlotMatches={} nativeSpawnMatches={} lifeMatches={}",
+                            s.generation,bit,correlation.directCandidates[bit],correlation.registeredCandidates[bit],correlation.nativeSpawnCandidates[bit],correlation.lifeCandidates[bit]);
             }
 #endif
             // Emit bounded numeric rows only; no player identities or pointers.
@@ -197,6 +248,10 @@ public:
                     d.creatureEntry=creature->GetEntry();
                     d.creatureSpawn=creature->GetSpawnId();
                     d.creatureGuid=creature->GetGUID().GetRawValue();
+#if defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+                    if (ReviewedDirectCreature(map,creature))
+                        d.creatureLife=state->trace.CreatureLife(identity,LifeKey(creature));
+#endif
 #if defined(NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC == 1
                     if (auto const* binding=NaxxChallenge::RestoredRaidCapture::Find(identity,d))
                         if (binding->credit.creditType==0)
@@ -227,6 +282,10 @@ void RecordActivity(Unit const* actor,Unit const* target,Player const* owner,Act
     {
         a.targetEntry=creature->GetEntry();
         a.targetSpawn=creature->GetSpawnId();
+#if defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+        if (ReviewedDirectCreature(map,creature))
+            a.targetLife=state->trace.CreatureLife(Identify(map),LifeKey(creature));
+#endif
         auto const identity=Identify(map);
         if (identity.difficulty==2)
         {
@@ -301,6 +360,9 @@ void AddSC_NaxxChallengeRaidLifetimeDiagnostic()
 {
     new RaidLifetimeMapScript();
     new RaidLifetimeGlobalScript();
+#if defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+    new RaidCreatureLifeScript();
+#endif
 #if defined(NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC == 1
     new RaidActivityUnitScript();
 #endif
