@@ -13,6 +13,8 @@ struct Window
     std::uint64_t start{}, credit{}, done{}, creature{};
     std::uint32_t entry{};
     std::uint64_t startRegistered{},creditRegistered{};
+    std::uint32_t spawn{};
+    bool spawnMatch{};
 };
 struct Report
 {
@@ -20,6 +22,7 @@ struct Report
     std::array<std::uint64_t,15> directCandidates{};
     std::uint64_t unresolved{};
     std::array<std::uint64_t,15> registeredCandidates{};
+    std::array<std::uint64_t,15> nativeSpawnCandidates{};
 };
 
 // Only source-reviewed native ObjectData slots in restored IP40b101f4.
@@ -60,7 +63,7 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
         auto& w=windows[binding->credit.bit];
         if (d.kind==Kind::AcceptedState)
         {
-            if (d.newState==1) w=Window{row.stamp.event,0,0,0,0,d.registeredGuid,0};
+            if (d.newState==1) w=Window{row.stamp.event,0,0,0,0,d.registeredGuid,0,0,false};
             else if (d.newState==3) w.done=row.stamp.event;
             else w=Window{}; // prior failed attempt discarded
         }
@@ -70,6 +73,8 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
             w.creature=d.creatureGuid;
             w.entry=d.creatureEntry;
             w.creditRegistered=d.registeredGuid;
+            w.spawn=d.creatureSpawn;
+            w.spawnMatch=d.nativeSpawnMatch;
         }
     }
 
@@ -112,6 +117,10 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
             if (RegistrationSlot(s.identity,encounter) && w.startRegistered==w.creature &&
                 w.creditRegistered==w.creature && d.registeredTarget==w.creature)
                 ++result.registeredCandidates[index];
+            // Independent corroboration from native BossAI spawn registration.
+            // Not a live identity token or continuous registration proof.
+            if (w.spawn && w.spawnMatch && d.nativeSpawnMatch && d.targetSpawn==w.spawn)
+                ++result.nativeSpawnCandidates[index];
         }
         else ++result.unresolved;
     }
