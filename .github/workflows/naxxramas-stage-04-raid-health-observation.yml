@@ -8,6 +8,7 @@ on:
       - 'development/stage-04/raid-incoming-health-kill-observation.patch'
       - 'development/stage-04/raid-owned-pet-health-observation.patch'
       - 'development/stage-04/raid-aura-effect-candidate-observation.patch'
+      - 'development/stage-04/raid-disruption-candidate-observation.patch'
       - '.github/workflows/naxxramas-stage-04-raid-health-observation.yml'
   workflow_dispatch:
 permissions:
@@ -28,7 +29,7 @@ jobs:
           persist-credentials: false
       - name: Verify stacked patches and unchanged native health effects
         run: |
-          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation raid-aura-effect-candidate-observation; do
+          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation raid-aura-effect-candidate-observation raid-disruption-candidate-observation; do
             git -C core apply --check "$PWD/development/stage-04/$patch.patch"
             git -C core apply "$PWD/development/stage-04/$patch.patch"
           done
@@ -58,6 +59,15 @@ jobs:
           after=after.replace('#include "Log.h"\n#include "Map.h"\n','#include "Log.h"\n',1)
           assert before==after
           print("PASS original aura handling and script ordering preserved exactly after removing observation")
+          path="src/server/game/Spells/SpellEffects.cpp"
+          before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+          after=(Path("core")/path).read_text()
+          import difflib
+          diff=list(difflib.ndiff(before.splitlines(keepends=True),after.splitlines(keepends=True)))
+          assert not any(x.startswith("- ") for x in diff)
+          assert "".join(x[2:] for x in diff if x.startswith("  "))==before
+          assert after.count("sScriptMgr->OnRaidDisruptionCandidate(")==2
+          print("PASS original dispel and interrupt effects preserved; observation-only additions")
           print("PASS original health mutation, reward ordering and mutable hooks preserved exactly after removing observations")
           PY
       - name: Install focused prerequisites
@@ -73,9 +83,9 @@ jobs:
           import json,pathlib,shlex,subprocess
           build=pathlib.Path("build").resolve()
           entries=json.loads((build/"compile_commands.json").read_text())
-          paths=("/game/Entities/Unit/Unit.cpp","/game/Scripting/ScriptDefines/UnitScript.cpp","/game/Spells/Auras/SpellAuraEffects.cpp")
+          paths=("/game/Entities/Unit/Unit.cpp","/game/Scripting/ScriptDefines/UnitScript.cpp","/game/Spells/Auras/SpellAuraEffects.cpp","/game/Spells/SpellEffects.cpp")
           chosen=[x for x in entries if x["file"].endswith(paths)]
-          assert len(chosen)==3 and len({pathlib.Path(x["file"]).name for x in chosen})==3
+          assert len(chosen)==4 and len({pathlib.Path(x["file"]).name for x in chosen})==4
           for x in chosen:
               name=pathlib.Path(x["file"]).name
               args=list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
