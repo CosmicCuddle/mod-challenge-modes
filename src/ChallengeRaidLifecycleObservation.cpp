@@ -29,6 +29,15 @@ Identity Identify(Map const* map)
     return {map->GetId(),map->GetInstanceId(),static_cast<uint32>(map->GetDifficulty())};
 }
 
+// Snapshot only, using a reviewed ObjectData key, never a guessed state ID.
+std::uint64_t RegisteredGuid(Map const* map,uint32 encounter)
+{
+    auto const slot=NaxxChallenge::RaidActivityCorrelation::RegistrationSlot(Identify(map),encounter);
+    auto const* instance=map->ToInstanceMap();
+    auto const* script=instance?instance->GetInstanceScript():nullptr;
+    return slot && script ? script->GetGuidData(*slot).GetRawValue():0;
+}
+
 struct MapDiagnostic final:DataMap::Base
 {
     MapDiagnostic(Identity id,std::uint64_t generation,bool load,uint32 mask,bool activity)
@@ -113,8 +122,8 @@ public:
                     s.generation,static_cast<uint32>(correlation.status),correlation.unresolved);
                 for (std::size_t bit=0;bit<correlation.directCandidates.size();++bit)
                     if (correlation.directCandidates[bit])
-                        LOG_INFO("mod-challenge-modes","Raid activity window: generation={} bit={} directCandidates={}",
-                            s.generation,bit,correlation.directCandidates[bit]);
+                        LOG_INFO("mod-challenge-modes","Raid activity window: generation={} bit={} directCandidates={} nativeSlotMatches={}",
+                            s.generation,bit,correlation.directCandidates[bit],correlation.registeredCandidates[bit]);
             }
 #endif
             // Emit bounded numeric rows only; no player identities or pointers.
@@ -148,6 +157,8 @@ public:
             d.bossStateId=id;
             d.oldState=static_cast<uint32>(oldState);
             d.newState=static_cast<uint32>(newState);
+            if (auto const* binding=NaxxChallenge::RestoredRaidCapture::Find(Identify(map),d))
+                d.registeredGuid=RegisteredGuid(map,binding->credit.encounterId);
             state->trace.Observe(Identify(map),d);
         }
     }
@@ -170,6 +181,7 @@ public:
                 d.rosterDifficulty=rosterDifficulty;
                 d.beforeMask=before;
                 d.afterMask=after;
+                d.registeredGuid=RegisteredGuid(map,encounter);
                 if (auto const* creature=source?source->ToCreature():nullptr)
                 {
                     d.creatureEntry=creature->GetEntry();
@@ -196,7 +208,26 @@ void RecordActivity(Unit const* actor,Unit const* target,Player const* owner,Act
     a.target=target->GetGUID().GetRawValue();
     a.owner=owner?owner->GetGUID().GetRawValue():0;
     if (auto const* creature=actor->ToCreature()) a.actorEntry=creature->GetEntry();
-    if (auto const* creature=target->ToCreature()) a.targetEntry=creature->GetEntry();
+    if (auto const* creature=target->ToCreature())
+    {
+        a.targetEntry=creature->GetEntry();
+        auto const identity=Identify(map);
+        if (identity.difficulty==2)
+        {
+            using namespace NaxxChallenge::RestoredRaidCapture;
+            auto observe=[&](Binding const& binding)
+            {
+                if (binding.expectedCreature==a.targetEntry)
+                {
+                    auto const guid=RegisteredGuid(map,binding.credit.encounterId);
+                    if (guid==a.target) a.registeredTarget=guid;
+                }
+            };
+            if (identity.mapId==249) observe(Onyxia);
+            else if (identity.mapId==533)
+                for (auto const& binding:Naxx) observe(binding);
+        }
+    }
     state->trace.ObserveActivity(Identify(map),a);
 }
 
