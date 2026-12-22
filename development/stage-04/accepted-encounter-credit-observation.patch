@@ -1,0 +1,138 @@
+diff --git a/src/server/game/Scripting/ScriptDefines/GlobalScript.h b/src/server/game/Scripting/ScriptDefines/GlobalScript.h
+--- a/src/server/game/Scripting/ScriptDefines/GlobalScript.h
++++ b/src/server/game/Scripting/ScriptDefines/GlobalScript.h
+@@ -50,8 +50,9 @@
+     GLOBALHOOK_AFTER_INSTANCE_GAME_OBJECT_CREATE,
+     GLOBALHOOK_CAN_CREATE_LFG_PROPOSAL,
+     GLOBALHOOK_CAN_LOOT_OTHER_FACTION_ITEM,
+-    GLOBALHOOK_ON_AFTER_ACCEPTED_BOSS_STATE,
+-    GLOBALHOOK_END
++    GLOBALHOOK_ON_AFTER_ACCEPTED_BOSS_STATE,
++    GLOBALHOOK_ON_AFTER_ACCEPTED_ENCOUNTER_CREDIT,
++    GLOBALHOOK_END
+ };
+ 
+ // following hooks can be used anywhere and are not db bounded
+@@ -82,7 +83,10 @@
+     virtual void OnArenaWeekReset() { }
+ 
+     // Called when a dungeon encounter is updated.
+-    virtual void OnAfterUpdateEncounterState(Map* /*map*/, EncounterCreditType /*type*/,  uint32 /*creditEntry*/, Unit* /*source*/, Difficulty /*difficulty_fixed*/, std::list<DungeonEncounter const*> const* /*encounters*/, uint32 /*dungeonCompleted*/, bool /*updated*/) { }
++    virtual void OnAfterUpdateEncounterState(Map* /*map*/, EncounterCreditType /*type*/,  uint32 /*creditEntry*/, Unit* /*source*/, Difficulty /*difficulty_fixed*/, std::list<DungeonEncounter const*> const* /*encounters*/, uint32 /*dungeonCompleted*/, bool /*updated*/) { }
++
++    // Observation only: one newly set bit from a unique matching roster row; not a kill or durable receipt.
++    virtual void OnAfterAcceptedEncounterCredit(Map const* /*map*/, Unit const* /*source*/, EncounterCreditType /*type*/, uint32 /*creditEntry*/, uint32 /*encounterId*/, uint32 /*encounterIndex*/, Difficulty /*actualDifficulty*/, uint32 /*rosterDifficulty*/, uint32 /*beforeMask*/, uint32 /*afterMask*/) { }
+ 
+     // Called before the phase for a WorldObject is set
+     virtual void OnBeforeWorldObjectSetPhaseMask(WorldObject const* /*worldObject*/, uint32& /*oldPhaseMask*/, uint32& /*newPhaseMask*/, bool& /*useCombinedPhases*/, bool& /*update*/) { }
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -569,7 +569,8 @@
+     bool OnBeforeLootEqualChanced(Player const* player, LootStoreItemList EqualChanced, Loot& loot, LootStore const& store);
+     void OnInitializeLockedDungeons(Player* player, uint8& level, uint32& lockData, lfg::LFGDungeonData const* dungeon);
+     void OnAfterInitializeLockedDungeons(Player* player);
+-    void OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry, Unit* source, Difficulty difficulty_fixed, DungeonEncounterList const* encounters, uint32 dungeonCompleted, bool updated);
++    void OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry, Unit* source, Difficulty difficulty_fixed, DungeonEncounterList const* encounters, uint32 dungeonCompleted, bool updated);
++    void OnAfterAcceptedEncounterCredit(Map const* map, Unit const* source, EncounterCreditType type, uint32 creditEntry, uint32 encounterId, uint32 encounterIndex, Difficulty actualDifficulty, uint32 rosterDifficulty, uint32 beforeMask, uint32 afterMask);
+     void OnBeforeWorldObjectSetPhaseMask(WorldObject const* worldObject, uint32& oldPhaseMask, uint32& newPhaseMask, bool& useCombinedPhases, bool& update);
+     bool OnIsAffectedBySpellModCheck(SpellInfo const* affectSpell, SpellInfo const* checkSpell, SpellModifier const* mod);
+     bool OnSpellHealingBonusTakenNegativeModifiers(Unit const* target, Unit const* caster, SpellInfo const* spellInfo, float& val);
+diff --git a/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp b/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp
+@@ -79,10 +79,15 @@
+     CALL_ENABLED_HOOKS(GlobalScript, GLOBALHOOK_ON_ARENA_WEEK_RESET, script->OnArenaWeekReset());
+ }
+ 
+-void ScriptMgr::OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry, Unit* source, Difficulty difficulty_fixed, DungeonEncounterList const* encounters, uint32 dungeonCompleted, bool updated)
+-{
+-    CALL_ENABLED_HOOKS(GlobalScript, GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE, script->OnAfterUpdateEncounterState(map, type, creditEntry, source, difficulty_fixed, encounters, dungeonCompleted, updated));
+-}
++void ScriptMgr::OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry, Unit* source, Difficulty difficulty_fixed, DungeonEncounterList const* encounters, uint32 dungeonCompleted, bool updated)
++{
++    CALL_ENABLED_HOOKS(GlobalScript, GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE, script->OnAfterUpdateEncounterState(map, type, creditEntry, source, difficulty_fixed, encounters, dungeonCompleted, updated));
++}
++
++void ScriptMgr::OnAfterAcceptedEncounterCredit(Map const* map, Unit const* source, EncounterCreditType type, uint32 creditEntry, uint32 encounterId, uint32 encounterIndex, Difficulty actualDifficulty, uint32 rosterDifficulty, uint32 beforeMask, uint32 afterMask)
++{
++    CALL_ENABLED_HOOKS(GlobalScript, GLOBALHOOK_ON_AFTER_ACCEPTED_ENCOUNTER_CREDIT, script->OnAfterAcceptedEncounterCredit(map, source, type, creditEntry, encounterId, encounterIndex, actualDifficulty, rosterDifficulty, beforeMask, afterMask));
++}
+ 
+ void ScriptMgr::OnBeforeWorldObjectSetPhaseMask(WorldObject const* worldObject, uint32& oldPhaseMask, uint32& newPhaseMask, bool& useCombinedPhases, bool& update)
+ {
+diff --git a/src/server/game/Maps/Map.cpp b/src/server/game/Maps/Map.cpp
+--- a/src/server/game/Maps/Map.cpp
++++ b/src/server/game/Maps/Map.cpp
+@@ -2988,10 +2988,27 @@
+         return;
+     }
+ 
+-    uint32 dungeonId = 0;
+-    bool updated = false;
+-
+-    for (DungeonEncounterList::const_iterator itr = encounters->begin(); itr != encounters->end(); ++itr)
++    uint32 dungeonId = 0;
++    bool updated = false;
++
++    // Review-only observation. Scan the entire roster: the native loop can
++    // stop early at lastEncounterDungeon and hide ambiguous matches.
++    DungeonEncounter const* observed = nullptr;
++    uint32 matchingRows = 0;
++    uint32 observedBefore = 0, observedAfter = 0;
++    bool exactDelta = false;
++    if (IsRaid() && source && source->FindMap() == this)
++        for (DungeonEncounter const* row : *encounters)
++            if (row && row->creditType == type && row->creditEntry == creditEntry)
++            {
++                ++matchingRows;
++                observed = row;
++            }
++    if (matchingRows != 1 || !observed || !observed->dbcEntry ||
++        observed->dbcEntry->mapId != GetId() || observed->dbcEntry->encounterIndex >= 32)
++        observed = nullptr;
++
++    for (DungeonEncounterList::const_iterator itr = encounters->begin(); itr != encounters->end(); ++itr)
+     {
+         DungeonEncounter const* encounter = *itr;
+         if (encounter->creditType == type && encounter->creditEntry == creditEntry)
+@@ -3001,8 +3018,15 @@
+                 {
+                     uint32 prevMask = instanceScript->GetCompletedEncounterMask();
+                     instanceScript->SetCompletedEncountersMask((1 << encounter->dbcEntry->encounterIndex) | instanceScript->GetCompletedEncounterMask(), true);
+-                    if (prevMask != instanceScript->GetCompletedEncounterMask())
+-                        updated = true;
++                    if (prevMask != instanceScript->GetCompletedEncounterMask())
++                        updated = true;
++                    if (encounter == observed)
++                    {
++                        observedBefore = prevMask;
++                        observedAfter = instanceScript->GetCompletedEncounterMask();
++                        uint32 const bit = uint32(1) << encounter->dbcEntry->encounterIndex;
++                        exactDelta = !(observedBefore & bit) && observedAfter == (observedBefore | bit);
++                    }
+                 }
+ 
+             if (encounter->lastEncounterDungeon)
+@@ -3013,10 +3037,17 @@
+         }
+     }
+ 
+-    // pussywizard:
+-    LogEncounterFinished(type, creditEntry);
+-
+-    sScriptMgr->OnAfterUpdateEncounterState(this, type, creditEntry, source, difficulty_fixed, encounters, dungeonId, updated);
++    // Observe only an exact fresh single-bit change; old native credit and
++    // logging/achievement paths below remain unchanged. No receipt is implied.
++    if (exactDelta && source && source->FindMap() == this)
++        sScriptMgr->OnAfterAcceptedEncounterCredit(this, source, type, creditEntry,
++            observed->dbcEntry->id, observed->dbcEntry->encounterIndex, GetDifficulty(),
++            observed->dbcEntry->difficulty, observedBefore, observedAfter);
++
++    // pussywizard:
++    LogEncounterFinished(type, creditEntry);
++
++    sScriptMgr->OnAfterUpdateEncounterState(this, type, creditEntry, source, difficulty_fixed, encounters, dungeonId, updated);
+ 
+     if (dungeonId)
+     {
