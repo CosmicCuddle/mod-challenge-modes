@@ -5,6 +5,9 @@ on:
       - naxxramas/stage-04-hardcore-recovery
     paths:
       - 'tests/challenge_tarnished_soul_dbc_loader_test.cpp'
+      - 'tests/challenge_combined_soul_dbc_loader_test.cpp'
+      - 'development/stage-04/generate_combined_soul_loader_fixture.py'
+      - 'development/stage-04/unbroken_soul_display_proposal.py'
       - 'development/stage-04/generate_tarnished_loader_fixture.py'
       - 'development/stage-04/tarnished_soul_draft.py'
       - 'development/stage-04/stage_spell_dbc.py'
@@ -53,3 +56,31 @@ jobs:
             test "$?" = 1
           fi
           echo 'PASS missing ID, changed icon/amount and finite duration refused; synthetic only, no worldserver or player writes'
+      - name: Compile and validate combined four-Soul synthetic fixture
+        run: |
+          g++ -std=c++20 -O2 -DFMT_HEADER_ONLY \
+            -Icore/src/common -Icore/src/common/Debugging \
+            -Icore/src/common/Utilities -Icore/src/common/DataStores \
+            -Icore/src/server/shared/DataStores -Icore/deps/fmt/include \
+            core/src/common/DataStores/DBCFileLoader.cpp \
+            tests/challenge_combined_soul_dbc_loader_test.cpp \
+            -o combined-soul-probe
+          python3 development/stage-04/generate_combined_soul_loader_fixture.py combined
+          ./combined-soul-probe combined/Spell.dbc combined/SpellDuration.dbc
+          refused=0
+          for path in combined/bad-*.dbc; do
+            if ./combined-soul-probe "$path" combined/SpellDuration.dbc; then
+              echo "Unexpected acceptance: $path"
+              exit 1
+            else
+              test "$?" = 1
+            fi
+            refused=$((refused+1))
+          done
+          test "$refused" = 35
+          if ./combined-soul-probe combined/Spell.dbc combined/finite.SpellDuration.dbc; then
+            exit 1
+          else
+            test "$?" = 1
+          fi
+          echo 'PASS 35 individual Soul mutations and finite duration refused; synthetic only'
