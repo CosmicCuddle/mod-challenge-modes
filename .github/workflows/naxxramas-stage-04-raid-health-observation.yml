@@ -9,6 +9,7 @@ on:
       - 'development/stage-04/raid-owned-pet-health-observation.patch'
       - 'development/stage-04/raid-aura-effect-candidate-observation.patch'
       - 'development/stage-04/raid-disruption-candidate-observation.patch'
+      - 'development/stage-04/raid-native-boss-spawn-query.patch'
       - 'src/ChallengeRaidLifecycleObservation.cpp'
       - 'src/ChallengeRaidMapLifetime.h'
       - 'tests/challenge_raid_activity_capture_test.cpp'
@@ -35,7 +36,7 @@ jobs:
           persist-credentials: false
       - name: Verify stacked patches and unchanged native health effects
         run: |
-          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation raid-aura-effect-candidate-observation raid-disruption-candidate-observation; do
+          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation raid-aura-effect-candidate-observation raid-disruption-candidate-observation raid-native-boss-spawn-query; do
             git -C core apply --check "$PWD/development/stage-04/$patch.patch"
             git -C core apply "$PWD/development/stage-04/$patch.patch"
           done
@@ -75,6 +76,13 @@ jobs:
           assert after.count("sScriptMgr->OnRaidDisruptionCandidate(")==2
           print("PASS original dispel and interrupt effects preserved; observation-only additions")
           print("PASS original health mutation, reward ordering and mutable hooks preserved exactly after removing observations")
+          path="src/server/game/Instances/InstanceScript.h"
+          before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+          after=(Path("core")/path).read_text()
+          start=after.index("    // Read-only diagnostic query of the existing native BossAI registration.")
+          end=after.index("    static std::string GetBossStateName",start)
+          assert after[:start]+after[end:]==before
+          print("PASS native spawn registration unchanged; additive const query only")
           PY
       - name: Install focused prerequisites
         run: |
@@ -123,7 +131,7 @@ jobs:
               args[args.index(old)]=str(root/"src/ChallengeRaidLifecycleObservation.cpp")
               output=build/("ChallengeRaidActivityDiagnostic"+str(enabled)+".o")
               args[args.index("-o")+1]=str(output)
-              args.extend(("-DNAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC=1","-DNAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC="+str(enabled)))
+              args.extend(("-DNAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC=1","-DNAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC="+str(enabled),"-DNAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC="+str(enabled)))
               subprocess.run(args,cwd=entry["directory"],check=True)
               assert output.stat().st_size>0
               print("PASS native combat diagnostic enabled="+str(enabled),flush=True)
