@@ -1,0 +1,18 @@
+diff --git a/src/server/game/Instances/InstanceScript.h b/src/server/game/Instances/InstanceScript.h
+--- a/src/server/game/Instances/InstanceScript.h
++++ b/src/server/game/Instances/InstanceScript.h
+@@ -252,7 +252,14 @@
+     EncounterState GetBossState(uint32 id) const { return id < bosses.size() ? bosses[id].state : TO_BE_DECIDED; }
+     // Spawns a BossAI bound to an encounter; the respawn system keeps them down while it is DONE
+     void RegisterBossSpawn(ObjectGuid::LowType spawnId, uint32 bossId) { _bossSpawns[spawnId] = bossId; }
+     bool IsBossSpawnDone(ObjectGuid::LowType spawnId) const;
++    // Read-only diagnostic query of the existing native BossAI registration.
++    bool MatchesRegisteredBossSpawn(ObjectGuid::LowType spawnId, uint32 bossId) const
++    {
++        if (!spawnId || bossId >= bosses.size()) return false;
++        auto const itr = _bossSpawns.find(spawnId);
++        return itr != _bossSpawns.end() && itr->second == bossId;
++    }
+     static std::string GetBossStateName(uint8 state);
+     CreatureBoundary const* GetBossBoundary(uint32 id) const { return id < bosses.size() ? &bosses[id].boundary : nullptr; }
+     BossInfo const* GetBossInfo(uint32 id) const { return &bosses[id]; }
