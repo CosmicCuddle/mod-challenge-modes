@@ -1,6 +1,7 @@
 #ifndef NAXX_CHALLENGE_RAID_MAP_LIFETIME_H
 #define NAXX_CHALLENGE_RAID_MAP_LIFETIME_H
 
+#include "ChallengeRaidCreatureLife.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -54,6 +55,7 @@ struct Detail
     // Native instance slot snapshot, not a registration authority.
     std::uint64_t registeredGuid{};
     bool nativeSpawnMatch{};
+    std::uint64_t creatureLife{};
 };
 struct Captured
 {
@@ -84,6 +86,7 @@ struct Activity
     std::uint64_t registeredTarget{};
     std::uint32_t targetSpawn{};
     bool nativeSpawnMatch{};
+    std::uint64_t targetLife{};
     std::int32_t healthDelta{};
     std::uint32_t spell{}, affectedSpell{}, effectIndex{}, auraType{}, before{}, after{};
 };
@@ -211,6 +214,23 @@ public:
         return copy;
     }
 
+    bool ObserveCreatureLife(Identity identity,RaidCreatureLife::Key key,RaidCreatureLife::Event event)
+    {
+        std::lock_guard lock(mutex_);
+        if (!activity_ || !(summary_.identity==identity) ||
+            (summary_.phase!=Phase::Pending && summary_.phase!=Phase::Ready))
+            return false;
+        return lives_.Observe(key,event);
+    }
+
+    std::uint64_t CreatureLife(Identity identity,RaidCreatureLife::Key key) const
+    {
+        std::lock_guard lock(mutex_);
+        if (!activity_ || !(summary_.identity==identity) || summary_.phase!=Phase::Ready)
+            return 0;
+        return lives_.Lookup(key);
+    }
+
     Capture Snapshot() const
     {
         std::lock_guard lock(mutex_);
@@ -265,6 +285,7 @@ private:
     Summary summary_;
     std::uint64_t sequence_{};
     std::unique_ptr<ActivityCapture> activity_;
+    RaidCreatureLife::Tracker lives_;
 };
 }
 #endif
