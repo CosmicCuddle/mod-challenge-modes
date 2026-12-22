@@ -5,6 +5,7 @@ on:
       - naxxramas/stage-04-hardcore-recovery
     paths:
       - 'development/stage-04/accepted-boss-state-observation.patch'
+      - 'development/stage-04/accepted-encounter-credit-observation.patch'
       - '.github/workflows/naxxramas-stage-04-boss-observation.yml'
   workflow_dispatch:
 permissions:
@@ -48,6 +49,27 @@ jobs:
           assert p.read_text()==expected.replace(old,new,1)
           print("PASS exact additive observation patch; native acceptance and save paths preserved")
           PY
+      - name: Apply exact encounter-credit observation after boss-state patch
+        run: |
+          patchfile="$PWD/development/stage-04/accepted-encounter-credit-observation.patch"
+          git -C core apply --check "$patchfile"
+          git -C core apply "$patchfile"
+          git -C core diff --check
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          path="src/server/game/Maps/Map.cpp"
+          before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+          after=(Path("core")/path).read_text()
+          # Removing only newly added lines must recover exact original Map.cpp.
+          import difflib
+          diff=list(difflib.ndiff(before.splitlines(keepends=True),after.splitlines(keepends=True)))
+          assert not any(x.startswith("- ") for x in diff)
+          assert "".join(x[2:] for x in diff if x.startswith("  "))==before
+          assert after.count("sScriptMgr->OnAfterAcceptedEncounterCredit(this, source, type, creditEntry,")==1
+          assert after.count("sScriptMgr->OnAfterUpdateEncounterState(this, type, creditEntry, source, difficulty_fixed, encounters, dungeonId, updated);")==1
+          print("PASS additive exact-credit observation; native mask and old dispatch preserved")
+          PY
       - name: Install build prerequisites
         run: |
           sudo apt-get update
@@ -65,9 +87,9 @@ jobs:
           import json,pathlib,shlex,subprocess
           build=pathlib.Path("build").resolve()
           entries=json.loads((build/"compile_commands.json").read_text())
-          paths=("/game/Instances/InstanceScript.cpp","/game/Scripting/ScriptDefines/GlobalScript.cpp")
+          paths=("/game/Instances/InstanceScript.cpp","/game/Scripting/ScriptDefines/GlobalScript.cpp","/game/Maps/Map.cpp")
           chosen=[x for x in entries if x["file"].endswith(paths)]
-          assert len(chosen)==2 and len({pathlib.Path(x["file"]).name for x in chosen})==2
+          assert len(chosen)==3 and len({pathlib.Path(x["file"]).name for x in chosen})==3
           for x in chosen:
               name=pathlib.Path(x["file"]).name
               args=list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
