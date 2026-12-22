@@ -42,3 +42,7 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_raid_achievement_timing_test.cpp -o /tmp/challenge_raid_achievement_timing_test
           /tmp/challenge_raid_achievement_timing_test
+      - name: Verify bounded native raid attempt evidence join
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_native_raid_attempt_test.cpp -o /tmp/challenge_native_raid_attempt_test
+          /tmp/challenge_native_raid_attempt_test
