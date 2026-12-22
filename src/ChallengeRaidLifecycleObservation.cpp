@@ -8,6 +8,8 @@
 #include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
+#include "Creature.h"
+#include "Unit.h"
 
 namespace
 {
@@ -78,9 +80,25 @@ public:
         {
             // Base destructor path: do not dereference the instance script.
             auto const s=state->trace.Close();
+            auto const capture=state->trace.Snapshot();
             LOG_INFO("mod-challenge-modes","Raid lifetime diagnostic: map={} instance={} difficulty={} generation={} loaded={} initialMask={} acceptedStates={} exactCredits={} phase={} (not entitlement)",
                 s.identity.mapId,s.identity.instanceId,s.identity.difficulty,s.generation,
                 s.loaded,s.initialMask,s.stateCount,s.creditCount,static_cast<uint32>(s.phase));
+            LOG_INFO("mod-challenge-modes","Raid observation capture: generation={} records={} incomplete={} (diagnostic only)",
+                s.generation,capture.count,capture.incomplete);
+            // Emit bounded numeric rows only; no player identities or pointers.
+            for (std::size_t i=0;i<capture.count;++i)
+            {
+                auto const& row=capture.records[i];
+                auto const& d=row.detail;
+                if (d.kind==Kind::AcceptedState)
+                    LOG_INFO("mod-challenge-modes","Raid observation: generation={} event={} stateId={} old={} new={}",
+                        row.stamp.generation,row.stamp.event,d.bossStateId,d.oldState,d.newState);
+                else
+                    LOG_INFO("mod-challenge-modes","Raid observation: generation={} event={} encounter={} bit={} type={} entry={} rosterDifficulty={} maskBefore={} maskAfter={} creatureEntry={} creatureSpawn={}",
+                        row.stamp.generation,row.stamp.event,d.encounterId,d.encounterIndex,d.creditType,d.creditEntry,
+                        d.rosterDifficulty,d.beforeMask,d.afterMask,d.creatureEntry,d.creatureSpawn);
+            }
         }
     }
 };
@@ -91,14 +109,20 @@ public:
     RaidLifetimeGlobalScript():GlobalScript("NaxxChallengeRaidLifetimeGlobalDiagnostic",{
         GLOBALHOOK_ON_AFTER_ACCEPTED_BOSS_STATE,GLOBALHOOK_ON_AFTER_ACCEPTED_ENCOUNTER_CREDIT}) {}
 
-    void OnAfterAcceptedBossState(uint32,EncounterState,EncounterState,Map const* map) override
+    void OnAfterAcceptedBossState(uint32 id,EncounterState oldState,EncounterState newState,Map const* map) override
     {
         if (auto* state=Find(map))
-            state->trace.Observe(Identify(map),Kind::AcceptedState);
+        {
+            Detail d{Kind::AcceptedState};
+            d.bossStateId=id;
+            d.oldState=static_cast<uint32>(oldState);
+            d.newState=static_cast<uint32>(newState);
+            state->trace.Observe(Identify(map),d);
+        }
     }
 
-    void OnAfterAcceptedEncounterCredit(Map const* map,Unit const*,EncounterCreditType,
-        uint32,uint32,uint32,Difficulty actualDifficulty,uint32,uint32,uint32) override
+    void OnAfterAcceptedEncounterCredit(Map const* map,Unit const* source,EncounterCreditType type,
+        uint32 entry,uint32 encounter,uint32 bit,Difficulty actualDifficulty,uint32 rosterDifficulty,uint32 before,uint32 after) override
     {
         if (auto* state=Find(map))
         {
@@ -106,7 +130,23 @@ public:
             if (identity.difficulty!=static_cast<uint32>(actualDifficulty))
                 state->trace.Invalidate();
             else
-                state->trace.Observe(identity,Kind::ExactCredit);
+            {
+                Detail d{Kind::ExactCredit};
+                d.encounterId=encounter;
+                d.encounterIndex=bit;
+                d.creditType=static_cast<uint32>(type);
+                d.creditEntry=entry;
+                d.rosterDifficulty=rosterDifficulty;
+                d.beforeMask=before;
+                d.afterMask=after;
+                if (auto const* creature=source?source->ToCreature():nullptr)
+                {
+                    d.creatureEntry=creature->GetEntry();
+                    d.creatureSpawn=creature->GetSpawnId();
+                    d.creatureGuid=creature->GetGUID().GetRawValue();
+                }
+                state->trace.Observe(identity,d);
+            }
         }
     }
 };
