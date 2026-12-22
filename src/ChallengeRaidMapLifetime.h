@@ -1,6 +1,7 @@
 #ifndef NAXX_CHALLENGE_RAID_MAP_LIFETIME_H
 #define NAXX_CHALLENGE_RAID_MAP_LIFETIME_H
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <limits>
@@ -39,6 +40,29 @@ struct Stamp
 {
     std::uint64_t generation, event;
 };
+// Numeric diagnostic only. Creature identifiers are captured synchronously;
+// no player GUIDs, object pointers, or claims of participation/provenance.
+struct Detail
+{
+    Kind kind;
+    std::uint32_t bossStateId{}, oldState{}, newState{};
+    std::uint32_t encounterId{}, encounterIndex{}, creditType{}, creditEntry{};
+    std::uint32_t rosterDifficulty{}, beforeMask{}, afterMask{};
+    std::uint32_t creatureEntry{}, creatureSpawn{};
+    std::uint64_t creatureGuid{};
+};
+struct Captured
+{
+    Stamp stamp;
+    Detail detail;
+};
+inline constexpr std::size_t CaptureLimit=256;
+struct Capture
+{
+    std::array<Captured,CaptureLimit> records{};
+    std::size_t count{};
+    bool incomplete{};
+};
 struct Summary
 {
     Identity identity;
@@ -72,9 +96,55 @@ public:
         return true;
     }
 
+    // Legacy counter-only diagnostic API. It cannot establish a complete
+    // detailed stream; mark the capture incomplete if used while ready.
     std::optional<Stamp> Observe(Identity identity,Kind kind)
     {
         std::lock_guard lock(mutex_);
+        auto stamp=ObserveLocked(identity,kind);
+        if (stamp) capture_.incomplete=true;
+        return stamp;
+    }
+
+    std::optional<Stamp> Observe(Identity identity,Detail const& detail)
+    {
+        std::lock_guard lock(mutex_);
+        auto stamp=ObserveLocked(identity,detail.kind);
+        if (!stamp) return std::nullopt;
+        if (detail.kind==Kind::ExactCredit)
+        {
+            if (!detail.encounterId || detail.encounterIndex>=32 || detail.creditType>1 ||
+                !detail.creditEntry || detail.rosterDifficulty>3 ||
+                (detail.beforeMask&(std::uint32_t{1}<<detail.encounterIndex)) ||
+                detail.afterMask!=(detail.beforeMask|(std::uint32_t{1}<<detail.encounterIndex)))
+            {
+                capture_.incomplete=true;
+                summary_.phase=Phase::Invalid;
+                return std::nullopt;
+            }
+            // A missing creature identity is not proof that no source exists:
+            // keep the observation but prevent a complete-capture claim.
+            if (!detail.creatureEntry || !detail.creatureGuid)
+                capture_.incomplete=true;
+        }
+        if (capture_.count==CaptureLimit)
+        {
+            capture_.incomplete=true;
+            return stamp; // Counters continue, never overwrite earlier evidence.
+        }
+        capture_.records[capture_.count++]={*stamp,detail};
+        return stamp;
+    }
+
+    Capture Snapshot() const
+    {
+        std::lock_guard lock(mutex_);
+        return capture_;
+    }
+
+private:
+    std::optional<Stamp> ObserveLocked(Identity identity,Kind kind)
+    {
         if (summary_.phase==Phase::Pending)
         {
             // Initialization callbacks are not part of a ready live stream.
@@ -95,6 +165,7 @@ public:
         return Stamp{summary_.generation,++sequence_};
     }
 
+public:
     void Invalidate()
     {
         std::lock_guard lock(mutex_);
@@ -110,7 +181,8 @@ public:
     }
 
 private:
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
+    Capture capture_;
     Summary summary_;
     std::uint64_t sequence_{};
 };
