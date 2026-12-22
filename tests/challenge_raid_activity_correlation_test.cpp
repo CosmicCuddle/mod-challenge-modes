@@ -1,0 +1,65 @@
+#include "ChallengeRaidActivityCorrelation.h"
+#include <cassert>
+#include <iostream>
+using namespace NaxxChallenge::RaidActivityCorrelation;
+int main()
+{
+    Identity id{533,123,2};
+    Trace trace(id,7,false,0,true);
+    assert(trace.Ready(id,true,0));
+    Activity hit{};hit.kind=ActivityKind::Damage;hit.actor=10;hit.target=99;
+    hit.targetEntry=351009;hit.healthDelta=-1;
+    auto add=[&](Activity const& a){assert(trace.ObserveActivity(id,a));};
+    auto state=[&](unsigned boss,unsigned old,unsigned next){
+        Detail d{Kind::AcceptedState};d.bossStateId=boss;d.oldState=old;d.newState=next;
+        assert(trace.Observe(id,d));
+    };
+    auto credit=[&](unsigned encounter,unsigned bit,unsigned entry,unsigned guid,unsigned before){
+        Detail d{Kind::ExactCredit};d.encounterId=encounter;d.encounterIndex=bit;
+        d.creditEntry=entry;d.rosterDifficulty=2;d.beforeMask=before;
+        d.afterMask=before|(1u<<bit);d.creatureEntry=entry;d.creatureGuid=guid;
+        assert(trace.Observe(id,d));
+    };
+    add(hit); // no attempt
+    state(6,0,1);add(hit);
+    state(6,1,2); // failed attempt
+    state(6,2,1);add(hit);
+    state(7,0,1); // overlapping encounter with distinct source
+    Activity second=hit;second.target=100;second.targetEntry=351007;add(second);
+    auto other=hit;other.target=101;add(other);
+    auto pet=hit;pet.kind=ActivityKind::PetDamage;pet.actor=12;pet.owner=10;add(pet);
+    auto heal=hit;heal.kind=ActivityKind::Healing;heal.healthDelta=1;add(heal);
+    auto kill=hit;kill.kind=ActivityKind::PreRewardKill;kill.healthDelta=0;add(kill);
+    credit(1001,0,351009,99,0);
+    add(hit); // after credit, not counted
+    state(6,1,3);
+    credit(1002,1,351007,100,1);
+    state(7,1,3);
+    add(second);
+    auto s=trace.Close();auto c=trace.Snapshot();auto a=*trace.SnapshotActivity();
+    auto result=Inspect(s,c,a);
+    assert(result.status==Status::Reviewed && result.directCandidates[0]==3 &&
+           result.directCandidates[1]==1 && result.unresolved==6);
+    auto bad=a;bad.incomplete=true;assert(Inspect(s,c,bad).status==Status::Incomplete);
+    bad=a;bad.samples[2].generation++;assert(Inspect(s,c,bad).status==Status::Inconsistent);
+    bad=a;bad.samples[2].ordinal++;assert(Inspect(s,c,bad).status==Status::Inconsistent);
+    bad=a;bad.samples[2].boundaryEvent=0;assert(Inspect(s,c,bad).status==Status::Inconsistent);
+    bad=a;bad.counts[0]++;assert(Inspect(s,c,bad).status==Status::Inconsistent);
+    bad=a;bad.samples[2].activity.targetEntry++;auto changed=Inspect(s,c,bad);
+    assert(changed.status==Status::Reviewed && changed.directCandidates[0]==2 && changed.unresolved==7);
+    auto wrong=s;wrong.identity.difficulty=0;assert(Inspect(wrong,c,a).status==Status::Unsupported);
+
+    // Horsemen aggregate never becomes a direct-match candidate.
+    Trace aggregate(id,8,false,0,true);assert(aggregate.Ready(id,true,0));
+    Detail start{Kind::AcceptedState};start.bossStateId=12;start.newState=1;
+    assert(aggregate.Observe(id,start));
+    Activity h=hit;h.target=300;h.targetEntry=351037;assert(aggregate.ObserveActivity(id,h));
+    Detail spell{Kind::ExactCredit};spell.encounterId=1009;spell.encounterIndex=8;
+    spell.creditType=1;spell.creditEntry=59450;spell.rosterDifficulty=2;
+    spell.afterMask=256;spell.creatureEntry=351037;spell.creatureGuid=300;
+    assert(aggregate.Observe(id,spell));
+    auto done=start;done.oldState=1;done.newState=3;assert(aggregate.Observe(id,done));
+    auto hs=aggregate.Close();auto hc=aggregate.Snapshot();auto ha=*aggregate.SnapshotActivity();
+    auto hr=Inspect(hs,hc,ha);assert(hr.status==Status::Reviewed && hr.unresolved==1 && hr.directCandidates[8]==0);
+    std::cout<<"PASS restored raid activity window correlation, failed attempt exclusion, exact target, overlapping encounters, aggregate hold and incomplete refusal\n";
+}
