@@ -43,14 +43,7 @@ jobs:
           expected=before.replace("        sScriptMgr->OnBeforeSetBossState(id, state, bossInfo->state, instance);\n",
             "        sScriptMgr->OnBeforeSetBossState(id, state, bossInfo->state, instance);\n        EncounterState const observedOldState = bossInfo->state;\n",1)
           old="                UpdateMinionState(minion, state);\n\n        return true;"
-          new="""                UpdateMinionState(minion, state);
-
-        // Do not emit for load, no-change or rejected transitions. If a nested
-        // state update superseded this transition, do not report it as current.
-        if (GetBossState(id) == state)
-            sScriptMgr->OnAfterAcceptedBossState(id, observedOldState, state, instance);
-
-        return true;"""
+          new="                UpdateMinionState(minion, state);\n\n        // Do not emit for load, no-change or rejected transitions. If a nested\n        // state update superseded this transition, do not report it as current.\n        if (GetBossState(id) == state)\n            sScriptMgr->OnAfterAcceptedBossState(id, observedOldState, state, instance);\n\n        return true;"
           assert expected.count(old)==1
           assert p.read_text()==expected.replace(old,new,1)
           print("PASS exact additive observation patch; native acceptance and save paths preserved")
