@@ -53,6 +53,7 @@ struct Detail
     std::uint64_t creatureGuid{};
     // Native instance slot snapshot, not a registration authority.
     std::uint64_t registeredGuid{};
+    bool nativeSpawnMatch{};
 };
 struct Captured
 {
@@ -81,6 +82,8 @@ struct Activity
     std::uint64_t actor{}, owner{}, target{};
     std::uint32_t actorEntry{}, targetEntry{};
     std::uint64_t registeredTarget{};
+    std::uint32_t targetSpawn{};
+    bool nativeSpawnMatch{};
     std::int32_t healthDelta{};
     std::uint32_t spell{}, affectedSpell{}, effectIndex{}, auraType{}, before{}, after{};
 };
