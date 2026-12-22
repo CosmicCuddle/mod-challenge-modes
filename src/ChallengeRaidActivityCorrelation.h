@@ -12,13 +12,35 @@ struct Window
 {
     std::uint64_t start{}, credit{}, done{}, creature{};
     std::uint32_t entry{};
+    std::uint64_t startRegistered{},creditRegistered{};
 };
 struct Report
 {
     Status status{Status::Unsupported};
     std::array<std::uint64_t,15> directCandidates{};
     std::uint64_t unresolved{};
+    std::array<std::uint64_t,15> registeredCandidates{};
 };
+
+// Only source-reviewed native ObjectData slots in restored IP40b101f4.
+// State IDs, encounter bits and ObjectData keys are distinct namespaces.
+// Missing mapping means unresolved; never infer a key from a boss state.
+constexpr std::optional<std::uint32_t> RegistrationSlot(Identity const& id, std::uint32_t encounter)
+{
+    if (id.difficulty!=2) return std::nullopt;
+    if (id.mapId==249 && encounter==895) return 0u;
+    if (id.mapId!=533) return std::nullopt;
+    switch(encounter)
+    {
+        case 1007: return 104u;
+        case 1008: return 105u;
+        case 1010: return 100u;
+        case 1013: return 103u;
+        case 1014: return 110u;
+        case 1015: return 111u;
+        default: return std::nullopt;
+    }
+}
 
 inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a)
 {
@@ -38,7 +60,7 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
         auto& w=windows[binding->credit.bit];
         if (d.kind==Kind::AcceptedState)
         {
-            if (d.newState==1) w=Window{row.stamp.event,0,0,0,0};
+            if (d.newState==1) w=Window{row.stamp.event,0,0,0,0,d.registeredGuid,0};
             else if (d.newState==3) w.done=row.stamp.event;
             else w=Window{}; // prior failed attempt discarded
         }
@@ -47,6 +69,7 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
             w.credit=row.stamp.event;
             w.creature=d.creatureGuid;
             w.entry=d.creatureEntry;
+            w.creditRegistered=d.registeredGuid;
         }
     }
 
@@ -81,7 +104,15 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
                     d.target!=w.creature || d.targetEntry!=w.entry) continue;
                 ++matches;index=bit;
             }
-        if (matches==1) ++result.directCandidates[index];
+        if (matches==1)
+        {
+            ++result.directCandidates[index];
+            auto const& w=windows[index];
+            auto const encounter=s.identity.mapId==249?895u:1001u+index;
+            if (RegistrationSlot(s.identity,encounter) && w.startRegistered==w.creature &&
+                w.creditRegistered==w.creature && d.registeredTarget==w.creature)
+                ++result.registeredCandidates[index];
+        }
         else ++result.unresolved;
     }
     if (counted!=a.counts) return fail(Status::Inconsistent);
