@@ -5,6 +5,7 @@
 #include "ChallengeRaidMapLifetime.h"
 #include "ChallengeRestoredRaidCaptureReview.h"
 #include "ChallengeRaidActivityCorrelation.h"
+#include "ChallengeHorsemenCaptureReview.h"
 #include "AllMapScript.h"
 #if defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
 #include "AllCreatureScript.h"
@@ -77,8 +78,12 @@ bool ReviewedDirectCreature(Map const* map,Creature const* creature)
     if (id.difficulty!=2) return false;
     if (id.mapId==249) return creature->GetEntry()==Onyxia.expectedCreature;
     if (id.mapId==533)
+    {
         for (auto const& b:Naxx)
             if (b.credit.creditType==0 && b.expectedCreature==creature->GetEntry()) return true;
+        for (auto entry:NaxxChallenge::HorsemenCapture::Entries)
+            if (entry==creature->GetEntry()) return true;
+    }
     return false;
 }
 
@@ -109,6 +114,33 @@ private:
                 state->trace.ObserveCreatureLife(Identify(map),LifeKey(creature),event);
     }
 };
+#endif
+
+#if defined(NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC == 1 && defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+void SnapshotHorsemen(Map const* map,MapDiagnostic& state,Detail& d)
+{
+    auto const id=Identify(map);
+    if (id.mapId!=533 || id.difficulty!=2 ||
+        !((d.kind==Kind::AcceptedState && d.bossStateId==12) ||
+          (d.kind==Kind::ExactCredit && d.encounterId==1009))) return;
+    auto const* instance=map->ToInstanceMap();
+    auto const* script=instance?instance->GetInstanceScript():nullptr;
+    if (!script) return;
+    using namespace NaxxChallenge::HorsemenCapture;
+    for (std::size_t i=0;i<Slots.size();++i)
+    {
+        auto const* creature=script->GetCreatureForObservation(Slots[i]);
+        if (!creature || creature->FindMap()!=map || !creature->IsInWorld() ||
+            creature->GetEntry()!=Entries[i] || creature->GetGUID()!=script->GetGuidData(Slots[i])) continue;
+        auto& m=d.horsemen[i];
+        m.guid=creature->GetGUID().GetRawValue();
+        m.entry=creature->GetEntry();
+        m.spawn=creature->GetSpawnId();
+        m.alive=creature->IsAlive();
+        m.registered=script->MatchesRegisteredBossSpawn(m.spawn,12);
+        m.life=state.trace.CreatureLife(id,LifeKey(creature));
+    }
+}
 #endif
 
 class RaidLifetimeMapScript final:public AllMapScript
@@ -178,6 +210,12 @@ public:
                 LOG_INFO("mod-challenge-modes","Raid activity diagnostic: generation={} seen={} retained={} incomplete={} damage={} healing={} incoming={} preKill={} petDamage={} petHeal={} aura={} dispel={} interrupt={} (candidates only)",
                     s.generation,activity->seen,activity->count,activity->incomplete,
                     n[0],n[1],n[2],n[3],n[4],n[5],n[6],n[7],n[8]);
+#if defined(NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC == 1
+                auto const horsemen=NaxxChallenge::HorsemenCapture::Inspect(s,capture,activity->lifeIncomplete);
+                if (horsemen!=NaxxChallenge::HorsemenCapture::Status::Unsupported)
+                    LOG_INFO("mod-challenge-modes","Horsemen member snapshot review: generation={} status={} (not entitlement)",
+                        s.generation,static_cast<uint32>(horsemen));
+#endif
                 auto const correlation=NaxxChallenge::RaidActivityCorrelation::Inspect(s,capture,*activity);
                 LOG_INFO("mod-challenge-modes","Raid activity window review: generation={} status={} unresolved={} (not eligibility)",
                     s.generation,static_cast<uint32>(correlation.status),correlation.unresolved);
@@ -220,6 +258,9 @@ public:
             d.newState=static_cast<uint32>(newState);
             if (auto const* binding=NaxxChallenge::RestoredRaidCapture::Find(Identify(map),d))
                 d.registeredGuid=RegisteredGuid(map,binding->credit.encounterId);
+#if defined(NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC == 1 && defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+            SnapshotHorsemen(map,*state,d);
+#endif
             state->trace.Observe(Identify(map),d);
         }
     }
@@ -258,6 +299,9 @@ public:
                             d.nativeSpawnMatch=MatchesNativeSpawn(map,creature,*binding);
 #endif
                 }
+#if defined(NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC == 1 && defined(NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC == 1
+                SnapshotHorsemen(map,*state,d);
+#endif
                 state->trace.Observe(identity,d);
             }
         }
