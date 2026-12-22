@@ -101,5 +101,34 @@ int main()
     for(std::size_t i=0;i<fa.count;++i)fa.samples[i].activity.registeredTarget=99;
     assert(Inspect(s,fake,fa).registeredCandidates[0]==0);
     std::cout<<"PASS reviewed native ObjectData slot corroboration, missing or drifted registration refusal and unsupported mapping exclusion\n";
+    // Existing BossAI spawn registry also covers direct encounters that
+    // lack an ObjectData slot. Neither snapshot alone can corroborate.
+    auto spawned=c;auto acts=a;
+    for(std::size_t i=0;i<spawned.count;++i)
+        if(spawned.records[i].detail.kind==Kind::ExactCredit &&
+           spawned.records[i].detail.encounterId==1001)
+        {
+            spawned.records[i].detail.creatureSpawn=123;
+            spawned.records[i].detail.nativeSpawnMatch=true;
+        }
+    for(std::size_t i=0;i<acts.count;++i)
+        if(acts.samples[i].activity.target==99)
+        {
+            acts.samples[i].activity.targetSpawn=123;
+            acts.samples[i].activity.nativeSpawnMatch=true;
+        }
+    auto sr=Inspect(s,spawned,acts);
+    assert(sr.status==Status::Reviewed && sr.nativeSpawnCandidates[0]==3);
+    assert(sr.registeredCandidates[0]==0 && sr.nativeSpawnCandidates[1]==0);
+    auto altered=acts;altered.samples[2].activity.targetSpawn=124;
+    assert(Inspect(s,spawned,altered).nativeSpawnCandidates[0]==2);
+    altered=acts;altered.samples[2].activity.nativeSpawnMatch=false;
+    assert(Inspect(s,spawned,altered).nativeSpawnCandidates[0]==2);
+    for(std::size_t i=0;i<spawned.count;++i)
+        if(spawned.records[i].detail.kind==Kind::ExactCredit)
+            spawned.records[i].detail.nativeSpawnMatch=false;
+    assert(Inspect(s,spawned,acts).nativeSpawnCandidates[0]==0);
+    assert(hr.nativeSpawnCandidates[8]==0);
+    std::cout<<"PASS native BossAI spawn corroboration without ObjectData slots, mismatch and absent proof refusal\n";
     std::cout<<"PASS restored raid activity window correlation, failed attempt exclusion, exact target, overlapping encounters, aggregate hold and incomplete refusal\n";
 }
