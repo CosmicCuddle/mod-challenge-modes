@@ -12,6 +12,9 @@ on:
       - 'src/ChallengeRaidLifecycleObservation.cpp'
       - 'src/ChallengeRaidMapLifetime.h'
       - 'tests/challenge_raid_activity_capture_test.cpp'
+      - 'src/ChallengeRaidActivityCorrelation.h'
+      - 'src/ChallengeRestoredRaidCaptureReview.h'
+      - 'tests/challenge_raid_activity_correlation_test.cpp'
       - '.github/workflows/naxxramas-stage-04-raid-health-observation.yml'
   workflow_dispatch:
 permissions:
@@ -103,6 +106,8 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -pthread -Isrc tests/challenge_raid_activity_capture_test.cpp -o /tmp/challenge_raid_activity_capture_test
           /tmp/challenge_raid_activity_capture_test
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -Isrc tests/challenge_raid_activity_correlation_test.cpp -o /tmp/challenge_raid_activity_correlation_test
+          /tmp/challenge_raid_activity_correlation_test
       - name: Compile native combat diagnostic disabled and enabled
         run: |
           python3 - <<'PY'
