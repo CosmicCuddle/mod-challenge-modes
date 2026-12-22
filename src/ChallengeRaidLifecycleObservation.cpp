@@ -4,6 +4,7 @@
 #if defined(NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC == 1
 #include "ChallengeRaidMapLifetime.h"
 #include "ChallengeRestoredRaidCaptureReview.h"
+#include "ChallengeRaidActivityCorrelation.h"
 #include "AllMapScript.h"
 #include "GlobalScript.h"
 #include "Config.h"
@@ -107,6 +108,13 @@ public:
                 LOG_INFO("mod-challenge-modes","Raid activity diagnostic: generation={} seen={} retained={} incomplete={} damage={} healing={} incoming={} preKill={} petDamage={} petHeal={} aura={} dispel={} interrupt={} (candidates only)",
                     s.generation,activity->seen,activity->count,activity->incomplete,
                     n[0],n[1],n[2],n[3],n[4],n[5],n[6],n[7],n[8]);
+                auto const correlation=NaxxChallenge::RaidActivityCorrelation::Inspect(s,capture,*activity);
+                LOG_INFO("mod-challenge-modes","Raid activity window review: generation={} status={} unresolved={} (not eligibility)",
+                    s.generation,static_cast<uint32>(correlation.status),correlation.unresolved);
+                for (std::size_t bit=0;bit<correlation.directCandidates.size();++bit)
+                    if (correlation.directCandidates[bit])
+                        LOG_INFO("mod-challenge-modes","Raid activity window: generation={} bit={} directCandidates={}",
+                            s.generation,bit,correlation.directCandidates[bit]);
             }
 #endif
             // Emit bounded numeric rows only; no player identities or pointers.
