@@ -1,5 +1,6 @@
-// Explicitly opt-in, development-only native diagnostics. No player data,
-// participation proof, reward delivery or writes to any database.
+// Explicitly opt-in, development-only native diagnostics. Optional raw unit
+// IDs are confined to map-owned memory, never logged. No participation proof,
+// reward delivery or writes to any database.
 #if defined(NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC == 1
 #include "ChallengeRaidMapLifetime.h"
 #include "ChallengeRestoredRaidCaptureReview.h"
@@ -11,6 +12,10 @@
 #include "Map.h"
 #include "Creature.h"
 #include "Unit.h"
+#if defined(NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC == 1
+#include "UnitScript.h"
+#include "Player.h"
+#endif
 
 namespace
 {
@@ -25,8 +30,8 @@ Identity Identify(Map const* map)
 
 struct MapDiagnostic final:DataMap::Base
 {
-    MapDiagnostic(Identity id,std::uint64_t generation,bool load,uint32 mask)
-        : trace(id,generation,load,mask) {}
+    MapDiagnostic(Identity id,std::uint64_t generation,bool load,uint32 mask,bool activity)
+        : trace(id,generation,load,mask,activity) {}
     Trace trace;
 };
 
@@ -53,7 +58,11 @@ public:
         }
         if (!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentRaidLifetimeDiagnostic",false))
             return;
-        map->CustomData.Set(Key,new MapDiagnostic(Identify(map),Generations.Next(),load,completedMask));
+        bool activity=false;
+#if defined(NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC == 1
+        activity=sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentRaidActivityDiagnostic",false);
+#endif
+        map->CustomData.Set(Key,new MapDiagnostic(Identify(map),Generations.Next(),load,completedMask,activity));
     }
 
     void OnCreateMap(Map* map) override
@@ -91,6 +100,15 @@ public:
             if (review.status!=NaxxChallenge::RestoredRaidCapture::Status::Unsupported)
                 LOG_INFO("mod-challenge-modes","Restored raid capture review: generation={} status={} matchedMask={} aggregateNeedsProofMask={} (not entitlement)",
                     s.generation,static_cast<uint32>(review.status),review.matchedMask,review.aggregateNeedsProofMask);
+#if defined(NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC == 1
+            if (auto const activity=state->trace.SnapshotActivity())
+            {
+                auto const& n=activity->counts;
+                LOG_INFO("mod-challenge-modes","Raid activity diagnostic: generation={} seen={} retained={} incomplete={} damage={} healing={} incoming={} preKill={} petDamage={} petHeal={} aura={} dispel={} interrupt={} (candidates only)",
+                    s.generation,activity->seen,activity->count,activity->incomplete,
+                    n[0],n[1],n[2],n[3],n[4],n[5],n[6],n[7],n[8]);
+            }
+#endif
             // Emit bounded numeric rows only; no player identities or pointers.
             for (std::size_t i=0;i<capture.count;++i)
             {
@@ -155,11 +173,77 @@ public:
         }
     }
 };
+
+#if defined(NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC == 1
+// Raw candidate capture only: exact runtime unit IDs are not authenticated
+// character/attachment identities or evidence of encounter membership.
+void RecordActivity(Unit const* actor,Unit const* target,Player const* owner,Activity a)
+{
+    if (!actor || !target || !actor->IsInWorld() || !target->IsInWorld()) return;
+    auto const* map=actor->FindMap();
+    if (!map || map!=target->FindMap() || (owner && (!owner->IsInWorld() || owner->FindMap()!=map))) return;
+    auto* state=Find(map);
+    if (!state) return;
+    a.actor=actor->GetGUID().GetRawValue();
+    a.target=target->GetGUID().GetRawValue();
+    a.owner=owner?owner->GetGUID().GetRawValue():0;
+    if (auto const* creature=actor->ToCreature()) a.actorEntry=creature->GetEntry();
+    if (auto const* creature=target->ToCreature()) a.targetEntry=creature->GetEntry();
+    state->trace.ObserveActivity(Identify(map),a);
+}
+
+class RaidActivityUnitScript final:public UnitScript
+{
+public:
+    RaidActivityUnitScript():UnitScript("NaxxChallengeRaidActivityDiagnostic",true,{
+        UNITHOOK_ON_RAID_HEALTH_DELTA,UNITHOOK_ON_RAID_PRE_REWARD_KILL,
+        UNITHOOK_ON_RAID_OWNED_PET_HEALTH_DELTA,UNITHOOK_ON_RAID_AURA_EFFECT_CANDIDATE,
+        UNITHOOK_ON_RAID_DISRUPTION_CANDIDATE}) {}
+
+    void OnRaidHealthDelta(Unit const* actor,Unit const* target,int32 delta) override
+    {
+        if (!actor || !target || !delta) return;
+        Activity a{};
+        if (delta<0 && actor->IsPlayer() && target->IsCreature()) a.kind=ActivityKind::Damage;
+        else if (delta<0 && actor->IsCreature() && target->IsPlayer()) a.kind=ActivityKind::IncomingDamage;
+        else if (delta>0 && actor->IsPlayer() && target->IsPlayer()) a.kind=ActivityKind::Healing;
+        else return;
+        a.healthDelta=delta;
+        RecordActivity(actor,target,nullptr,a);
+    }
+    void OnRaidPreRewardKill(Unit const* killer,Unit const* victim) override
+    {
+        Activity a{};a.kind=ActivityKind::PreRewardKill;
+        RecordActivity(killer,victim,nullptr,a);
+    }
+    void OnRaidOwnedPetHealthDelta(Unit const* pet,Player const* owner,Unit const* target,int32 delta) override
+    {
+        if (!owner || !delta) return;
+        Activity a{};a.kind=delta<0?ActivityKind::PetDamage:ActivityKind::PetHealing;
+        a.healthDelta=delta;
+        RecordActivity(pet,target,owner,a);
+    }
+    void OnRaidAuraEffectCandidate(Unit const* caster,Unit const* target,uint32 spell,uint32 effectIndex,uint32 auraType) override
+    {
+        Activity a{};a.kind=ActivityKind::Aura;a.spell=spell;a.effectIndex=effectIndex;a.auraType=auraType;
+        RecordActivity(caster,target,nullptr,a);
+    }
+    void OnRaidDisruptionCandidate(Unit const* actor,Unit const* target,uint32 spell,uint32 affectedSpell,bool interrupt,uint32 before,uint32 after) override
+    {
+        Activity a{};a.kind=interrupt?ActivityKind::Interrupt:ActivityKind::Dispel;
+        a.spell=spell;a.affectedSpell=affectedSpell;a.before=before;a.after=after;
+        RecordActivity(actor,target,nullptr,a);
+    }
+};
+#endif
 }
 
 void AddSC_NaxxChallengeRaidLifetimeDiagnostic()
 {
     new RaidLifetimeMapScript();
     new RaidLifetimeGlobalScript();
+#if defined(NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC == 1
+    new RaidActivityUnitScript();
+#endif
 }
 #endif
