@@ -76,12 +76,12 @@ int main()
     std::array<PersonalEncounter,15> clear{};
     for (std::size_t i=0;i<clear.size();++i)
     {
-        auto row=RestoredRaid::NaxxRows[i];
+        auto row=NaxxChallenge::RestoredRaid::NaxxRows[i];
         nc.encounters[i]={row.encounterId,row.bit,true};
         clear[i]=make(naxx,row.encounterId,row.bit,100+10*i);
     }
     auto const& horse=clear[8].evidence.completion;
-    RestoredRaid::HorsemenTransition ht{horse.attempt,horse.attempt,horse.startedEvent,
+    NaxxChallenge::RestoredRaid::HorsemenTransition ht{horse.attempt,horse.attempt,horse.startedEvent,
         horse.startedEvent+3,horse.completedEvent,1,59450,0xff,0x1ff,4,true,true,true,false};
     auto nctx=context(clear.back(),A::SuppressedByProgression);
     assert(InspectAtCompletion(nc,nr,clear,V::VerifiedYes,nctx)==D::HoldForReview);
