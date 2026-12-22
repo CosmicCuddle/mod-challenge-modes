@@ -6,6 +6,7 @@ on:
     paths:
       - 'development/stage-04/raid-effective-health-observation.patch'
       - 'development/stage-04/raid-incoming-health-kill-observation.patch'
+      - 'development/stage-04/raid-owned-pet-health-observation.patch'
       - '.github/workflows/naxxramas-stage-04-raid-health-observation.yml'
   workflow_dispatch:
 permissions:
@@ -26,7 +27,7 @@ jobs:
           persist-credentials: false
       - name: Verify stacked patches and unchanged native health effects
         run: |
-          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation; do
+          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation; do
             git -C core apply --check "$PWD/development/stage-04/$patch.patch"
             git -C core apply "$PWD/development/stage-04/$patch.patch"
           done
