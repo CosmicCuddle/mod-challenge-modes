@@ -34,3 +34,7 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_soul_display_test.cpp -o /tmp/challenge_soul_display_test
           /tmp/challenge_soul_display_test
+      - name: Verify restored raid scope and aggregate completion policy
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_restored_raid_policy_test.cpp -o /tmp/challenge_restored_raid_policy_test
+          /tmp/challenge_restored_raid_policy_test
