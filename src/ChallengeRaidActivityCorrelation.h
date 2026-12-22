@@ -125,7 +125,7 @@ inline Report Inspect(Summary const& s,Capture const& c,ActivityCapture const& a
             if (w.spawn && w.spawnMatch && d.nativeSpawnMatch && d.targetSpawn==w.spawn)
             {
                 ++result.nativeSpawnCandidates[index];
-                if (w.life && d.targetLife==w.life)
+                if (!a.lifeIncomplete && w.life && d.targetLife==w.life)
                     ++result.lifeCandidates[index];
             }
         }
