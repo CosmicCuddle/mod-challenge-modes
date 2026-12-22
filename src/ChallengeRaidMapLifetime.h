@@ -90,6 +90,7 @@ public:
             !scriptExists || actualMask!=summary_.initialMask)
         {
             if (summary_.phase!=Phase::Closed) summary_.phase=Phase::Invalid;
+            capture_.incomplete=true;
             return false;
         }
         summary_.phase=Phase::Ready;
@@ -154,13 +155,14 @@ private:
         if (!(summary_.identity==identity) || sequence_==std::numeric_limits<std::uint64_t>::max())
         {
             summary_.phase=Phase::Invalid;
+            capture_.incomplete=true;
             return std::nullopt;
         }
         switch(kind)
         {
             case Kind::AcceptedState: ++summary_.stateCount; break;
             case Kind::ExactCredit: ++summary_.creditCount; break;
-            default: summary_.phase=Phase::Invalid;return std::nullopt;
+            default: summary_.phase=Phase::Invalid;capture_.incomplete=true;return std::nullopt;
         }
         return Stamp{summary_.generation,++sequence_};
     }
@@ -170,12 +172,15 @@ public:
     {
         std::lock_guard lock(mutex_);
         if (summary_.phase!=Phase::Closed) summary_.phase=Phase::Invalid;
+        capture_.incomplete=true;
     }
 
     Summary Close()
     {
         std::lock_guard lock(mutex_);
         auto prior=summary_;
+        if (prior.phase!=Phase::Ready && prior.phase!=Phase::Closed)
+            capture_.incomplete=true;
         summary_.phase=Phase::Closed;
         return prior;
     }
