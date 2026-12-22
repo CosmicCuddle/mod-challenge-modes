@@ -43,6 +43,33 @@ constexpr Decision InspectAtCompletion(ReviewedRaidCatalogue<N> const& catalogue
     if (!(context.attempt.scope==request.scope) || context.guid!=request.guid ||
         context.runActivatedAt!=request.runActivatedAt || !context.acceptedEvent)
         return D::Invalid;
+    // Restored identities must use their own complete numeric roster and
+    // must not be relabelled as Wrath or supplied with a reduced catalogue.
+    auto const& scope=request.scope;
+    bool restoredScope=(scope.mapId==249 || scope.mapId==533) && scope.difficulty==2;
+    bool restoredKey=scope.raidKey=="onyxia-vanilla" || scope.raidKey=="naxxramas-vanilla";
+    if (restoredScope!=restoredKey) return D::Invalid;
+    if (restoredKey)
+    {
+        auto matches=[&](auto const& rows)
+        {
+            if (rows.size()!=N) return false;
+            for (auto const& expected:rows)
+            {
+                std::size_t count=0;
+                for (auto const& row:catalogue.encounters)
+                    if (row.required && row.encounterId==expected.encounterId &&
+                        row.encounterIndex==expected.bit) ++count;
+                if (count!=1) return false;
+            }
+            return true;
+        };
+        if (scope.expansion!=0 ||
+            (scope.raidKey=="naxxramas-vanilla"
+                ? scope.mapId!=533 || !matches(RestoredRaid::NaxxRows)
+                : scope.mapId!=249 || !matches(RestoredRaid::OnyxiaRows)))
+            return D::Invalid;
+    }
     auto result=InspectPersonalFullClear(catalogue,request,events,lockoutLineage);
     if (result==S::Invalid) return D::Invalid;
     if (result==S::Incomplete) return D::NoNewAward;
