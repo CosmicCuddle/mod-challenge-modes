@@ -101,7 +101,7 @@ struct ActivityCapture
     std::array<std::uint64_t,ActivityKinds> counts{};
     std::uint64_t seen{};
     std::size_t count{};
-    bool incomplete{};
+    bool incomplete{}, lifeIncomplete{};
 };
 struct Summary
 {
@@ -211,6 +211,7 @@ public:
         if (!activity_) return std::nullopt;
         auto copy=*activity_;
         copy.incomplete |= capture_.incomplete || summary_.phase==Phase::Invalid || summary_.phase==Phase::Pending;
+        copy.lifeIncomplete |= lives_.Incomplete();
         return copy;
     }
 
