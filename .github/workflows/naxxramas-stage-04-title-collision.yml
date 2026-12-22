@@ -5,6 +5,9 @@ on:
       - naxxramas/stage-04-hardcore-recovery
     paths:
       - 'development/stage-04/hardcore-achievement-title-character-readonly-export.sql'
+      - 'development/stage-04/hardcore-full-catalogue-character-readonly-export.sql'
+      - 'development/stage-04/hardcore-full-catalogue-reference-readonly-export.sql'
+      - 'development/stage-04/hardcore-achievement-catalogue-proposal.json'
       - 'tests/challenge_achievement_title_collision_mysql_test.py'
       - '.github/workflows/naxxramas-stage-04-title-collision.yml'
   workflow_dispatch:
