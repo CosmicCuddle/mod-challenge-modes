@@ -66,6 +66,8 @@ def validate_proposal(proposal):
 def draft_records(proposal, first_order):
     validate_proposal(proposal)
     levels,raids=proposal["levels"],proposal["raids"]
+    if type(first_order) is not int or not 0 <= first_order <= 0xffffffff-(len(levels)+len(raids)-1):
+        raise ValueError("invalid first order")
     return {
         "Achievement.dbc":[achievement_row(e,first_order+i,raid=i>=len(levels),category=proposal["category"],points=proposal["points"])
                            for i,e in enumerate(levels+raids)],
