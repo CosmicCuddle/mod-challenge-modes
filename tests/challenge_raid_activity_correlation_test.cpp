@@ -61,5 +61,45 @@ int main()
     auto done=start;done.oldState=1;done.newState=3;assert(aggregate.Observe(id,done));
     auto hs=aggregate.Close();auto hc=aggregate.Snapshot();auto ha=*aggregate.SnapshotActivity();
     auto hr=Inspect(hs,hc,ha);assert(hr.status==Status::Reviewed && hr.unresolved==1 && hr.directCandidates[8]==0);
+    // Native ObjectData corroboration is a separate stricter diagnostic.
+    // Only the seven reviewed slots are supported, including Onyxia slot 0.
+    assert(RegistrationSlot({249,1,2},895)==0u);
+    assert(RegistrationSlot(id,1007)==104u);
+    assert(RegistrationSlot(id,1008)==105u);
+    assert(RegistrationSlot(id,1010)==100u);
+    assert(RegistrationSlot(id,1013)==103u);
+    assert(RegistrationSlot(id,1014)==110u);
+    assert(RegistrationSlot(id,1015)==111u);
+    assert(!RegistrationSlot(id,1001) && !RegistrationSlot(id,1009));
+    assert(!RegistrationSlot({533,1,0},1010));
+    assert(!RegistrationSlot({249,1,2},1010));
+    assert(result.registeredCandidates[0]==0 && result.registeredCandidates[1]==0);
+
+    Trace registered(id,9,false,0,true);assert(registered.Ready(id,true,0));
+    Detail ps{Kind::AcceptedState};ps.bossStateId=0;ps.newState=1;ps.registeredGuid=500;
+    assert(registered.Observe(id,ps));
+    auto ph=hit;ph.target=500;ph.targetEntry=351028;ph.registeredTarget=500;
+    assert(registered.ObserveActivity(id,ph));
+    auto without=ph;without.registeredTarget=0;assert(registered.ObserveActivity(id,without));
+    Detail pc{Kind::ExactCredit};pc.encounterId=1010;pc.encounterIndex=9;
+    pc.creditEntry=351028;pc.rosterDifficulty=2;pc.afterMask=512;
+    pc.creatureEntry=351028;pc.creatureGuid=500;pc.registeredGuid=500;
+    assert(registered.Observe(id,pc));
+    auto pd=ps;pd.oldState=1;pd.newState=3;assert(registered.Observe(id,pd));
+    auto rs=registered.Close();auto rc=registered.Snapshot();auto ra=*registered.SnapshotActivity();
+    auto rr=Inspect(rs,rc,ra);
+    assert(rr.status==Status::Reviewed && rr.directCandidates[9]==2 && rr.registeredCandidates[9]==1);
+    auto drift=rc;drift.records[0].detail.registeredGuid=501;
+    assert(Inspect(rs,drift,ra).registeredCandidates[9]==0);
+    drift=rc;drift.records[1].detail.registeredGuid=501;
+    assert(Inspect(rs,drift,ra).registeredCandidates[9]==0);
+    auto sample=ra;sample.samples[0].activity.registeredTarget=501;
+    assert(Inspect(rs,rc,sample).registeredCandidates[9]==0);
+    // A fabricated slot observation on an unsupported boss cannot qualify.
+    auto fake=c;auto fa=a;
+    for(std::size_t i=0;i<fake.count;++i)fake.records[i].detail.registeredGuid=99;
+    for(std::size_t i=0;i<fa.count;++i)fa.samples[i].activity.registeredTarget=99;
+    assert(Inspect(s,fake,fa).registeredCandidates[0]==0);
+    std::cout<<"PASS reviewed native ObjectData slot corroboration, missing or drifted registration refusal and unsupported mapping exclusion\n";
     std::cout<<"PASS restored raid activity window correlation, failed attempt exclusion, exact target, overlapping encounters, aggregate hold and incomplete refusal\n";
 }
