@@ -84,5 +84,24 @@ int main()
     assert(InspectPersonalFullClear(catalogue,subset,std::array{first},V::VerifiedYes)==S::Invalid);
     auto optional=make(9003,7,300);
     assert(InspectPersonalFullClear(catalogue,request,std::array{first,second,optional},V::VerifiedYes)==S::Invalid);
+    // Equal attachment IDs cannot substitute for independently verified continuity.
+    changed=second;changed.presence.attachmentContinuity=V::Unknown;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::HoldForReview);
+    changed.presence.attachmentContinuity=V::VerifiedNo;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::NotEligible);
+    changed=second;changed.presence.participationAttachment=0;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::Invalid);
+    changed=second;changed.presence.completionAttachment=0;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::Invalid);
+    changed=second;changed.presence.connected=V::Unknown;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::HoldForReview);
+    changed=second;changed.presence.roleAppropriateParticipation=V::Unknown;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::HoldForReview);
+    changed=second;changed.presence.presentInEncounter=V::Unknown;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::HoldForReview);
+    changed=second;changed.presence.completionAttachment=2;
+    changed.presence.verifiedObservation=false;
+    assert(InspectCompletion(changed.evidence,changed.presence)==P::HoldForReview);
+    std::cout<<"PASS attachment continuity cannot be inferred from equal IDs; missing identity and unknown evidence refused or held\n";
     std::cout<<"PASS approved personal raid participation, verified reconnect, absence, controlled-alt eligibility, same-lockout and replay refusal\n";
 }
