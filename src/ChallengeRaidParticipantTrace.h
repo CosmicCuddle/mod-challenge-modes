@@ -58,8 +58,10 @@ public:
     Trace(Trace&&)=delete;
     Trace& operator=(Trace&&)=delete;
 
-    // Attachment generations must be strictly increasing on reattachment.
-    // This is a collector contract, not proof that native IDs have this property.
+    // Attachment is an opaque owner-verified lifetime identity, not a native
+    // session-local generation. Producer must bind session token and generation
+    // without aliasing; continuity attests freshness across all prior lifetimes.
+    // Numeric ordering is deliberately not used.
     // Constant memory, no collection of raw damage/healing or personal data
     // beyond the exact scoped identity. Call only with relevant reviewed
     // observations for this participant; misrouting fails closed.
@@ -82,7 +84,7 @@ public:
         switch(e.kind)
         {
             case EventKind::Attached:
-                if (!e.attachment || attached_ || e.attachment<=lastAttachment_) {invalid_=true;return;}
+                if (!e.attachment || attached_ || e.attachment==lastAttachment_) {invalid_=true;return;}
                 if (e.continuity!=Verification::VerifiedYes) uncertain_=true;
                 attached_=e.attachment;
                 lastAttachment_=e.attachment;
