@@ -160,6 +160,53 @@ static_assert(PlanLevelTitle(60,6300,clean,{false,true,true,true,true,RuleLifecy
 static_assert(PlanLevelTitle(60,6300,clean,{true,true,false,true,true,RuleLifecycle::Failed}) == TitleAction::HoldForReview);
 }
 
+
+// Read-only delivery classification. Receipt and native observations must
+// be independently authenticated by the shared writer, not caller guesses.
+// Historical entitlement is independent of current Hardcore lifecycle.
+enum class AchievementDelivery { HoldForReview, Pending, AwaitReconciliation, Delivered };
+enum class AchievementReceipt { Unknown, NoCommittedEffect, Committed };
+struct AchievementDeliveryEvidence
+{
+    std::uint32_t level, achievementId;
+    bool verifiedEarnedClaim, reviewedLoadedAsset, verifiedWriterObservation;
+    AchievementReceipt receipt;
+    bool nativeHasAchievement, nativeRefused;
+};
+constexpr AchievementDelivery InspectAchievementDelivery(AchievementDeliveryEvidence const& e)
+{
+    using D = AchievementDelivery;
+    auto asset = FindLevelAsset(e.level);
+    if (!asset || asset->achievementId != e.achievementId ||
+        !e.verifiedEarnedClaim || !e.reviewedLoadedAsset ||
+        !e.verifiedWriterObservation || e.nativeRefused)
+        return D::HoldForReview;
+    switch (e.receipt)
+    {
+        case AchievementReceipt::Unknown: return D::HoldForReview;
+        case AchievementReceipt::NoCommittedEffect:
+            return e.nativeHasAchievement ? D::HoldForReview : D::Pending;
+        case AchievementReceipt::Committed:
+            return e.nativeHasAchievement ? D::Delivered : D::AwaitReconciliation;
+    }
+    return D::HoldForReview;
+}
+namespace AchievementDeliveryChecks
+{
+using D = AchievementDelivery;
+using R = AchievementReceipt;
+static_assert(InspectAchievementDelivery({60,6300,true,true,true,R::NoCommittedEffect,false,false}) == D::Pending);
+static_assert(InspectAchievementDelivery({60,6300,true,true,true,R::Committed,true,false}) == D::Delivered);
+static_assert(InspectAchievementDelivery({60,6300,true,true,true,R::Committed,false,false}) == D::AwaitReconciliation);
+static_assert(InspectAchievementDelivery({60,6300,true,true,true,R::NoCommittedEffect,true,false}) == D::HoldForReview);
+static_assert(InspectAchievementDelivery({60,6300,true,true,true,R::Unknown,false,false}) == D::HoldForReview);
+static_assert(InspectAchievementDelivery({60,6300,true,true,true,R::Committed,true,true}) == D::HoldForReview);
+static_assert(InspectAchievementDelivery({60,6301,true,true,true,R::Committed,true,false}) == D::HoldForReview);
+static_assert(InspectAchievementDelivery({60,6300,false,true,true,R::Committed,true,false}) == D::HoldForReview);
+static_assert(InspectAchievementDelivery({60,6300,true,false,true,R::Committed,true,false}) == D::HoldForReview);
+static_assert(InspectAchievementDelivery({60,6300,true,true,false,R::Committed,true,false}) == D::HoldForReview);
+}
+
 // Read-only structural classification of existing evidence. This is NOT
 // authorization to award, revoke, backfill or trust a database row. The
 // caller must separately verify the catalogue and original event source.
