@@ -59,6 +59,11 @@ int main()
     assert(run(std::array{attach,wrong},f).status==S::Invalid);
     wrong=reconnect;wrong.continuity=V::Unknown;
     assert(run(std::array{attach,activity,detach,wrong},rejoined).status==S::HoldForReview);
+    wrong=reconnect;wrong.attachment=11;
+    assert(run(std::array{attach,activity,detach,wrong},f).status==S::Invalid);
+    wrong=reconnect;wrong.attachment=10;
+    auto stale=f;stale.attachment=10;
+    assert(run(std::array{attach,activity,detach,wrong},stale).status==S::Invalid);
     auto missing=event(E::Discontinuity,160,11);
     assert(run(std::array{attach,activity,missing},f).status==S::HoldForReview);
     auto final=f;final.uninterruptedStream=V::Unknown;
