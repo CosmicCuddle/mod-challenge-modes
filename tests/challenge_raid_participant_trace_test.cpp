@@ -62,8 +62,11 @@ int main()
     wrong=reconnect;wrong.attachment=11;
     assert(run(std::array{attach,activity,detach,wrong},f).status==S::Invalid);
     wrong=reconnect;wrong.attachment=10;
-    auto stale=f;stale.attachment=10;
-    assert(run(std::array{attach,activity,detach,wrong},stale).status==S::Invalid);
+    auto lower=f;lower.attachment=10;
+    // Opaque lifetime identity may decrease across verified sessions.
+    assert(run(std::array{attach,activity,detach,wrong},lower).status==S::Candidate);
+    wrong.continuity=V::Unknown;
+    assert(run(std::array{attach,activity,detach,wrong},lower).status==S::HoldForReview);
     auto missing=event(E::Discontinuity,160,11);
     assert(run(std::array{attach,activity,missing},f).status==S::HoldForReview);
     auto final=f;final.uninterruptedStream=V::Unknown;
