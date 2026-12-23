@@ -15,6 +15,40 @@ constexpr bool IsExpansionLevel(std::uint32_t level)
 {
     return level == 60 || level == 70 || level == 80;
 }
+
+// Owner-approved level milestone identities; isolated policy only.
+// No DBC load, native grant, persistence or exclusive ownership authority.
+struct LevelAsset
+{
+    std::uint32_t level, achievementId, titleId, titleBit;
+};
+inline constexpr std::array<LevelAsset, 3> LevelAssets{{
+    {60, 6300, 178, 143},
+    {70, 6301, 179, 144},
+    {80, 6302, 180, 145}
+}};
+constexpr LevelAsset const* FindLevelAsset(std::uint32_t level)
+{
+    for (auto const& asset : LevelAssets)
+        if (asset.level == level)
+            return &asset;
+    return nullptr;
+}
+constexpr bool MatchesLevelAsset(std::uint32_t level, std::uint32_t achievementId,
+    std::uint32_t titleId, std::uint32_t titleBit)
+{
+    auto asset = FindLevelAsset(level);
+    return asset && asset->achievementId == achievementId &&
+        asset->titleId == titleId && asset->titleBit == titleBit;
+}
+static_assert(MatchesLevelAsset(60, 6300, 178, 143));
+static_assert(MatchesLevelAsset(70, 6301, 179, 144));
+static_assert(MatchesLevelAsset(80, 6302, 180, 145));
+static_assert(!MatchesLevelAsset(59, 6300, 178, 143));
+static_assert(!MatchesLevelAsset(60, 6301, 178, 143));
+static_assert(!MatchesLevelAsset(60, 6300, 179, 143));
+static_assert(!MatchesLevelAsset(60, 6300, 178, 144));
+
 struct LevelEvidence
 {
     std::uint32_t level;
