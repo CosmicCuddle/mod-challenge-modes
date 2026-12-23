@@ -92,5 +92,21 @@ int main()
     assert(InspectAtCompletion(nc,nr,clear,V::VerifiedYes,nctx,bad)==D::Invalid);
     auto partial=nc;partial.encounters[0].required=false;
     assert(InspectAtCompletion(partial,nr,clear,V::VerifiedYes,nctx,ht)==D::Invalid);
+    // A valid native completion is not enough without authenticated presence.
+    c=context(last,A::NewlyEarned);
+    auto uncertain=events;
+    uncertain[1].presence.attachmentContinuity=V::Unknown;
+    assert(InspectAtCompletion(catalogue,request,uncertain,V::VerifiedYes,c)==D::HoldForReview);
+    uncertain=events;uncertain[1].presence.roleAppropriateParticipation=V::Unknown;
+    assert(InspectAtCompletion(catalogue,request,uncertain,V::VerifiedYes,c)==D::HoldForReview);
+    uncertain=events;uncertain[1].presence.completionAttachment=2;
+    assert(InspectAtCompletion(catalogue,request,uncertain,V::VerifiedYes,c)==D::CandidateAtCompletion);
+    uncertain[1].presence.verifiedObservation=false;
+    assert(InspectAtCompletion(catalogue,request,uncertain,V::VerifiedYes,c)==D::HoldForReview);
+    uncertain=events;uncertain[1].presence.attempt.scope.instanceGeneration++;
+    assert(InspectAtCompletion(catalogue,request,uncertain,V::VerifiedYes,c)==D::Invalid);
+    c.priorHardcoreAward=V::VerifiedYes;
+    assert(InspectAtCompletion(catalogue,request,events,V::VerifiedYes,c)==D::NoNewAward);
+    std::cout<<"PASS achievement timing preserves authenticated participation and prior award guards\n";
     std::cout<<"PASS natural raid achievement timing policy, normal award independence, no replay, exact full-clear event and restored aggregate guard\n";
 }
