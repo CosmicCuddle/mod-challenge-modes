@@ -130,6 +130,36 @@ constexpr bool PassesLoadedTitleCollisionScreen(TitleCollisionEvidence const& e)
 // A passing screen is NOT exclusive ownership approval. External script,
 // module, historical configuration, SQL and client asset review remain required.
 
+
+// Only the dedicated catalogue may enter this planner. A matching identity
+// does not replace independent loaded-asset and durable lifecycle review.
+constexpr TitleAction PlanLevelTitle(std::uint32_t level, std::uint32_t achievementId,
+    TitleCollisionEvidence const& collision, TitleEvidence const& evidence)
+{
+    if (!evidence.hardcoreOnly)
+        return TitleAction::LeaveUntouched;
+    if (!MatchesLevelAsset(level, achievementId, collision.expectedId,
+            collision.expectedBit) || !PassesLoadedTitleCollisionScreen(collision))
+        return TitleAction::HoldForReview;
+    return PlanTitle(evidence);
+}
+namespace LevelTitlePolicyChecks
+{
+constexpr TitleCollisionEvidence clean{178,143,178,143,192,1,false,false,false};
+constexpr TitleEvidence active{true,true,true,true,false,RuleLifecycle::Active};
+constexpr TitleEvidence failed{true,true,true,true,true,RuleLifecycle::Failed};
+static_assert(PlanLevelTitle(60,6300,clean,active) == TitleAction::Grant);
+static_assert(PlanLevelTitle(60,6300,clean,failed) == TitleAction::Revoke);
+static_assert(PlanLevelTitle(70,6300,clean,failed) == TitleAction::HoldForReview);
+static_assert(PlanLevelTitle(60,6301,clean,failed) == TitleAction::HoldForReview);
+static_assert(PlanLevelTitle(60,6300,{178,143,178,144,192,1,false,false,false},failed) == TitleAction::HoldForReview);
+static_assert(PlanLevelTitle(60,6300,{178,143,178,143,192,2,false,false,false},failed) == TitleAction::HoldForReview);
+static_assert(PlanLevelTitle(60,6300,{178,143,178,143,192,1,true,false,false},failed) == TitleAction::HoldForReview);
+static_assert(PlanLevelTitle(60,6300,clean,{true,true,true,true,false,RuleLifecycle::Failed}) == TitleAction::LeaveUntouched);
+static_assert(PlanLevelTitle(60,6300,clean,{false,true,true,true,true,RuleLifecycle::Failed}) == TitleAction::LeaveUntouched);
+static_assert(PlanLevelTitle(60,6300,clean,{true,true,false,true,true,RuleLifecycle::Failed}) == TitleAction::HoldForReview);
+}
+
 // Read-only structural classification of existing evidence. This is NOT
 // authorization to award, revoke, backfill or trust a database row. The
 // caller must separately verify the catalogue and original event source.
