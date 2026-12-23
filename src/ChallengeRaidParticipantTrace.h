@@ -58,6 +58,8 @@ public:
     Trace(Trace&&)=delete;
     Trace& operator=(Trace&&)=delete;
 
+    // Attachment generations must be strictly increasing on reattachment.
+    // This is a collector contract, not proof that native IDs have this property.
     // Constant memory, no collection of raw damage/healing or personal data
     // beyond the exact scoped identity. Call only with relevant reviewed
     // observations for this participant; misrouting fails closed.
@@ -80,9 +82,10 @@ public:
         switch(e.kind)
         {
             case EventKind::Attached:
-                if (!e.attachment || attached_) {invalid_=true;return;}
+                if (!e.attachment || attached_ || e.attachment<=lastAttachment_) {invalid_=true;return;}
                 if (e.continuity!=Verification::VerifiedYes) uncertain_=true;
                 attached_=e.attachment;
+                lastAttachment_=e.attachment;
                 break;
             case EventKind::Detached:
                 if (!attached_ || attached_!=e.attachment) {invalid_=true;return;}
@@ -159,7 +162,7 @@ private:
     std::string const key_;
     EncounterAttemptIdentity attempt_;
     std::uint32_t guid_;
-    std::uint64_t run_,start_,last_{},attached_{},activity_{},activityAttachment_{};
+    std::uint64_t run_,start_,last_{},attached_{},lastAttachment_{},activity_{},activityAttachment_{};
     bool invalid_{},uncertain_{},died_{},closed_{};
 };
 }
