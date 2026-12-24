@@ -138,6 +138,72 @@ constexpr std::optional<std::uint32_t> QuoteRepair(
     return static_cast<std::uint32_t>(discounted ? discounted : 1);
 }
 
+// Candidate stable identities from the existing raid proposal; this is not
+// approval of the installed encounter catalogue or achievement allocation.
+struct RaidKey { std::string_view key; std::uint32_t expansion; };
+inline constexpr std::array<RaidKey,25> RaidKeys{{
+    {"molten-core",0},{"blackwing-lair",0},{"zulgurub",0},
+    {"ruins-of-ahnqiraj",0},{"temple-of-ahnqiraj",0},{"onyxia-vanilla",0},{"naxxramas-vanilla",0},
+    {"karazhan",1},{"hyjal",1},{"magtheridons-lair",1},{"serpentshrine-cavern",1},
+    {"tempest-keep-eye",1},{"black-temple",1},{"gruuls-lair",1},{"zulaman",1},{"sunwell-plateau",1},
+    {"onyxia-wotlk",2},{"naxxramas-wotlk",2},{"eye-of-eternity",2},{"obsidian-sanctum",2},
+    {"ulduar",2},{"trial-of-the-crusader",2},{"vault-of-archavon",2},{"icecrown-citadel",2},{"ruby-sanctum",2}
+}};
+struct EarnedRaid
+{
+    MilestoneRewards::StoredEventIdentity identity;
+    MilestoneRewards::StoredRaidIdentity raid;
+    bool verifiedEarnedEntitlement;
+};
+struct RaidSelection { SelectionStatus status; std::uint32_t count; };
+template <std::size_t N>
+constexpr RaidSelection SelectRaidCount(MilestoneRewards::StoredRunContext const& run,
+    std::uint32_t reviewedRevision, bool durableRunVerified, bool completeLedgerVerified,
+    std::array<EarnedRaid,N> const& rows)
+{
+    using namespace MilestoneRewards;
+    using S = SelectionStatus;
+    auto context=SelectTier(run,reviewedRevision,durableRunVerified,std::array<EarnedLevel,0>{});
+    if (N>RaidKeys.size() || context.status==S::Invalid)
+        return {S::Invalid,0};
+    bool uncertain=context.status!=S::Verified || !completeLedgerVerified;
+    std::uint32_t seen=0;
+    for (auto const& row : rows)
+    {
+        std::size_t i=0;
+        while (i<RaidKeys.size() && RaidKeys[i].key!=row.raid.raidKey) ++i;
+        if (i==RaidKeys.size())
+            return {S::HoldForReview,0};
+        auto bit=std::uint32_t{1}<<i;
+        if (seen & bit || row.raid.expansion!=RaidKeys[i].expansion)
+            return {S::Invalid,0};
+        seen |= bit;
+        auto status=InspectStoredRaid(run,row.identity,row.raid,reviewedRevision,
+            RaidKeys[i].key,RaidKeys[i].expansion);
+        if (status==StoredEvidenceStatus::Invalid)
+            return {S::Invalid,0};
+        if (status!=StoredEvidenceStatus::StructurallyConsistent || !row.verifiedEarnedEntitlement)
+            uncertain=true;
+    }
+    return uncertain ? RaidSelection{S::HoldForReview,0} : RaidSelection{S::Verified,static_cast<std::uint32_t>(N)};
+}
+namespace RaidSelectionChecks
+{
+using namespace MilestoneRewards;
+constexpr StoredRunContext active{1,"hardcore",10,RuleLifecycle::Active,0,100};
+constexpr StoredRunContext failed{1,"hardcore",10,RuleLifecycle::Failed,80,100};
+constexpr EarnedRaid mc{{1,"hardcore",1,10,50},{"molten-core",0,{1}},true};
+constexpr EarnedRaid vanilla{{1,"hardcore",1,10,60},{"naxxramas-vanilla",0,{2}},true};
+constexpr EarnedRaid wrath{{1,"hardcore",1,10,70},{"naxxramas-wotlk",2,{3}},true};
+static_assert(SelectRaidCount(active,1,true,true,std::array{mc}).count==1);
+static_assert(SelectRaidCount(failed,1,true,true,std::array{vanilla,wrath}).count==2);
+static_assert(SelectRaidCount(active,1,true,true,std::array{mc,mc}).status==SelectionStatus::Invalid);
+static_assert(SelectRaidCount(active,1,true,false,std::array{mc}).status==SelectionStatus::HoldForReview);
+static_assert(SelectRaidCount(active,2,true,true,std::array{mc}).status==SelectionStatus::HoldForReview);
+static_assert(SelectRaidCount(active,1,false,true,std::array{mc}).status==SelectionStatus::HoldForReview);
+static_assert(SelectRaidCount(active,1,true,true,std::array{EarnedRaid{mc.identity,mc.raid,false}}).status==SelectionStatus::HoldForReview);
+}
+
 // Owner-approved isolated raid benefit, 24 December 2026.
 // Count must come from distinct authenticated permanent raid entitlements,
 // not achievement presence, current level, or an unverified database count.
