@@ -1,0 +1,198 @@
+{
+  "status": "isolated-icon-candidates-not-reserved",
+  "spellIconSha256": "2b12326641dba1554878b3f53c993e1211e50b3839ccdbeca378a23e7b3248db",
+  "achievements": [
+    {
+      "mode": "semi-hardcore",
+      "id": 6340,
+      "level": 60,
+      "name": "Against the Odds: Azeroth",
+      "icon": 121,
+      "texture": "Interface\\Icons\\Spell_Holy_Resurrection"
+    },
+    {
+      "mode": "semi-hardcore",
+      "id": 6341,
+      "level": 70,
+      "name": "Against the Odds: Outland",
+      "icon": 121,
+      "texture": "Interface\\Icons\\Spell_Holy_Resurrection"
+    },
+    {
+      "mode": "semi-hardcore",
+      "id": 6342,
+      "level": 80,
+      "name": "Against the Odds: Northrend",
+      "icon": 121,
+      "texture": "Interface\\Icons\\Spell_Holy_Resurrection"
+    },
+    {
+      "mode": "self-crafted",
+      "id": 6343,
+      "level": 60,
+      "name": "Self-Made: Azeroth",
+      "icon": 335,
+      "texture": "Interface\\Icons\\Trade_BlackSmithing"
+    },
+    {
+      "mode": "self-crafted",
+      "id": 6344,
+      "level": 70,
+      "name": "Self-Made: Outland",
+      "icon": 335,
+      "texture": "Interface\\Icons\\Trade_BlackSmithing"
+    },
+    {
+      "mode": "self-crafted",
+      "id": 6345,
+      "level": 80,
+      "name": "Self-Made: Northrend",
+      "icon": 335,
+      "texture": "Interface\\Icons\\Trade_BlackSmithing"
+    },
+    {
+      "mode": "item-quality",
+      "id": 6346,
+      "level": 60,
+      "name": "Humble Gear: Azeroth",
+      "icon": 2100,
+      "texture": "Interface\\Icons\\INV_Helmet_03"
+    },
+    {
+      "mode": "item-quality",
+      "id": 6347,
+      "level": 70,
+      "name": "Humble Gear: Outland",
+      "icon": 2100,
+      "texture": "Interface\\Icons\\INV_Helmet_03"
+    },
+    {
+      "mode": "item-quality",
+      "id": 6348,
+      "level": 80,
+      "name": "Humble Gear: Northrend",
+      "icon": 2100,
+      "texture": "Interface\\Icons\\INV_Helmet_03"
+    },
+    {
+      "mode": "slow-xp",
+      "id": 6349,
+      "level": 60,
+      "name": "The Long Road: Azeroth",
+      "icon": 1784,
+      "texture": "Interface\\Icons\\INV_Misc_PocketWatch_01"
+    },
+    {
+      "mode": "slow-xp",
+      "id": 6350,
+      "level": 70,
+      "name": "The Long Road: Outland",
+      "icon": 1784,
+      "texture": "Interface\\Icons\\INV_Misc_PocketWatch_01"
+    },
+    {
+      "mode": "slow-xp",
+      "id": 6351,
+      "level": 80,
+      "name": "The Long Road: Northrend",
+      "icon": 1784,
+      "texture": "Interface\\Icons\\INV_Misc_PocketWatch_01"
+    },
+    {
+      "mode": "very-slow-xp",
+      "id": 6352,
+      "level": 60,
+      "name": "The Endless Road: Azeroth",
+      "icon": 2680,
+      "texture": "Interface\\Icons\\INV_Misc_PocketWatch_02"
+    },
+    {
+      "mode": "very-slow-xp",
+      "id": 6353,
+      "level": 70,
+      "name": "The Endless Road: Outland",
+      "icon": 2680,
+      "texture": "Interface\\Icons\\INV_Misc_PocketWatch_02"
+    },
+    {
+      "mode": "very-slow-xp",
+      "id": 6354,
+      "level": 80,
+      "name": "The Endless Road: Northrend",
+      "icon": 2680,
+      "texture": "Interface\\Icons\\INV_Misc_PocketWatch_02"
+    },
+    {
+      "mode": "quest-xp-only",
+      "id": 6355,
+      "level": 60,
+      "name": "Questbound: Azeroth",
+      "icon": 3421,
+      "texture": "Interface\\Icons\\Achievement_Quests_Completed_01"
+    },
+    {
+      "mode": "quest-xp-only",
+      "id": 6356,
+      "level": 70,
+      "name": "Questbound: Outland",
+      "icon": 3421,
+      "texture": "Interface\\Icons\\Achievement_Quests_Completed_01"
+    },
+    {
+      "mode": "quest-xp-only",
+      "id": 6357,
+      "level": 80,
+      "name": "Questbound: Northrend",
+      "icon": 3421,
+      "texture": "Interface\\Icons\\Achievement_Quests_Completed_01"
+    },
+    {
+      "mode": "iron-man",
+      "id": 6358,
+      "level": 60,
+      "name": "Iron Resolve: Azeroth",
+      "icon": 1463,
+      "texture": "Interface\\Icons\\INV_Shield_06"
+    },
+    {
+      "mode": "iron-man",
+      "id": 6359,
+      "level": 70,
+      "name": "Iron Resolve: Outland",
+      "icon": 1463,
+      "texture": "Interface\\Icons\\INV_Shield_06"
+    },
+    {
+      "mode": "iron-man",
+      "id": 6360,
+      "level": 80,
+      "name": "Iron Resolve: Northrend",
+      "icon": 1463,
+      "texture": "Interface\\Icons\\INV_Shield_06"
+    },
+    {
+      "mode": "cost-of-living",
+      "id": 6361,
+      "level": 60,
+      "name": "The Price of Progress: Azeroth",
+      "icon": 2801,
+      "texture": "Interface\\Icons\\INV_Misc_Coin_01"
+    },
+    {
+      "mode": "cost-of-living",
+      "id": 6362,
+      "level": 70,
+      "name": "The Price of Progress: Outland",
+      "icon": 2801,
+      "texture": "Interface\\Icons\\INV_Misc_Coin_01"
+    },
+    {
+      "mode": "cost-of-living",
+      "id": 6363,
+      "level": 80,
+      "name": "The Price of Progress: Northrend",
+      "icon": 2801,
+      "texture": "Interface\\Icons\\INV_Misc_Coin_01"
+    }
+  ]
+}
