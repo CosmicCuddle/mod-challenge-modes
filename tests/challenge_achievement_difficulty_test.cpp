@@ -1,3 +1,4 @@
+#include "ChallengeNaturalLevelEvidence.h"
 #include "ChallengeCandidateAchievementCatalogue.h"
 #include <cassert>
 #include <limits>
@@ -109,5 +110,25 @@ int main()
                 if(mask==511) assert(id==ScreeningId(def.slot,level) && id);
                 else assert(!id);
             }
+    }
+    using namespace NaxxChallenge::NaturalLevelEvidence;
+    for(unsigned level:{60u,70u,80u})
+    {
+        Transition t{42,level-1,level,level,level,1,1,2,2,Origin::ReviewedXP,true,true,true,true};
+        assert(NaxxChallenge::NaturalLevelEvidence::Inspect(t)==Status::Candidate);
+        auto b=t;b.origin=Origin::Administrative;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::NotEligible);
+        b=t;b.origin=Origin::Restoration;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::NotEligible);
+        b=t;b.origin=Origin::Unknown;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::Hold);
+        b=t;b.accepted=false;b.observedLevel=b.oldLevel;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::NotEligible);
+        b=t;b.observedOwnerEpoch++;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::Hold);
+        b=t;b.observedEvent++;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::Hold);
+        b=t;b.effectiveCap--;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::Hold);
+        b=t;b.observedLevel++;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::Hold);
+        b=t;b.requestedLevel++;assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==Status::Invalid);
+        for(unsigned mask=0;mask<8;++mask)
+        {
+            b=t;b.provenanceVerified=mask&1;b.orderingVerified=mask&2;b.uninterrupted=mask&4;
+            assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==(mask==7?Status::Candidate:Status::Hold));
+        }
     }
 }
