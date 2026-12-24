@@ -104,4 +104,21 @@ constexpr std::optional<std::uint32_t> InspectRaidCandidate(
         return std::nullopt;
     return id;
 }
+
+// Candidate only: all evidence must refer to the same original run and event.
+inline std::optional<std::uint32_t> InspectLevelCandidate(
+    RuleSnapshot const& rule,std::uint32_t level,
+    bool originalSnapshot,bool handlerCompatible,bool fullRestrictions,
+    bool activeAtEvent,bool ordering,bool naturalLevelEvent,
+    bool progressionPermitted,bool continuousQualification,
+    bool priorAwardAbsenceVerified)
+{
+    auto id=ScreeningId(rule.slot,level);
+    if(!id || !priorAwardAbsenceVerified ||
+        AchievementDifficulty::InspectMilestone(rule,level,originalSnapshot,
+            handlerCompatible,fullRestrictions,activeAtEvent,ordering,naturalLevelEvent,
+            progressionPermitted,continuousQualification)!=AchievementDifficulty::Result::Eligible)
+        return std::nullopt;
+    return id;
+}
 }
