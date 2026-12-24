@@ -139,5 +139,22 @@ int main()
     CHECK(!malformed.Valid());
     malformed = revised; malformed.overrides.resize(MaxClassificationOverrides + 1, malformed.overrides.front());
     CHECK(!malformed.Valid());
+    // Exhaustive truth table: only two exact evidence combinations may
+    // escape Hold. This tests classification, not authentication or release.
+    unsigned held=0, ready=0, confirmed=0;
+    for (unsigned mask=0; mask<256; ++mask)
+    {
+        auto bit=[mask](unsigned n){return (mask & (1u<<n)) != 0;};
+        SettlementEvidence evidence{bit(0),bit(1),bit(2),bit(3),bit(4),bit(5),bit(6),bit(7)};
+        auto state=InspectSettlement(evidence);
+        auto expected=mask==31 ? SettlementState::ReadyForTerminalReview :
+            mask==111 ? SettlementState::TerminalConfirmed : SettlementState::Hold;
+        CHECK(state==expected);
+        held += state==SettlementState::Hold;
+        ready += state==SettlementState::ReadyForTerminalReview;
+        confirmed += state==SettlementState::TerminalConfirmed;
+    }
+    CHECK(held==254 && ready==1 && confirmed==1);
+    std::cout << "PASS: all 256 settlement evidence combinations; 254 held, one ready, one confirmed\n";
     std::cout << "PASS: seven independent pricing categories, 17 quarter rates, exact copper, quantity, overflow and repair funding\n";
 }
