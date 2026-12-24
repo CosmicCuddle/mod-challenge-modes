@@ -1,6 +1,6 @@
 #pragma once
 #include "ChallengeAchievementDifficultyPolicy.h"
-#include "ChallengeMilestoneRewardPolicy.h"
+#include "ChallengeRaidAchievementTiming.h"
 #include <array>
 namespace NaxxChallenge::CandidateAchievementCatalogue
 {
@@ -87,18 +87,20 @@ static_assert(RaidScreeningId("onyxia-vanilla",0,249)==6315);
 static_assert(RaidScreeningId("onyxia-wotlk",2,249)==6326);
 static_assert(!RaidScreeningId("onyxia-vanilla",2,249));
 
-// Candidate selection only, not durable entitlement or grant authority.
-// Compute the proof directly; never accept a caller-supplied success enum.
+// Candidate selection only: preserve the stronger natural completion policy.
 template<std::size_t N,std::size_t M>
 constexpr std::optional<std::uint32_t> InspectRaidCandidate(
     MilestoneRewards::ReviewedRaidCatalogue<N> const& catalogue,
     MilestoneRewards::RaidProofRequest request,
-    std::array<MilestoneRewards::AttemptBackedEncounterProof,M> const& events)
+    std::array<RaidAchievementTiming::PersonalEncounter,M> const& events,
+    RaidAchievementTiming::Verification lineage,
+    RaidAchievementTiming::CompletionContext const& context,
+    std::optional<RestoredRaid::HorsemenTransition> const& horsemen=std::nullopt)
 {
     auto const& scope=request.scope;
     auto id=RaidScreeningId(scope.raidKey,scope.expansion,scope.mapId);
-    if(!id || MilestoneRewards::InspectAttemptBackedFullClear(catalogue,request,events)
-        !=MilestoneRewards::RaidProofStatus::CandidateComplete)
+    if(!id || RaidAchievementTiming::InspectAtCompletion(catalogue,request,events,lineage,context,horsemen)
+        !=RaidAchievementTiming::Decision::CandidateAtCompletion)
         return std::nullopt;
     return id;
 }
