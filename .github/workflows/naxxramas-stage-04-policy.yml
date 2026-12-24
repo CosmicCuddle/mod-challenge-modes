@@ -54,3 +54,8 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_raid_health_role_policy_test.cpp -o /tmp/challenge_raid_health_role_policy_test
           /tmp/challenge_raid_health_role_policy_test
+
+      - name: Verify approved achievement difficulty boundaries
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_achievement_difficulty_test.cpp -o /tmp/challenge_difficulty_test
+          /tmp/challenge_difficulty_test
