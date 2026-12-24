@@ -1,4 +1,4 @@
-#include "ChallengeRaidAchievementTiming.h"
+#include "ChallengeCandidateAchievementCatalogue.h"
 #include <cassert>
 #include <iostream>
 using namespace NaxxChallenge::RaidAchievementTiming;
@@ -109,4 +109,22 @@ int main()
     assert(InspectAtCompletion(catalogue,request,events,V::VerifiedYes,c)==D::NoNewAward);
     std::cout<<"PASS achievement timing preserves authenticated participation and prior award guards\n";
     std::cout<<"PASS natural raid achievement timing policy, normal award independence, no replay, exact full-clear event and restored aggregate guard\n";
+    using NaxxChallenge::CandidateAchievementCatalogue::InspectRaidCandidate;
+    auto dc=context(dragon,A::SuppressedByProgression);
+    assert(InspectRaidCandidate(onyc,onyr,std::array{dragon},V::VerifiedYes,dc)==6315);
+    dc.trigger=Trigger::HistoricalLoad;
+    assert(!InspectRaidCandidate(onyc,onyr,std::array{dragon},V::VerifiedYes,dc));
+    dc=context(dragon,A::AlreadyOwned);dc.priorHardcoreAward=V::VerifiedYes;
+    assert(!InspectRaidCandidate(onyc,onyr,std::array{dragon},V::VerifiedYes,dc));
+    dc=context(dragon,A::NotAwarded);
+    assert(!InspectRaidCandidate(onyc,onyr,std::array{dragon},V::Unknown,dc));
+    assert(!InspectRaidCandidate(onyc,onyr,std::array<PersonalEncounter,0>{},V::VerifiedYes,dc));
+    auto missing=dragon;missing.presence.connected=V::VerifiedNo;
+    assert(!InspectRaidCandidate(onyc,onyr,std::array{missing},V::VerifiedYes,dc));
+    assert(!InspectRaidCandidate(onyc,onyr,std::array{dragon},V::VerifiedYes,dc,ht));
+    assert(InspectRaidCandidate(nc,nr,clear,V::VerifiedYes,nctx,ht)==6316);
+    assert(!InspectRaidCandidate(nc,nr,clear,V::VerifiedYes,nctx));
+    assert(!InspectRaidCandidate(nc,nr,clear,V::VerifiedYes,nctx,bad));
+    assert(!InspectRaidCandidate(partial,nr,clear,V::VerifiedYes,nctx,ht));
+    assert(!InspectRaidCandidate(catalogue,request,events,V::VerifiedYes,context(last,A::NewlyEarned)));
 }
