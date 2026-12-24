@@ -139,10 +139,10 @@ int main()
         for(unsigned level:{60u,70u,80u})
         {
             Transition t{42,level-1,level,level,level,1,1,2,2,Origin::ReviewedXP,true,true,true,true};
-            auto select=[&](Transition const& e,unsigned guid=42,unsigned epoch=1,bool binding=true)
-            {return InspectObservedLevelCandidate(rule,e,guid,epoch,true,true,true,true,binding,true,true);};
+            auto select=[&](Transition const& e,unsigned guid=42,unsigned epoch=1,bool binding=true,bool permission=true)
+            {return InspectObservedLevelCandidate(rule,e,guid,epoch,true,true,true,true,binding,permission,true,true);};
             assert(select(t)==ScreeningId(def.slot,level) && select(t));
-            assert(!select(t,43));assert(!select(t,42,2));assert(!select(t,42,1,false));
+            assert(!select(t,43));assert(!select(t,42,2));assert(!select(t,42,1,false));assert(!select(t,42,1,true,false));
             auto b=t;b.origin=Origin::Administrative;assert(!select(b));
             b=t;b.observedEvent++;assert(!select(b));
             b=t;b.effectiveCap--;assert(!select(b));
