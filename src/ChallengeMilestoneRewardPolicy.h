@@ -205,6 +205,30 @@ static_assert(InspectAchievementDelivery({60,6301,true,true,true,R::Committed,tr
 static_assert(InspectAchievementDelivery({60,6300,false,true,true,R::Committed,true,false}) == D::HoldForReview);
 static_assert(InspectAchievementDelivery({60,6300,true,false,true,R::Committed,true,false}) == D::HoldForReview);
 static_assert(InspectAchievementDelivery({60,6300,true,true,false,R::Committed,true,false}) == D::HoldForReview);
+
+constexpr bool ExhaustiveDeliveryClassification()
+{
+    unsigned pending=0, delivered=0, reconcile=0, held=0;
+    for (auto const& asset : LevelAssets)
+        for (unsigned receipt=0; receipt<4; ++receipt)
+            for (unsigned mask=0; mask<32; ++mask)
+            {
+                auto bit=[mask](unsigned n){return (mask & (1u<<n)) != 0;};
+                auto actual=InspectAchievementDelivery({asset.level,asset.achievementId,
+                    bit(0),bit(1),bit(2),static_cast<R>(receipt),bit(3),bit(4)});
+                auto expected=D::HoldForReview;
+                if (mask==7 && receipt==1) expected=D::Pending;
+                if (mask==7 && receipt==2) expected=D::AwaitReconciliation;
+                if (mask==15 && receipt==2) expected=D::Delivered;
+                if (actual!=expected) return false;
+                pending+=actual==D::Pending;
+                delivered+=actual==D::Delivered;
+                reconcile+=actual==D::AwaitReconciliation;
+                held+=actual==D::HoldForReview;
+            }
+    return pending==3 && delivered==3 && reconcile==3 && held==375;
+}
+static_assert(ExhaustiveDeliveryClassification());
 }
 
 // Read-only structural classification of existing evidence. This is NOT
