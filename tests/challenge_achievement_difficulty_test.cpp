@@ -131,4 +131,22 @@ int main()
             assert(NaxxChallenge::NaturalLevelEvidence::Inspect(b)==(mask==7?Status::Candidate:Status::Hold));
         }
     }
+    for(auto const& def:Rules)
+    {
+        RuleSnapshot rule{def.slot,def.handlerVersion,{}};
+        if(def.slot==SETTING_COST_OF_LIVING) rule.parameters.costOfLiving=CostOfLiving::ApprovedPreset;
+        if(def.slot==SETTING_SLOW_XP_GAIN || def.slot==SETTING_VERY_SLOW_XP_GAIN) rule.parameters.xpMultiplier=.25f;
+        for(unsigned level:{60u,70u,80u})
+        {
+            Transition t{42,level-1,level,level,level,1,1,2,2,Origin::ReviewedXP,true,true,true,true};
+            auto select=[&](Transition const& e,unsigned guid=42,unsigned epoch=1,bool binding=true)
+            {return InspectObservedLevelCandidate(rule,e,guid,epoch,true,true,true,true,binding,true,true);};
+            assert(select(t)==ScreeningId(def.slot,level) && select(t));
+            assert(!select(t,43));assert(!select(t,42,2));assert(!select(t,42,1,false));
+            auto b=t;b.origin=Origin::Administrative;assert(!select(b));
+            b=t;b.observedEvent++;assert(!select(b));
+            b=t;b.effectiveCap--;assert(!select(b));
+            b=t;b.accepted=false;assert(!select(b));
+        }
+    }
 }
