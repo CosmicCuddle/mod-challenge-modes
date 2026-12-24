@@ -1,0 +1,13 @@
+# Hardcore raid rewards — owner decision proposal
+24 December 2026. Separate from approved permanent level Soul benefits (durability loss reduction 5/10/15%, repair cost reduction 2/4/6%, reputation gain 1/2/3%). Preserve those values, highest earned tier and retention after failure. Existing approved personal same-lockout full-clear, one award per stable raid, separate restored Vanilla/Wrath identities, no further accrual after authoritative death. No allocation or activation.
+
+## A — Permanent cosmetic recognition (recommended)
+Each of 25 qualifying raid clears grants its proposed permanent achievement plus a distinct raid completion entry in a future character challenge history display. The entry records raid identity and verified completion, not a new currency or item. No additional stats, gold, reputation, XP, loot, title or mount speed. No new client assets assumed for the history display; UI feasibility must be reviewed. This is modest recognition, not an economic reward.
+
+## B — Small permanent repair benefit
+Each qualifying raid adds 0.2 percentage points to a separate earned repair discount, capped at 5 percentage points across all 25. Vanilla maximum 1.4, TBC additional 1.8, Wrath additional 1.8. Combine additively with earned level Soul repair discount (maximum 11% total at level80), then apply once to the existing effective Cost of Living repair quote, preserving free and minimum positive copper semantics. This stacking order is proposed, not approved; existing approved level benefit calculation must be reviewed before any implementation. No extra durability, reputation, XP or combat power. Retain earned increments after failure; no duplicate reward per difficulty or reset. Use integer basis points, no floating point accumulation. Verify ordinary characters, custom hooks, guild refusal and quote/charge parity. Requires shared writer and owner economy approval.
+
+## C — One-time personal commemorative item
+One distinct non-tradable, non-sellable cosmetic keepsake per raid, no stats or gameplay utility. Requires item/client asset review, bag-full delivery, duplicate protection, deletion/recovery policy and durable receipt; do not assume mail fallback or item restoration. More asset and integration work than A/B.
+
+No option is selected. A is least intrusive but may not meet owner desire for tangible reward; B is small ongoing utility but changes economy and needs explicit stacking approval; C adds collection content and inventory burden. No automatic combination. All options retain existing achievements and exclusive title revocation rules. No reward for ordinary raid completion, below-level milestone or unverified historical completion. No new IDs, schema, runtime, DBC or deployment.
