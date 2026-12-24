@@ -11,6 +11,9 @@
 #include "GameTime.h"
 #include "World.h"
 #include "WorldSession.h"
+#include "Trainer.h"
+#include "ItemTemplate.h"
+#include <limits>
 
 // Playerbots is optional for the module, but the Naxxramas integration
 // must reject random-account enrollment even with a real client socket.
@@ -479,6 +482,9 @@ void ApplySnapshotMaintenancePolicy(Player* player, NaxxChallenge::StoredRun con
         blocked |= state.status == NaxxChallenge::RuleStatus::Active ||
             (slot == SETTING_HARDCORE && state.status == NaxxChallenge::RuleStatus::Failed);
     player->SetAutomatedMaintenanceBlocked(blocked);
+    auto const pricing = run.lifecycle.find(SETTING_COST_OF_LIVING);
+    player->SetNativeNpcServicePricingRequired(pricing != run.lifecycle.end() &&
+        pricing->second.status == NaxxChallenge::RuleStatus::Active);
 }
 
 void MirrorSnapshot(Player* player, NaxxChallenge::StoredRun const& run)
@@ -486,6 +492,8 @@ void MirrorSnapshot(Player* player, NaxxChallenge::StoredRun const& run)
     ApplySnapshotMaintenancePolicy(player, run);
     for (auto const& rule : NaxxChallenge::Rules)
     {
+        if (!NaxxChallenge::IsLegacyRule(rule.slot))
+            continue; // New rules never expand or repurpose the old settings vector.
         auto const state = run.lifecycle.find(rule.slot);
         bool const active = state != run.lifecycle.end() &&
             state->second.status == NaxxChallenge::RuleStatus::Active;
@@ -753,7 +761,8 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
     // mutation before acknowledged commit, and never replace a non-empty run.
     PlayerSettingVector mirror(HARDCORE_DEAD + 1);
     for (auto const& rule : Rules)
-        mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
+        if (IsLegacyRule(rule.slot))
+            mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
     mirror[HARDCORE_DEAD].value = 0;
     tx->Append(PlayerSettingsStore::PrepareReplaceStatement(guid, "mod-challenge-modes", mirror));
     tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
@@ -803,11 +812,11 @@ bool ChallengeModes::challengeEnabledForPlayer(ChallengeModeSettings setting, Pl
 bool ChallengeModes::challengeEnabled(ChallengeModeSettings setting) const
 {
     auto const* rule = NaxxChallenge::FindRule(setting);
-    if (!rule)
-        return false;
+    if (!rule || !NaxxChallenge::IsLegacyRule(setting))
+        return false; // Cost of Living enrollment remains disabled until all pricing paths are wired.
 
     // Retain the original configuration fields and keys.
-    static constexpr std::array<bool ChallengeModes::*, NaxxChallenge::Rules.size()> enabledFields{{
+    static constexpr std::array<bool ChallengeModes::*, NaxxChallenge::LegacyRuleCount> enabledFields{{
         &ChallengeModes::hardcoreEnable, &ChallengeModes::semiHardcoreEnable,
         &ChallengeModes::selfCraftedEnable, &ChallengeModes::itemQualityLevelEnable,
         &ChallengeModes::slowXpGainEnable, &ChallengeModes::verySlowXpGainEnable,
@@ -1117,6 +1126,230 @@ public:
         ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
     }
 
+    bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* trainer, uint32 trainerType,
+        uint32 spellId, int32& cost) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true; // Ordinary and existing Stage 2 participants are unchanged.
+        if (!params->costOfLiving || cost < 0)
+            return false;
+        if (!cost)
+            return true;
+        // Existing approved fixed-price Tauren cultural rite, not generic
+        // class/riding training. Preserve the Naxxramas Core offer contract.
+        if (spellId == 90068 && trainer && trainer->GetEntry() == 3690)
+            return true;
+
+        TrainerKind kind = TrainerKind::Unknown;
+        switch (static_cast<Trainer::Type>(trainerType))
+        {
+            case Trainer::Type::Class: kind = TrainerKind::Class; break;
+            case Trainer::Type::Mount: kind = TrainerKind::Mount; break;
+            case Trainer::Type::Tradeskill: kind = TrainerKind::Tradeskill; break;
+            case Trainer::Type::Pet: kind = TrainerKind::Pet; break;
+        }
+
+        // Only a reviewed exact NPC + spell match can override automatic
+        // category selection. It cannot bypass the existing offer/learn gates.
+        // Pet trainers and the fixed rite remain outside override authority.
+        if (trainer && kind != TrainerKind::Pet && kind != TrainerKind::Unknown)
+            if (auto const category = params->costOfLiving->FindOverride(OfferKind::Trainer, trainer->GetEntry(), spellId))
+            {
+                if (!sSpellMgr->GetSpellInfo(spellId))
+                    return false;
+                auto const price = EffectiveCopper(&*params->costOfLiving, *category, static_cast<uint32>(cost),
+                    std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+                if (!price)
+                    return false;
+                cost = static_cast<int32>(*price);
+                return true;
+            }
+
+        bool riding = false;
+        bool profession = false;
+        // Inspect the actual taught spell and learn-spell wrappers. Bound
+        // recursion; reject missing/cyclic/unsupported wrapper graphs.
+        std::vector<uint32> path;
+        auto inspect = [&](auto&& self, uint32 id) -> bool
+        {
+            if (path.size() >= 4 || std::find(path.begin(), path.end(), id) != path.end())
+                return false;
+            auto const* spell = sSpellMgr->GetSpellInfo(id);
+            if (!spell)
+                return false;
+            path.push_back(id);
+            auto const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(id);
+            for (auto it = bounds.first; it != bounds.second; ++it)
+                if (it->second && IsProfessionSkill(it->second->SkillLine))
+                    profession = true;
+            for (auto const& effect : spell->GetEffects())
+            {
+                if (effect.IsEffect(SPELL_EFFECT_SKILL))
+                {
+                    riding |= effect.MiscValue == SKILL_RIDING;
+                    profession |= IsProfessionSkill(static_cast<uint32>(effect.MiscValue));
+                }
+                else if (effect.IsEffect(SPELL_EFFECT_LEARN_SPELL) &&
+                    !self(self, effect.TriggerSpell))
+                    return false;
+            }
+            path.pop_back();
+            return true;
+        };
+        if (!inspect(inspect, spellId))
+            return false;
+        auto const category = ClassifyTrainer(kind, riding, profession);
+        if (!category.valid)
+            return false;
+        if (!category.category)
+            return true;
+        auto const price = EffectiveCopper(&*params->costOfLiving, *category.category,
+            static_cast<uint32>(cost), std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!price)
+            return false;
+        cost = static_cast<int32>(*price);
+        return true;
+    }
+
+    bool OnPlayerFinalVendorPrice(Player const* player, Creature const* vendor,
+        ItemTemplate const* item, uint32 /*extendedCost*/, uint32& bundlePrice, bool& useBundlePrice) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        if (!params->costOfLiving || !item)
+            return false;
+        if (!bundlePrice)
+            return true; // No copper charge; preserve other currencies.
+        // Approved: adjust only the positive copper component. The core
+        // retains all extended-currency requirements and deductions.
+
+        if (vendor)
+            if (auto const category = params->costOfLiving->FindOverride(OfferKind::Vendor, vendor->GetEntry(), item->ItemId))
+            {
+                auto const price = EffectiveCopper(&*params->costOfLiving, *category, bundlePrice,
+                    std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+                if (!price)
+                    return false;
+                bundlePrice = *price;
+                useBundlePrice = true;
+                return true;
+            }
+
+        bool const mountTag = item->Class == ITEM_CLASS_MISC && item->SubClass == ITEM_SUBCLASS_JUNK_MOUNT;
+        bool verifiedMount = false;
+        bool unresolved = false;
+        std::vector<uint32> path;
+        auto inspect = [&](auto&& self, uint32 id, bool taught) -> bool
+        {
+            if (path.size() >= 4 || std::find(path.begin(), path.end(), id) != path.end())
+                return false;
+            auto const* spell = sSpellMgr->GetSpellInfo(id);
+            if (!spell)
+                return false;
+            path.push_back(id);
+            // Direct-use mount effects only count for a mount-tagged item;
+            // an unrelated temporary mount effect is not a learned mount.
+            if ((taught || mountTag) && spell->HasAura(SPELL_AURA_MOUNTED))
+                verifiedMount = true;
+            for (auto const& effect : spell->GetEffects())
+                if (effect.IsEffect(SPELL_EFFECT_LEARN_SPELL) && !self(self, effect.TriggerSpell, true))
+                    return false;
+            path.pop_back();
+            return true;
+        };
+        // Match ObjectMgr's special item-learning format: spell slot 0
+        // is the generic learner; slot 1 supplies the actual taught spell.
+        // The generic spell itself has no item-specific mount evidence.
+        bool const genericLearner = item->Spells[0].SpellId == 483 || item->Spells[0].SpellId == 55884;
+        if (genericLearner)
+        {
+            auto const& taught = item->Spells[1];
+            unresolved = item->Spells[0].SpellTrigger != ITEM_SPELLTRIGGER_ON_USE ||
+                taught.SpellTrigger != ITEM_SPELLTRIGGER_LEARN_SPELL_ID || taught.SpellId <= 0 ||
+                taught.SpellId == 483 || taught.SpellId == 55884 ||
+                !inspect(inspect, static_cast<uint32>(taught.SpellId), true);
+            for (std::size_t i = 2; i < MAX_ITEM_PROTO_SPELLS; ++i)
+                unresolved |= item->Spells[i].SpellId != 0;
+        }
+        else
+        {
+            for (auto const& spell : item->Spells)
+            {
+                bool const used = spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE ||
+                    spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_NO_DELAY_USE;
+                if (spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID)
+                {
+                    unresolved = true;
+                    break;
+                }
+                if (!used || !spell.SpellId || spell.SpellId == -1)
+                    continue; // Core permits the ordinary -1 placeholder.
+                if (spell.SpellId < 0 || !inspect(inspect, static_cast<uint32>(spell.SpellId), false))
+                {
+                    unresolved = true;
+                    break;
+                }
+            }
+        }
+        auto const category = ClassifyVendor(mountTag, verifiedMount, unresolved);
+        if (!category)
+            return false;
+        auto const price = EffectiveCopper(&*params->costOfLiving, *category, bundlePrice,
+            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!price)
+            return false;
+        bundlePrice = *price;
+        useBundlePrice = true; // Approved quote-times-quantity; no enrollment yet.
+        return true;
+    }
+
+    bool OnPlayerFinalTaxiFares(Player const* player, Creature const* flightmaster,
+        std::vector<uint32>& legCosts, bool& useQuotedFares) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        if (!flightmaster || !params->costOfLiving)
+            return false;
+        auto quote = QuoteFlightRoute(*params->costOfLiving, legCosts,
+            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!quote)
+            return false;
+        legCosts = std::move(*quote);
+        useQuotedFares = true;
+        return true;
+    }
+
+    bool OnPlayerCanUseRepairFunding(Player const* player, bool guildBank) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        return params->costOfLiving && RepairFundingAllowed(&*params->costOfLiving, guildBank);
+    }
+
+    bool OnPlayerFinalRepairPrice(Player const* player, Item const* item, bool guildBank, uint32& copper) override
+    {
+        using namespace NaxxChallenge::CostOfLiving;
+        auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
+        if (!params)
+            return true;
+        if (!item || !params->costOfLiving)
+            return false;
+        auto quote = QuoteRepairCopper(&*params->costOfLiving, guildBank, copper,
+            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
+        if (!quote)
+            return false;
+        copper = *quote;
+        return true;
+    }
+
     void OnPlayerAfterXPModifier(Player* player, std::string const& modifier,
         uint32 before, uint32& amount) override
     {
@@ -1205,15 +1438,15 @@ public:
             "SELECT COUNT(*),SUM(engine='InnoDB') FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
             "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death',"
-            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item')");
+            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile','naxx_challenge_cost_override','naxx_challenge_payment_attempt')");
         snapshotSchemaState = SnapshotSchemaState::Unsafe;
         if (result)
         {
             auto const count = result->Fetch()[0].Get<uint64>();
             if (!count)
                 snapshotSchemaState = SnapshotSchemaState::Absent;
-            else if (count == 7 && !result->Fetch()[1].IsNull() &&
-                result->Fetch()[1].Get<uint64>() == 7)
+            else if (count == 10 && !result->Fetch()[1].IsNull() &&
+                result->Fetch()[1].Get<uint64>() == 10)
                 snapshotSchemaState = SnapshotSchemaState::Ready;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Ready)
@@ -1227,8 +1460,11 @@ public:
                 "(table_name='naxx_challenge_reward_claim' AND column_name IN ('guid','rule_id','level','reward_kind','claimed_at')) OR "
                 "(table_name='naxx_challenge_hardcore_death' AND column_name IN ('guid','rule_id','death_level','died_at')) OR "
                 "(table_name='naxx_challenge_semi_pending' AND column_name IN ('guid','rule_id','died_at')) OR "
-                "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')))");
-            if (!columns || columns->Fetch()[0].Get<uint64>() != 30)
+                "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')) OR "
+                "(table_name='naxx_challenge_cost_profile' AND column_name IN ('guid','rule_id','riding_quarters','mount_quarters','class_quarters','profession_quarters','vendor_quarters','flight_quarters','repair_quarters')) OR "
+                "(table_name='naxx_challenge_cost_override' AND column_name IN ('guid','revision','entry_count','offer_kind','npc_entry','offer_id','category','reason')) OR "
+                "(table_name='naxx_challenge_payment_attempt' AND column_name IN ('attempt_id','guid','service_kind','npc_guid','offer_id','quantity','copper','balance_before','prepared_at','resolution','resolved_at','reviewer_guid','review_note','open_guid')))");
+            if (!columns || columns->Fetch()[0].Get<uint64>() != 61)
                 snapshotSchemaState = SnapshotSchemaState::Unsafe;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Unsafe)
@@ -1910,7 +2146,7 @@ public:
     {
         NaxxChallenge::RuleMask active = 0;
         for (auto const& rule : NaxxChallenge::Rules)
-            if (playerSettingEnabled(player, rule.slot))
+            if (NaxxChallenge::IsLegacyRule(rule.slot) && playerSettingEnabled(player, rule.slot))
                 active |= NaxxChallenge::Bit(rule.slot);
         return active;
     }
@@ -1943,7 +2179,7 @@ public:
             return true;
         }
 
-        static constexpr std::array<char const*, NaxxChallenge::Rules.size()> labels{{
+        static constexpr std::array<char const*, NaxxChallenge::LegacyRuleCount> labels{{
             "启用极限模式", "启用半极限模式", "启用自制装备模式", "启用低品质装备模式",
             "启用慢速经验模式", "启用极慢经验模式", "启用任务经验专属模式", "启用铁人模式"
         }};
@@ -1953,7 +2189,7 @@ public:
 
         auto const active = ActiveLegacyRules(player);
         for (auto const& rule : NaxxChallenge::Rules)
-            if (sChallengeModes->challengeEnabled(rule.slot) &&
+            if (NaxxChallenge::IsLegacyRule(rule.slot) && sChallengeModes->challengeEnabled(rule.slot) &&
                 NaxxChallenge::CanAdd(active, rule.slot) == NaxxChallenge::AddResult::Allowed)
                 AddGossipItemFor(player, GOSSIP_ICON_CHAT, labels[static_cast<std::size_t>(rule.slot)], 0, rule.slot);
 
@@ -1980,7 +2216,7 @@ public:
                 ConfirmDevelopmentEnrollment(player, selected);
                 return true;
             }
-            if (action < NaxxChallenge::Rules.size())
+            if (action < NaxxChallenge::LegacyRuleCount)
             {
                 auto const bit = NaxxChallenge::Bit(static_cast<ChallengeModeSettings>(action));
                 auto const candidate = draft->selected ^ bit;
@@ -1992,7 +2228,7 @@ public:
             return true;
         }
         if (GetSnapshotCache(player) || !sChallengeModes->enabled() || !LegacySelectionLevel(player) ||
-            !ChallengeEntryAccountAllowed(player) || sender != 0 || action >= NaxxChallenge::Rules.size())
+            !ChallengeEntryAccountAllowed(player) || sender != 0 || action >= NaxxChallenge::LegacyRuleCount)
         {
             CloseGossipMenuFor(player);
             return true;

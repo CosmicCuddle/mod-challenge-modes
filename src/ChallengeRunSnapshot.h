@@ -2,6 +2,7 @@
 #define NAXXRAMAS_CHALLENGE_RUN_SNAPSHOT_H
 
 #include "ChallengeRuleRegistry.h"
+#include "ChallengeCostOfLivingPolicy.h"
 #include <cmath>
 #include <map>
 #include <optional>
@@ -20,6 +21,7 @@ struct RuleParameters
     std::uint32_t disableLevel = 0;
     std::uint32_t itemRewardAmount = 1;
     MilestoneMap titles, talents, items, achievements;
+    std::optional<CostOfLiving::Profile> costOfLiving;
 };
 
 struct RuleSnapshot
@@ -32,7 +34,16 @@ struct RuleSnapshot
 class RunSnapshot
 {
 public:
-    static constexpr std::uint32_t SchemaVersion = 1;
+    static constexpr std::uint32_t LegacySchemaVersion = 1;
+    static constexpr std::uint32_t PricingSchemaVersion = 2;
+    static constexpr std::uint32_t OverrideSchemaVersion = 3;
+    [[nodiscard]] std::uint32_t SchemaVersion() const
+    {
+        auto const* pricing = Find(SETTING_COST_OF_LIVING);
+        if (!pricing)
+            return LegacySchemaVersion;
+        return pricing->parameters.costOfLiving->classificationRevision ? OverrideSchemaVersion : PricingSchemaVersion;
+    }
 
     // Inputs are copied, validated against the supported catalogue and ordered
     // by stable slot; the resulting value exposes no mutable rule references.
@@ -48,7 +59,12 @@ public:
             if (!definition || entry.handlerVersion != definition->handlerVersion ||
                 CanAdd(mask, entry.slot) != AddResult::Allowed ||
                 !std::isfinite(entry.parameters.xpMultiplier) ||
-                entry.parameters.xpMultiplier < 0)
+                entry.parameters.xpMultiplier < 0 ||
+                ((entry.slot == SETTING_COST_OF_LIVING) != entry.parameters.costOfLiving.has_value()) ||
+                (entry.parameters.costOfLiving && !entry.parameters.costOfLiving->Valid()) ||
+                (entry.slot == SETTING_COST_OF_LIVING && (entry.parameters.xpMultiplier != 1.0f ||
+                    entry.parameters.disableLevel || !entry.parameters.titles.empty() || !entry.parameters.talents.empty() ||
+                    !entry.parameters.items.empty() || !entry.parameters.achievements.empty())))
                 return std::nullopt;
             mask |= Bit(entry.slot);
         }

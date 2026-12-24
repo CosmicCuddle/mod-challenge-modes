@@ -1,0 +1,24 @@
+name: Challenge Modes Stage 3 pricing policy
+on:
+  push:
+    branches:
+      - naxxramas/stage-03-cost-of-living
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify existing snapshot and XP policy
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/challenge_snapshot_test
+          /tmp/challenge_snapshot_test
+      - name: Verify seven category pricing policy
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_cost_of_living_test.cpp -o /tmp/challenge_pricing_test
+          /tmp/challenge_pricing_test

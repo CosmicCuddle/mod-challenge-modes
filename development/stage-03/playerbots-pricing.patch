@@ -1,0 +1,408 @@
+diff --git a/src/Ai/Base/Actions/TrainerAction.cpp b/src/Ai/Base/Actions/TrainerAction.cpp
+--- a/src/Ai/Base/Actions/TrainerAction.cpp
++++ b/src/Ai/Base/Actions/TrainerAction.cpp
+@@ -158,7 +158,29 @@
+             continue;
+ 
+-        if (trainerSpell->SpellId == GreaterPlainsrunning)
+-        {
+-            if (!RiteOffer(bot, creature, trainerSpell))
++        if (bot->RequiresNativeNpcServicePricing())
++        {
++            if (trainerSpell->SpellId == GreaterPlainsrunning && !RiteOffer(bot, creature, trainerSpell))
++                continue;
++            uint32 cost = 0;
++            if (!trainer->QuotePayableSpell(creature, bot, trainerSpell->SpellId, cost))
++                continue;
++            std::ostringstream out;
++            out << chat->FormatSpell(spellInfo) << chat->formatMoney(cost);
++            if (learnSpells)
++            {
++                if (!bot->HasEnoughMoney(cost) || AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::spells) < cost)
++                    out << " - too expensive";
++                else
++                    out << (trainer->TryTeachQuotedSpell(creature, bot, trainerSpell->SpellId, cost) ?
++                        " - purchase accepted" : " - purchase refused");
++            }
++            totalCost += cost;
++            botAI->TellMaster(out);
++            continue;
++        }
++
++        if (trainerSpell->SpellId == GreaterPlainsrunning)
++        {
++            if (!RiteOffer(bot, creature, trainerSpell))
+                 continue;
+             std::ostringstream rite;
+@@ -229,6 +251,11 @@
+ }
+ 
+-bool MaintenanceAction::Execute(Event /*event*/)
+-{
++bool MaintenanceAction::Execute(Event /*event*/)
++{
++    if (bot->RequiresNativeNpcServicePricing())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
+     if (!sPlayerbotAIConfig.MaintenanceCommand)
+     {
+@@ -353,6 +380,11 @@
+ }
+ 
+-bool BisGearAction::Execute(Event event)
+-{
++bool BisGearAction::Execute(Event event)
++{
++    if (bot->RequiresNativeNpcServicePricing())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
+     if (!sPlayerbotAIConfig.AutoGearBisCommand)
+     {
+@@ -610,6 +642,11 @@
+ }
+ 
+-bool AutoGearAction::Execute(Event event)
+-{
++bool AutoGearAction::Execute(Event event)
++{
++    if (bot->RequiresNativeNpcServicePricing())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
+     if (!sPlayerbotAIConfig.AutoGearCommand)
+     {
+diff --git a/src/Ai/Base/Actions/BuyAction.cpp b/src/Ai/Base/Actions/BuyAction.cpp
+--- a/src/Ai/Base/Actions/BuyAction.cpp
++++ b/src/Ai/Base/Actions/BuyAction.cpp
+@@ -16,6 +16,9 @@
+ 
+ bool BuyAction::Execute(Event event)
+ {
++    if (bot->RequiresNativeNpcServicePricing() && bot->HasDelegatedVendorReconciliationPending())
++        return false;
++
+     bool buyUseful = false;
+     ItemIds itemIds;
+     std::string const link = event.getParam();
+@@ -137,8 +140,15 @@
+                     if (oldScore > newScore)
+                         break;
+ 
+-                    uint32 price = proto->BuyPrice;
+-                    price = uint32(floor(price * bot->GetReputationPriceDiscount(pCreature)));
++                    uint32 price = 0;
++                    if (bot->RequiresNativeNpcServicePricing())
++                    {
++                        if (!bot->ResolveChallengeVendorCopper(pCreature, proto, tItem, 1,
++                            bot->GetReputationPriceDiscount(pCreature), price) || !bot->HasEnoughMoney(price))
++                            break;
++                    }
++                    else
++                        price = uint32(floor(proto->BuyPrice * bot->GetReputationPriceDiscount(pCreature)));
+ 
+                     NeedMoneyFor needMoneyFor = NeedMoneyFor::none;
+                     switch (usage)
+@@ -171,7 +181,32 @@
+                     if (AI_VALUE2(uint32, "free money for", uint32(needMoneyFor)) < price)
+                         break;
+ 
+-                    if (!BuyItem(tItems, vendorguid, proto))
++                    if (bot->RequiresNativeNpcServicePricing())
++                    {
++                        // Bind budget check to the exact offer, not the first
++                        // slot selling the same item with another currency.
++                        if (!bot->GetSession() || bot->GetSession()->GetCurrentVendor())
++                            break;
++                        uint32 slot = 0;
++                        while (slot < tItems->GetItemCount() && tItems->GetItem(slot) != tItem)
++                            ++slot;
++                        if (slot == tItems->GetItemCount())
++                            break;
++                        auto const receipt = bot->TryBuyQuotedVendorItem(vendorguid, slot, proto->ItemId, 1, NULL_BAG, NULL_SLOT, price);
++                        if (receipt != Player::NpcVendorPurchaseResult::Delivered)
++                        {
++                            if (bot->HasDelegatedVendorReconciliationPending())
++                            {
++                                botAI->TellError("Challenge vendor: reconciliation required. No further delegated purchases.");
++                                return false;
++                            }
++                            break;
++                        }
++                        std::ostringstream out;
++                        out << "Buying " << ChatHelper::FormatItem(proto) << " for " << chat->formatMoney(price);
++                        botAI->TellMaster(out.str());
++                    }
++                    else if (!BuyItem(tItems, vendorguid, proto))
+                         break;
+ 
+                     // Store the best item score per InventoryType
+@@ -196,9 +231,12 @@
+                 if (!proto)
+                     continue;
+ 
+-                result |= BuyItem(pCreature->GetVendorItems(), vendorguid, proto);
++                bool const purchased = BuyItem(pCreature->GetVendorItems(), vendorguid, proto);
++                if (bot->RequiresNativeNpcServicePricing() && bot->HasDelegatedVendorReconciliationPending())
++                    return false;
++                result |= purchased;
+ 
+-                if (!result)
++                if (bot->RequiresNativeNpcServicePricing() ? !purchased : !result)
+                 {
+                     std::ostringstream out;
+                     out << "Nobody sells " << ChatHelper::FormatItem(proto) << " nearby";
+@@ -262,6 +300,29 @@
+         if (tItems->GetItem(slot)->item != itemId)
+             continue;
+ 
++        if (bot->RequiresNativeNpcServicePricing())
++        {
++            auto* vendor = bot->GetNPCIfCanInteractWith(vendorguid, UNIT_NPC_FLAG_VENDOR);
++            if (!vendor || !bot->GetSession() || bot->GetSession()->GetCurrentVendor() ||
++                vendor->GetVendorItems() != tItems)
++                return false;
++            uint32 copper = 0;
++            if (!bot->ResolveChallengeVendorCopper(vendor, proto, tItems->GetItem(slot), 1,
++                bot->GetReputationPriceDiscount(vendor), copper) || !bot->HasEnoughMoney(copper))
++                return false;
++            auto const receipt = bot->TryBuyQuotedVendorItem(vendorguid, slot, itemId, 1, NULL_BAG, NULL_SLOT, copper);
++            if (receipt != Player::NpcVendorPurchaseResult::Delivered)
++            {
++                if (bot->HasDelegatedVendorReconciliationPending())
++                    botAI->TellError("Challenge vendor: reconciliation required. No further delegated purchases.");
++                return false;
++            }
++            std::ostringstream out;
++            out << "Buying " << ChatHelper::FormatItem(proto) << " for " << chat->formatMoney(copper);
++            botAI->TellMaster(out.str());
++            return true;
++        }
++
+         uint32 botMoney = bot->GetMoney();
+         if (botAI->HasCheat(BotCheatMask::gold))
+             bot->SetMoney(10000000);
+diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/RepairAllAction.cpp
+--- a/src/Ai/Base/Actions/RepairAllAction.cpp
++++ b/src/Ai/Base/Actions/RepairAllAction.cpp
+@@ -5,12 +5,54 @@
+  */
+ 
+ #include "RepairAllAction.h"
++#include <charconv>
+ #include "ChatHelper.h"
+ #include "Event.h"
+ #include "Playerbots.h"
+ 
+-bool RepairAllAction::Execute(Event /*event*/)
++bool RepairAllAction::Execute(Event event)
+ {
++    bool const challenge = bot->RequiresNativeNpcServicePricing();
++    std::string const param = event.getParam();
++    if (!challenge && param.rfind("confirm ", 0) == 0 && param.find(':', 8) != std::string::npos)
++        return false;
++    if (challenge)
++    {
++        if (!event.getOwner() || event.getOwner() != botAI->GetMaster() ||
++            event.GetSource() != "repair" || !event.getPacket().empty())
++            return false;
++        if (param == "cancel")
++        {
++            bot->CancelNpcServiceConfirmation();
++            botAI->TellMasterNoFacing("Challenge repair cancelled.");
++            return true;
++        }
++        if (param.rfind("confirm ", 0) == 0)
++        {
++            // The manager can distribute a single chat command to many
++            // bots; their local request numbers can coincide.
++            std::string const prefix = "confirm " + bot->GetName() + ":";
++            if (param.rfind(prefix, 0) != 0)
++                return false;
++            uint64 id = 0;
++            auto const* end = param.data() + param.size();
++            auto const parsed = std::from_chars(param.data() + prefix.size(), end, id);
++            uint32 copper = 0;
++            if (parsed.ec != std::errc{} || parsed.ptr != end || !id ||
++                !bot->ConfirmNpcServiceForMaster(event.getOwner(), id, false, copper))
++            {
++                botAI->TellError("Challenge repair: confirmation failed or expired. Check balance before retrying.");
++                return false;
++            }
++            botAI->TellMasterNoFacing("Challenge repair paid: " + chat->formatMoney(copper));
++            if (copper)
++                bot->PlayDistanceSound(1116);
++            context->GetValue<uint32>("death count")->Set(0);
++            return true;
++        }
++        if (!param.empty())
++            return false;
++    }
+     GuidVector npcs = AI_VALUE(GuidVector, "nearest npcs");
+     for (ObjectGuid const guid : npcs)
+     {
+@@ -22,6 +64,25 @@
+             bot->RemoveAurasByType(SPELL_AURA_FEIGN_DEATH);
+ 
+         bot->SetFacingToObject(unit);
++        if (challenge)
++        {
++            uint64 id = 0;
++            uint32 copper = 0;
++            if (!bot->PrepareNpcRepairConfirmation(guid, ObjectGuid::Empty, false, id, copper))
++                return false;
++            if (!bot->HasEnoughMoney(copper) || !bot->BindNpcServiceMasterConsent(event.getOwner(), id, false))
++            {
++                bot->CancelNpcServiceConfirmation();
++                botAI->TellError("Challenge repair: quote unavailable or insufficient funds.");
++                return false;
++            }
++            std::ostringstream out;
++            out << "Repair all: " << chat->formatMoney(copper)
++                << ". Whisper repair confirm " << bot->GetName() << ":" << id
++                << " within 30 seconds to pay; repair cancel cancels.";
++            botAI->TellMasterNoFacing(out.str());
++            return true; // No repair, payment or death-counter reset yet.
++        }
+         float discountMod = bot->GetReputationPriceDiscount(unit);
+ 
+         uint32 botMoney = bot->GetMoney();
+diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction.cpp
+--- a/src/Ai/Base/Actions/TaxiAction.cpp
++++ b/src/Ai/Base/Actions/TaxiAction.cpp
+@@ -5,6 +5,8 @@
+  */
+ 
+ #include "TaxiAction.h"
++#include "ChatHelper.h"
++#include <charconv>
+ #include "Config.h"
+ #include "Event.h"
+ #include "LastMovementValue.h"
+@@ -14,15 +16,51 @@
+ 
+ bool TaxiAction::Execute(Event event)
+ {
+-    botAI->RemoveShapeshift();
+-
++    bool const challenge = bot->RequiresNativeNpcServicePricing();
+     LastMovement& movement = context->GetValue<LastMovement&>("last taxi")->Get();
+ 
+     WorldPacket& p = event.getPacket();
+     std::string const param = event.getParam();
++    // Reserve the new targeted confirmation syntax even for ordinary bots:
++    // a broadcast must not accidentally invoke their legacy service.
++    if (!challenge && param.rfind("confirm ", 0) == 0 && param.find(':', 8) != std::string::npos)
++        return false;
++    if (challenge)
++    {
++        // A follower opcode, autonomous action or another player's chat
++        // is not permission to spend the bot's gold.
++        if (!p.empty() || !event.getOwner() || event.getOwner() != botAI->GetMaster() ||
++            event.GetSource() != "taxi")
++            return false;
++        if (param.rfind("confirm ", 0) == 0)
++        {
++            // The manager can distribute a single chat command to many
++            // bots; their local request numbers can coincide.
++            std::string const prefix = "confirm " + bot->GetName() + ":";
++            if (param.rfind(prefix, 0) != 0)
++                return false;
++            uint64 id = 0;
++            auto const* end = param.data() + param.size();
++            auto const parsed = std::from_chars(param.data() + prefix.size(), end, id);
++            uint32 copper = 0;
++            if (parsed.ec != std::errc{} || parsed.ptr != end || !id ||
++                !bot->ConfirmNpcServiceForMaster(event.getOwner(), id, true, copper))
++            {
++                botAI->TellError("Challenge taxi: confirmation failed or expired. Check balance before retrying.");
++                return false;
++            }
++            botAI->TellMasterNoFacing("Challenge taxi paid: " + chat->formatMoney(copper));
++            return true;
++        }
++        if (param != "?" && param != "clear" && param.empty())
++            return false;
++    }
++    botAI->RemoveShapeshift();
+     if ((!p.empty() && (p.GetOpcode() == CMSG_TAXICLEARALLNODES || p.GetOpcode() == CMSG_TAXICLEARNODE)) ||
+         param == "clear")
+     {
++        if (challenge)
++            bot->CancelNpcServiceConfirmation();
+         movement.taxiNodes.clear();
+         movement.Set(nullptr);
+         botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
+@@ -60,7 +98,7 @@
+         }
+ 
+         // Only for follower bots
+-        if (botAI->HasGameClientMaster())
++        if (botAI->HasGameClientMaster() && !challenge)
+         {
+             uint32 index = botAI->GetGroupSlotIndex(bot);
+             uint32 delay = sPlayerbotAIConfig.BotTaxiDelayMin +
+@@ -101,16 +139,58 @@
+                     continue;
+ 
+                 std::ostringstream out;
+-                out << index++ << ": " << dest->name[0];
++                if (challenge)
++                {
++                    // Use stable path ID rather than a changing list index.
++                    uint32 copper = 0;
++                    std::vector<uint32> fares;
++                    out << "taxi " << node << ": " << dest->name[0];
++                    if (bot->QuoteNpcTaxiRoute(npc, {entry->from, entry->to}, copper, fares))
++                        out << " - " << chat->formatMoney(copper);
++                    else
++                        out << " - unavailable";
++                }
++                else
++                    out << index++ << ": " << dest->name[0];
+                 botAI->TellMasterNoFacing(out.str());
+             }
+ 
+             return true;
+         }
+ 
++        if (challenge)
++        {
++            uint32 path = 0;
++            auto const* end = param.data() + param.size();
++            auto const parsed = std::from_chars(param.data(), end, path);
++            if (parsed.ec != std::errc{} || parsed.ptr != end || !path ||
++                std::find(nodes.begin(), nodes.end(), path) == nodes.end())
++                return false;
++            auto const* entry = sTaxiPathStore.LookupEntry(path);
++            auto const* dest = entry ? sTaxiNodesStore.LookupEntry(entry->to) : nullptr;
++            uint64 id = 0;
++            uint32 copper = 0;
++            if (!entry || !dest || !bot->PrepareNpcTaxiConfirmation(npc->GetGUID(), {entry->from, entry->to}, id, copper))
++                return false;
++            if (!bot->HasEnoughMoney(copper) || !bot->BindNpcServiceMasterConsent(event.getOwner(), id, true))
++            {
++                bot->CancelNpcServiceConfirmation();
++                botAI->TellError("Challenge taxi: quote unavailable or insufficient funds.");
++                return false;
++            }
++            std::ostringstream out;
++            out << "Flight to " << dest->name[0] << ": " << chat->formatMoney(copper)
++                << ". Whisper taxi confirm " << bot->GetName() << ":" << id
++                << " within 30 seconds to pay; taxi clear cancels.";
++            botAI->TellMasterNoFacing(out.str());
++            return true; // Quote only; no debit or flight.
++        }
++
+         uint32 selected = atoi(param.c_str());
+         if (selected)
+         {
++            if (selected > nodes.size())
++                return false;
+             uint32 path = nodes[selected - 1];
+             TaxiPathEntry const* entry = sTaxiPathStore.LookupEntry(path);
+             if (!entry)
