@@ -33,4 +33,56 @@ static_assert(ScreeningId(SETTING_HARDCORE,80)==6302);
 static_assert(ScreeningId(SETTING_COST_OF_LIVING,80)==6363);
 static_assert(!ScreeningId(HARDCORE_DEAD,60));
 static_assert(!ScreeningId(SETTING_SLOW_XP_GAIN,59));
+
+struct RaidCandidate { std::string_view key; std::uint32_t expansion,map,id; };
+inline constexpr std::array<RaidCandidate,25> RaidCandidates{{
+    {"molten-core",0,409,6310},
+    {"blackwing-lair",0,469,6311},
+    {"zulgurub",0,309,6312},
+    {"ruins-of-ahnqiraj",0,509,6313},
+    {"temple-of-ahnqiraj",0,531,6314},
+    {"onyxia-vanilla",0,249,6315},
+    {"naxxramas-vanilla",0,533,6316},
+    {"karazhan",1,532,6317},
+    {"hyjal",1,534,6318},
+    {"magtheridons-lair",1,544,6319},
+    {"serpentshrine-cavern",1,548,6320},
+    {"tempest-keep-eye",1,550,6321},
+    {"black-temple",1,564,6322},
+    {"gruuls-lair",1,565,6323},
+    {"zulaman",1,568,6324},
+    {"sunwell-plateau",1,580,6325},
+    {"onyxia-wotlk",2,249,6326},
+    {"naxxramas-wotlk",2,533,6327},
+    {"eye-of-eternity",2,616,6328},
+    {"obsidian-sanctum",2,615,6329},
+    {"ulduar",2,603,6330},
+    {"trial-of-the-crusader",2,649,6331},
+    {"vault-of-archavon",2,624,6332},
+    {"icecrown-citadel",2,631,6333},
+    {"ruby-sanctum",2,724,6334}
+}};
+constexpr std::optional<std::uint32_t> RaidScreeningId(std::string_view key,std::uint32_t expansion,std::uint32_t map)
+{
+    for(auto const& raid:RaidCandidates)
+        if(raid.key==key && raid.expansion==expansion && raid.map==map) return raid.id;
+    return std::nullopt;
+}
+constexpr bool UniqueRaidCandidates()
+{
+    for(std::size_t i=0;i<RaidCandidates.size();++i)
+    {
+        auto const& a=RaidCandidates[i];
+        if(a.key.empty() || a.expansion>2 || !a.map || a.id!=6310+i) return false;
+        for(std::size_t j=i+1;j<RaidCandidates.size();++j)
+            if(a.key==RaidCandidates[j].key || a.id==RaidCandidates[j].id) return false;
+        for(auto const& c:Candidates)
+            if(a.id>=c.first && a.id<=c.first+2) return false;
+    }
+    return true;
+}
+static_assert(UniqueRaidCandidates());
+static_assert(RaidScreeningId("onyxia-vanilla",0,249)==6315);
+static_assert(RaidScreeningId("onyxia-wotlk",2,249)==6326);
+static_assert(!RaidScreeningId("onyxia-vanilla",2,249));
 }
