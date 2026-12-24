@@ -1,4 +1,4 @@
-#include "ChallengeAchievementDifficultyPolicy.h"
+#include "ChallengeCandidateAchievementCatalogue.h"
 #include <cassert>
 #include <limits>
 #include <cmath>
@@ -73,4 +73,15 @@ int main()
             assert(InspectMilestone(r,60,bit(0),bit(1),bit(2),bit(3),bit(4),bit(5),bit(6),bit(7))==expected);
         }
     }
+    using CandidateAchievementCatalogue::ScreeningId;
+    constexpr std::array<unsigned,9> expected{6300,6340,6343,6346,6349,6352,6355,6358,6361};
+    for(std::size_t i=0;i<Rules.size();++i)
+        for(unsigned level=1;level<=80;++level)
+        {
+            auto id=ScreeningId(Rules[i].slot,level);
+            if(level==60 || level==70 || level==80)
+                assert(id==expected[i]+(level-60)/10);
+            else assert(!id);
+        }
+    assert(!ScreeningId(HARDCORE_DEAD,80));
 }
