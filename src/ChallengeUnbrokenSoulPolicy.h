@@ -245,6 +245,40 @@ static_assert(QuoteRepairWithRaids(Tier::Level80,25,nullptr,true,10000,100000)==
 static_assert(!QuoteRepairWithRaids(Tier::Level80,26,nullptr,false,10000,100000));
 static_assert(!QuoteRepairWithRaids(Tier::Level80,25,nullptr,false,100001,100000));
 
+// Compose both selectors against the SAME authenticated run observation.
+// A held result is not a neutral quote or permission to revoke benefits.
+// This remains a pure candidate, not a charge or entitlement reader.
+template <std::size_t L, std::size_t R>
+constexpr std::optional<std::uint32_t> QuoteVerifiedRepair(
+    MilestoneRewards::StoredRunContext const& run, std::uint32_t reviewedRevision,
+    bool durableRunVerified, bool completeLevelLedgerVerified, bool completeRaidLedgerVerified,
+    std::array<EarnedLevel,L> const& levels, std::array<EarnedRaid,R> const& raids,
+    CostOfLiving::Profile const* profile, bool guildFunded,
+    std::uint32_t nativeCopper, std::uint32_t cap)
+{
+    auto const level=SelectTier(run,reviewedRevision,durableRunVerified,levels);
+    auto const raid=SelectRaidCount(run,reviewedRevision,durableRunVerified,completeRaidLedgerVerified,raids);
+    if (!completeLevelLedgerVerified || level.status!=SelectionStatus::Verified ||
+        raid.status!=SelectionStatus::Verified)
+        return std::nullopt;
+    return QuoteRepairWithRaids(level.tier,raid.count,profile,guildFunded,nativeCopper,cap);
+}
+namespace VerifiedRepairChecks
+{
+using namespace RaidSelectionChecks;
+constexpr std::array levels{EarnedLevel{{1,"hardcore",1,10,40},60,true}};
+constexpr std::array raids{mc,vanilla};
+static_assert(QuoteVerifiedRepair(active,1,true,true,true,levels,raids,nullptr,false,10000,100000)==9760);
+static_assert(QuoteVerifiedRepair(failed,1,true,true,true,levels,raids,nullptr,false,10000,100000)==9760);
+static_assert(!QuoteVerifiedRepair(active,1,true,false,true,levels,raids,nullptr,false,10000,100000));
+static_assert(!QuoteVerifiedRepair(active,1,true,true,false,levels,raids,nullptr,false,10000,100000));
+static_assert(!QuoteVerifiedRepair(active,1,false,true,true,levels,raids,nullptr,false,10000,100000));
+static_assert(!QuoteVerifiedRepair(active,2,true,true,true,levels,raids,nullptr,false,10000,100000));
+static_assert(!QuoteVerifiedRepair(active,1,true,true,true,levels,std::array{mc,mc},nullptr,false,10000,100000));
+static_assert(QuoteVerifiedRepair(active,1,true,true,true,levels,raids,nullptr,true,10000,100000)==10000);
+static_assert(QuoteVerifiedRepair(active,1,true,true,true,std::array<EarnedLevel,0>{},std::array<EarnedRaid,0>{},nullptr,false,10000,100000)==10000);
+}
+
 // Read-only comparison of hypothetical tiers at the actual repair-price
 // boundary. Refuse inconsistent baseline rather than silently double-scale.
 // No output from this helper is an entitlement or an authorized charge.
