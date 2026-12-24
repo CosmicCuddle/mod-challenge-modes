@@ -61,4 +61,16 @@ int main()
                 assert(InspectMilestoneBoundary(r,level,mask&1,mask&2)==expected);
             }
     assert(InspectMilestoneBoundary({SETTING_SLOW_XP_GAIN,1,{}},59,true,true)==Result::Ineligible);
+    for (auto const& def:Rules)
+    {
+        RuleSnapshot r{def.slot,def.handlerVersion,{}};
+        if(def.slot==SETTING_COST_OF_LIVING) r.parameters.costOfLiving=CostOfLiving::ApprovedPreset;
+        if(def.slot==SETTING_SLOW_XP_GAIN || def.slot==SETTING_VERY_SLOW_XP_GAIN) r.parameters.xpMultiplier=0.25f;
+        for(unsigned mask=0;mask<256;++mask)
+        {
+            auto bit=[mask](unsigned i){return (mask&(1u<<i))!=0;};
+            auto expected=mask==255?Result::Eligible:mask==251?Result::Ineligible:Result::Hold;
+            assert(InspectMilestone(r,60,bit(0),bit(1),bit(2),bit(3),bit(4),bit(5),bit(6),bit(7))==expected);
+        }
+    }
 }
