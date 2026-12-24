@@ -129,15 +129,16 @@ inline std::optional<std::uint32_t> InspectObservedLevelCandidate(
     RuleSnapshot const& rule,NaturalLevelEvidence::Transition const& transition,
     std::uint32_t runGuid,std::uint64_t runOwnerEpoch,
     bool originalSnapshot,bool handlerCompatible,bool fullRestrictions,
-    bool activeAtEvent,bool runEventBindingVerified,bool continuousQualification,
+    bool activeAtEvent,bool runEventBindingVerified,bool progressionPermissionVerified,
+    bool continuousQualification,
     bool priorAwardAbsenceVerified)
 {
-    if(!runEventBindingVerified || transition.guid!=runGuid ||
+    if(!runEventBindingVerified || !progressionPermissionVerified || transition.guid!=runGuid ||
         transition.ownerEpoch!=runOwnerEpoch ||
         NaturalLevelEvidence::Inspect(transition)!=NaturalLevelEvidence::Status::Candidate)
         return std::nullopt;
     return InspectLevelCandidate(rule,transition.observedLevel,originalSnapshot,
         handlerCompatible,fullRestrictions,activeAtEvent,transition.orderingVerified,
-        true,true,continuousQualification,priorAwardAbsenceVerified);
+        true,progressionPermissionVerified,continuousQualification,priorAwardAbsenceVerified);
 }
 }
