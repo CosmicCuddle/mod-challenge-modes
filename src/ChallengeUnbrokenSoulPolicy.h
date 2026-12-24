@@ -138,6 +138,47 @@ constexpr std::optional<std::uint32_t> QuoteRepair(
     return static_cast<std::uint32_t>(discounted ? discounted : 1);
 }
 
+// Owner-approved isolated raid benefit, 24 December 2026.
+// Count must come from distinct authenticated permanent raid entitlements,
+// not achievement presence, current level, or an unverified database count.
+constexpr std::optional<std::uint32_t> RaidRepairBasisPoints(std::uint32_t verifiedDistinctRaids)
+{
+    if (verifiedDistinctRaids > 25)
+        return std::nullopt;
+    return verifiedDistinctRaids * 20;
+}
+
+// Separate dormant calculator: no existing caller or level-only quote changed.
+// Apply combined discount once after accepted Cost of Living pricing.
+constexpr std::optional<std::uint32_t> QuoteRepairWithRaids(
+    Tier tier, std::uint32_t verifiedDistinctRaids,
+    CostOfLiving::Profile const* profile, bool guildFunded,
+    std::uint32_t nativeCopper, std::uint32_t cap)
+{
+    auto const benefit = ApprovedBenefits(tier);
+    auto const raid = RaidRepairBasisPoints(verifiedDistinctRaids);
+    auto const base = CostOfLiving::QuoteRepairCopper(profile,guildFunded,nativeCopper,cap);
+    if (!benefit || !raid || !base)
+        return std::nullopt;
+    if (guildFunded || !*base)
+        return base;
+    auto const total = benefit->repairReduction * 100 + *raid;
+    auto const discounted = std::uint64_t(*base) * (10000-total) / 10000;
+    return static_cast<std::uint32_t>(discounted ? discounted : 1);
+}
+static_assert(RaidRepairBasisPoints(7)==140);
+static_assert(RaidRepairBasisPoints(16)==320);
+static_assert(RaidRepairBasisPoints(25)==500);
+static_assert(!RaidRepairBasisPoints(26));
+static_assert(QuoteRepairWithRaids(Tier::Level60,7,nullptr,false,10000,100000)==9660);
+static_assert(QuoteRepairWithRaids(Tier::Level70,16,nullptr,false,10000,100000)==9280);
+static_assert(QuoteRepairWithRaids(Tier::Level80,25,nullptr,false,10000,100000)==8900);
+static_assert(QuoteRepairWithRaids(Tier::Level80,25,nullptr,false,1,100000)==1);
+static_assert(QuoteRepairWithRaids(Tier::Level80,25,nullptr,false,0,100000)==0);
+static_assert(QuoteRepairWithRaids(Tier::Level80,25,nullptr,true,10000,100000)==10000);
+static_assert(!QuoteRepairWithRaids(Tier::Level80,26,nullptr,false,10000,100000));
+static_assert(!QuoteRepairWithRaids(Tier::Level80,25,nullptr,false,100001,100000));
+
 // Read-only comparison of hypothetical tiers at the actual repair-price
 // boundary. Refuse inconsistent baseline rather than silently double-scale.
 // No output from this helper is an entitlement or an authorized charge.
