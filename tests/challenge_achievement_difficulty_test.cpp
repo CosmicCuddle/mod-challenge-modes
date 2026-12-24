@@ -84,4 +84,16 @@ int main()
             else assert(!id);
         }
     assert(!ScreeningId(HARDCORE_DEAD,80));
+    using namespace CandidateAchievementCatalogue;
+    for(auto const& raid:RaidCandidates)
+    {
+        assert(RaidScreeningId(raid.key,raid.expansion,raid.map)==raid.id);
+        assert(!RaidScreeningId(raid.key,raid.expansion,0));
+        assert(!RaidScreeningId(raid.key,raid.expansion,raid.map+1));
+        for(unsigned expansion=0;expansion<3;++expansion)
+            if(expansion!=raid.expansion) assert(!RaidScreeningId(raid.key,expansion,raid.map));
+        assert(!RaidScreeningId(raid.key,3,raid.map));
+    }
+    assert(!RaidScreeningId("unknown",0,409));
+    assert(!RaidScreeningId("",0,409));
 }
