@@ -96,4 +96,18 @@ int main()
     }
     assert(!RaidScreeningId("unknown",0,409));
     assert(!RaidScreeningId("",0,409));
+    for(auto const& def:Rules)
+    {
+        RuleSnapshot rule{def.slot,def.handlerVersion,{}};
+        if(def.slot==SETTING_COST_OF_LIVING) rule.parameters.costOfLiving=CostOfLiving::ApprovedPreset;
+        if(def.slot==SETTING_SLOW_XP_GAIN || def.slot==SETTING_VERY_SLOW_XP_GAIN) rule.parameters.xpMultiplier=.25f;
+        for(unsigned level:{60u,70u,80u})
+            for(unsigned mask=0;mask<512;++mask)
+            {
+                auto id=InspectLevelCandidate(rule,level,mask&1,mask&2,mask&4,mask&8,
+                    mask&16,mask&32,mask&64,mask&128,mask&256);
+                if(mask==511) assert(id==ScreeningId(def.slot,level) && id);
+                else assert(!id);
+            }
+    }
 }
