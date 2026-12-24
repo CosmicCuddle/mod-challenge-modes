@@ -1,0 +1,10 @@
+# Achievement native evidence boundary — 24 December 2026
+Candidate policy workflow 51658535754 passed at 1300c455193b73cfd6efc32a1b811c322f221aff. 52 candidate identities, no allocation or grant authority.
+## Level event
+Bind original character GUID, immutable enrollment snapshot, rule ID/version, catalogue revision and activation identity to a server-observed natural level transition. Require old/new level, exact event ordering against failure/completion, IP permission and verified continuous restrictions. GM adjustments, login, restoration and historical level alone cannot produce evidence. Verify prior permanent claim absence through the authoritative writer; an in-memory achievement lookup alone is insufficient. Multiple compatible rules are evaluated independently. No replacement of configured legacy rewards.
+## Raid event
+Use existing InspectAtCompletion and authenticated attempt/personal participation evidence, complete reviewed roster, same lockout lineage and exact final event. Preserve restored Horsemen guard. Ordinary achievement ownership is neutral. No digest-only proof or historical backfill.
+## Persistence boundary
+Candidate ID is not an entitlement. Freeze original evidence and exact character/run/rule/milestone or raid identity before requesting the shared writer. Require durable uniqueness, exact receipt, reconciliation and independently verified terminal state. Never use speculative CompletedAchievement or independent SQL to bypass the writer. Uncertain outcome holds; no automatic retry or duplicate delivery. Existing earned claims survive failure; exclusive titles remain separate.
+## Acceptance gates
+Review actual native level sources and ordering, handler compatibility including economy overrides, trusted event provenance, complete raid catalogue and collectors, current DBC and SQL overlays/reservations, shared writer contract and mixed-module regression. Test actual gameplay before release. Issue91 checkpoint229 acknowledged in comment8045258042; neutral Soul fixture only, no released writer. No migration, DBC edit, deployment or stable merge authorized.
