@@ -54,4 +54,21 @@ inline Result InspectMilestoneBoundary(RuleSnapshot const& rule, std::uint32_t l
         return Result::Hold;
     return Result::Eligible;
 }
+
+// Compose difficulty and boundary checks without granting rewards.
+// Evidence must originate from the same authenticated run and level event.
+inline Result InspectMilestone(RuleSnapshot const& rule, std::uint32_t level,
+    bool originalSnapshot, bool handlerCompatible, bool fullRestrictions,
+    bool activeAtEvent, bool ordering, bool naturalLevelEvent,
+    bool progressionPermitted, bool continuousQualification)
+{
+    auto difficulty=Inspect(rule,originalSnapshot,handlerCompatible,fullRestrictions);
+    auto boundary=InspectMilestoneBoundary(rule,level,activeAtEvent,ordering);
+    if (difficulty==Result::Hold || boundary==Result::Hold ||
+        !naturalLevelEvent || !progressionPermitted || !continuousQualification)
+        return Result::Hold;
+    if (difficulty==Result::Ineligible || boundary==Result::Ineligible)
+        return Result::Ineligible;
+    return Result::Eligible;
+}
 }
