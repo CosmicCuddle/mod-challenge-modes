@@ -50,4 +50,15 @@ int main()
         assert(Inspect(r,true,true,true)==Result::Hold);
     }
     assert(Inspect({HARDCORE_DEAD,1,{}},true,true,true)==Result::Hold);
+    for (unsigned level : {60u,70u,80u})
+        for (unsigned cap : {0u,59u,60u,69u,70u,79u,80u,81u})
+            for (unsigned mask=0;mask<4;++mask)
+            {
+                RuleSnapshot r{SETTING_SLOW_XP_GAIN,1,{}};
+                r.parameters.disableLevel=cap;
+                auto expected=cap && cap<level?Result::Ineligible:
+                    mask==3?Result::Eligible:Result::Hold;
+                assert(InspectMilestoneBoundary(r,level,mask&1,mask&2)==expected);
+            }
+    assert(InspectMilestoneBoundary({SETTING_SLOW_XP_GAIN,1,{}},59,true,true)==Result::Ineligible);
 }
