@@ -40,4 +40,18 @@ inline Result Inspect(RuleSnapshot const& rule, bool verifiedOriginalSnapshot,
         default: return Result::Hold;
     }
 }
+
+// Completion boundary only. Equal-level completion requires exact ordering;
+// this does not authenticate a level event or authorize an achievement.
+inline Result InspectMilestoneBoundary(RuleSnapshot const& rule, std::uint32_t level,
+    bool activeAtEventVerified, bool orderingVerified)
+{
+    if (level!=60 && level!=70 && level!=80)
+        return Result::Ineligible;
+    if (rule.parameters.disableLevel && rule.parameters.disableLevel<level)
+        return Result::Ineligible;
+    if (!activeAtEventVerified || !orderingVerified)
+        return Result::Hold;
+    return Result::Eligible;
+}
 }
