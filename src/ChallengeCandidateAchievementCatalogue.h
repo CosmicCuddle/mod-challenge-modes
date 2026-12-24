@@ -1,5 +1,6 @@
 #pragma once
 #include "ChallengeAchievementDifficultyPolicy.h"
+#include "ChallengeNaturalLevelEvidence.h"
 #include "ChallengeRaidAchievementTiming.h"
 #include <array>
 namespace NaxxChallenge::CandidateAchievementCatalogue
@@ -120,5 +121,23 @@ inline std::optional<std::uint32_t> InspectLevelCandidate(
             progressionPermitted,continuousQualification)!=AchievementDifficulty::Result::Eligible)
         return std::nullopt;
     return id;
+}
+
+// Structured transition composition; native provenance and run binding still
+// require independent authentication. No persistence or grant authority.
+inline std::optional<std::uint32_t> InspectObservedLevelCandidate(
+    RuleSnapshot const& rule,NaturalLevelEvidence::Transition const& transition,
+    std::uint32_t runGuid,std::uint64_t runOwnerEpoch,
+    bool originalSnapshot,bool handlerCompatible,bool fullRestrictions,
+    bool activeAtEvent,bool runEventBindingVerified,bool continuousQualification,
+    bool priorAwardAbsenceVerified)
+{
+    if(!runEventBindingVerified || transition.guid!=runGuid ||
+        transition.ownerEpoch!=runOwnerEpoch ||
+        NaturalLevelEvidence::Inspect(transition)!=NaturalLevelEvidence::Status::Candidate)
+        return std::nullopt;
+    return InspectLevelCandidate(rule,transition.observedLevel,originalSnapshot,
+        handlerCompatible,fullRestrictions,activeAtEvent,transition.orderingVerified,
+        true,true,continuousQualification,priorAwardAbsenceVerified);
 }
 }
