@@ -22,7 +22,8 @@ with tempfile.TemporaryDirectory(prefix="naxx-startup-guards-") as work:
     workspace.mkdir()
     clean_env = {k: v for k, v in os.environ.items()
                  if k not in {"GITHUB_ACTIONS", "RUNNER_ENVIRONMENT",
-                              "NAXX_STAGE4_STARTUP_FIXTURE", "GITHUB_WORKSPACE", "PYTHONOPTIMIZE"}}
+                              "NAXX_STAGE4_STARTUP_FIXTURE", "NAXX_STAGE6_EXPORT_FIXTURE",
+                              "GITHUB_WORKSPACE", "PYTHONOPTIMIZE"}}
     clean_env.update(PATH=str(tools)+os.pathsep+os.defpath, NAXX_TEST_MYSQL_MARKER=str(marker))
     hosted = dict(clean_env, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
                   GITHUB_WORKSPACE=str(workspace))
@@ -39,6 +40,8 @@ with tempfile.TemporaryDirectory(prefix="naxx-startup-guards-") as work:
     refuse(hosted, "not enabled for this run")
     refuse(enabled, "outside the exact runner workspace", cwd=root)
     refuse(enabled, "Python assertions disabled", optimized=True)
+    refuse(dict(enabled, NAXX_STAGE6_EXPORT_FIXTURE="invalid"), "Invalid Stage 6 export fixture switch")
+    refuse(dict(clean_env, NAXX_STAGE6_EXPORT_FIXTURE="1"), "outside a GitHub-hosted runner")
     realm = workspace / "isolated-realm"
     realm.mkdir()
     (realm / "etc").mkdir()
@@ -49,4 +52,30 @@ with tempfile.TemporaryDirectory(prefix="naxx-startup-guards-") as work:
     (realm / "logs").rmdir()
     refuse(enabled, "AssertionError: dbc")
     assert not marker.exists()
-print("PASS: Stage 4 startup syntax and eight refusal gates; no database client executed")
+print("PASS: startup syntax and ten refusal gates; no database client executed")
+
+# Independent expected image and mirrored-log verification, no realm process.
+sys.path.insert(0, str(SCRIPT.parent))
+from ci_shrine_export_expectation import expected_bytes, expected_records, verify_export_streams
+records = expected_records()
+assert expected_bytes().startswith(b"NXC-PRIVATE-IMAGE-1")
+assert len(records) > 3
+log = "\n".join("private logger: " + line for line in records)
+assert verify_export_streams([log]) == 1
+assert verify_export_streams(["unrelated", log]) == 1
+assert verify_export_streams([log, log]) == 2
+for bad in (
+    ["unrelated"],
+    ["\n".join(records[:-1])],
+    [log + "\n" + log],
+    ["\n".join([records[0], records[2], records[1], *records[3:]])],
+    ["\n".join([records[0], records[1][:-1] + ("1" if records[1].endswith("0") else "0"), *records[2:]])],
+    [log, "\n".join(records[:-1])],
+):
+    try:
+        verify_export_streams(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid startup export stream accepted")
+print("PASS: independent Stage 6 startup export expectation and malformed log refusal")

@@ -15,6 +15,11 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONM
     raise SystemExit("Refusing to create a realm outside a GitHub-hosted runner.")
 if os.environ.get("NAXX_STAGE4_STARTUP_FIXTURE") != "1":
     raise SystemExit("Stage 4 disposable startup is not enabled for this run.")
+export_mode = os.environ.get("NAXX_STAGE6_EXPORT_FIXTURE", "0")
+if export_mode not in ("0", "1"):
+    raise SystemExit("Invalid Stage 6 export fixture switch.")
+stage6_export = export_mode == "1"
+from ci_shrine_export_expectation import CONFIG as shrine_config, verify_export_streams
 root = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
 if pathlib.Path.cwd().resolve() != root:
     raise SystemExit("Refusing to run outside the exact runner workspace.")
@@ -130,7 +135,7 @@ world = etc / "worldserver.conf"
 values = dict(common, **{"Updates.EnableDatabases": "0", "DataDir": '"' + str(data) + '"',
     "BindIP": '"127.0.0.1"', "WorldServerPort": "18085", "SOAP.Enabled": "0",
     "Ra.Enable": "0", "Console.Enable": "0", "EnablePlayerSettings": "1", "MaxPlayerLevel": "60",
-    "ChallengeModes.Enable": "1", "ChallengeModes.DevelopmentSnapshotRead": "0"})
+    "ChallengeModes.Enable": "1", "ChallengeModes.DevelopmentSnapshotRead": "1" if stage6_export else "0"})
 configure(core / "src/server/apps/worldserver/worldserver.conf.dist", world, values)
 # Modify loaded module configs, rather than relying on precedence of duplicate
 # settings in the world config.
@@ -150,7 +155,13 @@ for name, src in module_files.items():
             "ChallengeModes.DevelopmentBoonRepairDiagnostic": "0",
             "ChallengeModes.DevelopmentBoonDurabilityDiagnostic": "0",
             "ChallengeModes.DevelopmentBoonReputationDiagnostic": "0",
+            "ChallengeModes.DevelopmentShrinePreview": "0",
+            "ChallengeModes.DevelopmentShrineExport": "0",
         })
+        if stage6_export:
+            # Only this fresh, loopback fixture. No approved checkpoint,
+            # client account or activated challenge.
+            selected.update(shrine_config)
     configure(src, dest, selected)
 assert any("playerbots" in k.lower() for k in module_files)
 assert any("challenge" in k.lower() for k in module_files)
@@ -195,4 +206,14 @@ with out.open("w") as stream:
                 raise RuntimeError("Disposable worldserver failed graceful shutdown")
 assert proc.returncode == 0, proc.returncode
 assert_empty_challenge_tables()
+if stage6_export:
+    # Read after graceful shutdown, so console buffering is not mistaken
+    # for a missing record. Do not combine mirrored streams into one.
+    streams = [out.read_text(errors="replace")]
+    server_log = logs / "Server.log"
+    if server_log.is_file():
+        streams.append(server_log.read_text(errors="replace"))
+    verified = verify_export_streams(streams)
+    assert mysql("SELECT COUNT(*) FROM characters;", schemas[2]) == "0"
+    print(f"PASS: actual native catalogue export matches independent fixture in {verified} log stream(s); no character or challenge rows", flush=True)
 print("PASS: disposable worldserver stopped cleanly; no client gameplay tested", flush=True)

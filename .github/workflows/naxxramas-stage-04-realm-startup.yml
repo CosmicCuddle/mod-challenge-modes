@@ -150,6 +150,7 @@ jobs:
       - name: Start disposable realm with fresh local schemas
         env:
           NAXX_STAGE4_STARTUP_FIXTURE: '1'
+          NAXX_STAGE6_EXPORT_FIXTURE: '1'
         run: |
           sudo systemctl start mysql.service
           python3 core/modules/mod-challenge-modes/development/stage-04/ci_realm_startup.py
