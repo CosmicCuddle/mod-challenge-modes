@@ -249,6 +249,36 @@ inline std::string PrivateDigestHex(std::array<std::uint8_t,32> const& digest)
     }
     return result;
 }
+// Bounded private startup review transport. The supplied digest is computed
+// by native CryptoHash; the offline reader independently hashes decoded bytes.
+inline constexpr std::size_t PrivateExportLimit=128*1024;
+inline constexpr std::size_t PrivateExportChunk=256;
+inline std::optional<std::vector<std::string>> PrivateExportLines(
+    std::uint32_t version,std::string_view bytes,std::string_view digest)
+{
+    if(!version || bytes.empty() || bytes.size()>PrivateExportLimit ||
+        !ValidPrivateDigest(digest)) return std::nullopt;
+    constexpr std::string_view prefix="NXC-PRIVATE-EXPORT-1";
+    constexpr std::string_view digits="0123456789abcdef";
+    auto const count=(bytes.size()+PrivateExportChunk-1)/PrivateExportChunk;
+    std::vector<std::string> lines;
+    lines.reserve(count+2);
+    auto const identity=std::to_string(version)+" "+std::string(digest);
+    lines.push_back(std::string(prefix)+" BEGIN "+identity+" "+
+        std::to_string(bytes.size())+" "+std::to_string(count));
+    for(std::size_t i=0;i<count;++i)
+    {
+        auto const chunk=bytes.substr(i*PrivateExportChunk,PrivateExportChunk);
+        std::string hex;hex.reserve(chunk.size()*2);
+        for(unsigned char byte:chunk)
+        {
+            hex.push_back(digits[byte>>4]);hex.push_back(digits[byte&15]);
+        }
+        lines.push_back(std::string(prefix)+" DATA "+identity+" "+std::to_string(i)+" "+hex);
+    }
+    lines.push_back(std::string(prefix)+" END "+identity);
+    return lines;
+}
 // Both version and digest are independently supplied by a protected review
 // record. Matching bytes do NOT establish that record's authority/freshness.
 inline bool MatchesPrivateCheckpoint(std::uint32_t version,std::string_view expected,

@@ -876,11 +876,9 @@ std::optional<NaxxChallenge::RunSnapshot> CapturePrivateShrineSelection(
     return ShrineSelection::WithPrivatePricing(choice,catalogue,
         remaining?CaptureDevelopmentSelection(remaining):std::nullopt);
 }
-std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> CapturePrivateShrineCatalogue()
+std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> BuildPrivateShrineCatalogueImage()
 {
     using namespace NaxxChallenge;
-    if (!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview", false))
-        return std::nullopt;
     RuleMask enabled=0;
     for(auto const& rule:Rules)
         if(IsLegacyRule(rule.slot) && sChallengeModes->challengeEnabled(rule.slot))
@@ -905,6 +903,18 @@ std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> CapturePriv
             if(!snapshot) return std::nullopt;
             image.templates.push_back(std::move(*snapshot));
         }
+    if(!image.Valid()) return std::nullopt;
+    return image;
+}
+
+std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> CapturePrivateShrineCatalogue()
+{
+    using namespace NaxxChallenge;
+    if (!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview", false))
+        return std::nullopt;
+    auto candidate=BuildPrivateShrineCatalogueImage();
+    if(!candidate) return std::nullopt;
+    auto const& image=*candidate;
     // The persisted checkpoint is supplied independently by an operator.
     // Never write or self-approve the current image. Missing or mismatching
     // evidence refuses the private preview even on the first call after restart.
@@ -922,7 +932,37 @@ std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> CapturePriv
     std::lock_guard<std::mutex> lock(historyMutex);
     if(!ShrineSelection::AcceptedPrivateHistory(history.Observe(image)))
         return std::nullopt;
-    return image;
+    return candidate;
+}
+
+// Startup only, isolated operator-controlled log export, no character data.
+// Deliberately does not pass through checkpoint acceptance or history update.
+void ExportPrivateShrineCatalogueForReview()
+{
+    using namespace NaxxChallenge;
+    if(!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrineExport",false))
+        return;
+    if(sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview",false) ||
+        !DevelopmentEnrollmentRequested() || snapshotSchemaState!=SnapshotSchemaState::Ready ||
+        !sChallengeModes->enabled() || !sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED))
+    {
+        LOG_ERROR("mod-challenge-modes","Private Shrine catalogue export refused: isolated startup with preview disabled required");
+        return;
+    }
+    auto image=BuildPrivateShrineCatalogueImage();
+    if(image)
+        if(auto bytes=ShrineSelection::PrivateImageBytes(*image))
+            if(bytes->size()<=ShrineSelection::PrivateExportLimit)
+            {
+                auto digest=ShrineSelection::PrivateDigestHex(Acore::Crypto::SHA256::GetDigestOf(*bytes));
+                if(auto lines=ShrineSelection::PrivateExportLines(image->catalogue.version,*bytes,digest))
+                {
+                    for(auto const& line:*lines)
+                        LOG_INFO("mod-challenge-modes","{}",line);
+                    return;
+                }
+            }
+    LOG_ERROR("mod-challenge-modes","Private Shrine catalogue export refused: invalid or oversized review image");
 }
 
 // One private review per Player lifetime. Session pointer and map are
@@ -1851,6 +1891,7 @@ public:
             LOG_ERROR("mod-challenge-modes", "Partial or unsafe challenge schema: character admission blocked pending repair");
         else if (snapshotSchemaState == SnapshotSchemaState::Ready)
             LOG_INFO("server.worldserver", "Naxxramas Challenge Modes persistent schema ready");
+        ExportPrivateShrineCatalogueForReview();
     }
 
 private:

@@ -159,3 +159,10 @@ ChallengeModes.DevelopmentShrineRateOptions = ""
 # Zero/empty defaults refuse all private previews until independently reviewed.
 ChallengeModes.DevelopmentShrineCheckpointVersion = 0
 ChallengeModes.DevelopmentShrineCheckpointSHA256 = ""
+
+# Isolated startup-only catalogue log export for private operator review.
+# Requires DevelopmentSnapshotRead, valid isolated schema, ChallengeModes.Enable,
+# player settings and explicit test catalogue. DevelopmentShrinePreview MUST
+# be disabled. Never enable on production; output contains private reward config.
+# The exported fingerprint is NOT approval; no checkpoint is written.
+ChallengeModes.DevelopmentShrineExport = 0

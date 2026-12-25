@@ -5,9 +5,10 @@ using namespace NaxxChallenge;
 using namespace NaxxChallenge::ShrineSelection;
 int main(int argc,char** argv)
 {
-    if(argc!=2) return 2;
+    if(argc<2 || argc>3) return 2;
     std::string_view mode(argv[1]);
-    if(mode!="base" && mode!="candidate" && mode!="image" && mode!="base-image") return 2;
+    if(mode!="base" && mode!="candidate" && mode!="image" && mode!="base-image" && mode!="export") return 2;
+    if((mode=="export")!=(argc==3)) return 2;
     auto catalogue=PrivateCatalogue((mode=="base"||mode=="base-image")?42:43,767,"1,512,513",true,
         "10,11/10/12/8/6/8/8,9");
     if(!catalogue) return 3;
@@ -26,6 +27,13 @@ int main(int argc,char** argv)
     }
     auto bytes=PrivateImageBytes(image);
     if(!bytes) return 3;
+    if(mode=="export")
+    {
+        auto lines=PrivateExportLines(image.catalogue.version,*bytes,argv[2]);
+        if(!lines) return 3;
+        for(auto const& line:*lines) std::cout<<line<<'\n';
+        return std::cout?0:1;
+    }
     if(mode=="image"||mode=="base-image")
     {
         std::cout.write(bytes->data(),static_cast<std::streamsize>(bytes->size()));

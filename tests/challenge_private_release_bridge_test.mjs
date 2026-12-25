@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {readPrivateCatalogueExport} from "../development/stage-06/private-catalogue-export.mjs";
 import {createHash} from "node:crypto";
 import {reviewHistory} from "../development/stage-05/catalogue-history-review.mjs";
 import {reviewPrivateReleaseBridge} from "../development/stage-06/private-release-bridge.mjs";
@@ -80,3 +81,19 @@ assert.throws(()=>prepare([unrelated],{version:42,sha256:privateRecordDigest(unr
 assert.equal(privateRecordDigest(Object.fromEntries(Object.entries(initial).reverse())),head.sha256);
 assert.deepEqual(prepare(),proposed);
 console.log("PASS private release record chain, exact protected head, website history binding and rollback/tamper refusal");
+
+const exportLog=readFileSync(process.argv[6],"utf8");
+const extracted=readPrivateCatalogueExport(exportLog);
+assert.equal(extracted.version,43);
+assert.equal(extracted.sha256,native.sha256);
+assert.deepEqual(extracted.bytes,image);
+assert.deepEqual(readPrivateCatalogueExport(exportLog.trimEnd().split("\n").map(l=>"private startup logger: "+l).join("\r\n")),extracted);
+assert.throws(()=>readPrivateCatalogueExport(exportLog+exportLog));
+const rows=exportLog.trimEnd().split("\n");
+assert.throws(()=>readPrivateCatalogueExport(rows.slice(0,-1).join("\n")));
+assert.throws(()=>readPrivateCatalogueExport([rows[0],rows[2],rows[1],...rows.slice(3)].join("\n")));
+const damaged=rows.slice();damaged[1]=damaged[1].slice(0,-1)+(damaged[1].endsWith("0")?"1":"0");
+assert.throws(()=>readPrivateCatalogueExport(damaged.join("\n")),/digest mismatch/);
+assert.throws(()=>readPrivateCatalogueExport(exportLog.replaceAll(" 43 "," 44 ")),/native version mismatch/);
+assert.deepEqual(run(raw,extracted.bytes),ok);
+console.log("PASS bounded native export transport, independent digest, complete chunk order and release bridge");
