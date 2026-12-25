@@ -86,7 +86,7 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server
          uint32 /*requiredXP*/, uint64 /*availableXP*/) { }
      // Diagnostic pair: phase 0 before, 1 exact step, 2 no increase, 3 unexpected.
      virtual void OnPlayerObservedXPLevelAttempt(Player const* /*player*/, uint64 /*attempt*/, uint8 /*source*/,
-         uint8 /*oldLevel*/, uint32 /*requestedLevel*/, uint8 /*observedLevel*/, uint32 /*effectiveCap*/, uint8 /*phase*/) { }
+         uint8 /*oldLevel*/, uint32 /*requestedLevel*/, uint8 /*observedLevel*/, uint32 /*effectiveCap*/, uint8 /*phase*/, uint32 /*questId*/, bool /*selfIssuedQuest*/) { }
 +
 +    // Non-mutating observation before native percentage durability loss.
 +    virtual void OnPlayerObservedDurabilityLoss(Player const* /*player*/, uint8 /*source*/,
@@ -103,7 +103,7 @@ diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/S
      void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
          uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP);
      void OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
-         uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase);
+         uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase, uint32 questId, bool selfIssuedQuest);
 +    void OnPlayerObservedDurabilityLoss(Player const* player, uint8 source, double percent, bool inventory);
      void OnPlayerFreeTalentPointsChanged(Player* player, uint32 newPoints);
      void OnPlayerTalentsReset(Player* player, bool noCost);
@@ -119,10 +119,10 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/serv
  }
  
  void ScriptMgr::OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
-     uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase)
+     uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase, uint32 questId, bool selfIssuedQuest)
  {
      CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT,
-         script->OnPlayerObservedXPLevelAttempt(player, attempt, source, oldLevel, requestedLevel, observedLevel, effectiveCap, phase));
+         script->OnPlayerObservedXPLevelAttempt(player, attempt, source, oldLevel, requestedLevel, observedLevel, effectiveCap, phase, questId, selfIssuedQuest));
  }
 +
 +void ScriptMgr::OnPlayerObservedDurabilityLoss(Player const* player, uint8 source, double percent, bool inventory)
