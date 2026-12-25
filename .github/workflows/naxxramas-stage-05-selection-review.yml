@@ -6,6 +6,9 @@ on:
       - naxxramas/stage-04-hardcore-recovery
     paths:
       - 'src/ChallengeSelectionReview.h'
+      - 'src/ChallengeShrineSelection.h'
+      - 'src/ChallengeRunSnapshot.h'
+      - 'tests/challenge_shrine_selection_test.cpp'
       - 'src/ChallengeBuilderCatalogue.h'
       - 'src/ChallengeBuilderDifficultyDraft.h'
       - 'tests/challenge_builder_difficulty_draft_test.cpp'
@@ -84,6 +87,10 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_difficulty_draft_test.cpp -o /tmp/challenge_builder_difficulty_draft
           /tmp/challenge_builder_difficulty_draft
+      - name: Verify isolated Stage 6 Shrine preview and confirmation
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_shrine_selection_test.cpp -o /tmp/challenge_shrine_selection
+          /tmp/challenge_shrine_selection
       - name: Verify carried snapshot and pricing rules
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/challenge_snapshot_test

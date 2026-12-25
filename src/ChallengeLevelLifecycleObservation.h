@@ -20,25 +20,6 @@ struct Step
     std::uint32_t guid, source, oldLevel, requested, observed, cap, quest;
     bool selfIssued, alive;
 };
-inline bool SameSnapshot(RunSnapshot const& a,RunSnapshot const& b)
-{
-    if(a.Selected()!=b.Selected() || a.SchemaVersion()!=b.SchemaVersion() ||
-       a.Entries().size()!=b.Entries().size()) return false;
-    for(std::size_t i=0;i<a.Entries().size();++i)
-    {
-        auto const& x=a.Entries()[i]; auto const& y=b.Entries()[i];
-        auto const& p=x.parameters; auto const& q=y.parameters;
-        if(x.slot!=y.slot || x.handlerVersion!=y.handlerVersion ||
-            std::bit_cast<std::uint32_t>(p.xpMultiplier)!=std::bit_cast<std::uint32_t>(q.xpMultiplier) ||
-            p.disableLevel!=q.disableLevel || p.itemRewardAmount!=q.itemRewardAmount ||
-            p.titles!=q.titles || p.talents!=q.talents || p.items!=q.items || p.achievements!=q.achievements ||
-            p.costOfLiving.has_value()!=q.costOfLiving.has_value()) return false;
-        if(p.costOfLiving && (p.costOfLiving->quarters!=q.costOfLiving->quarters ||
-            p.costOfLiving->classificationRevision!=q.costOfLiving->classificationRevision ||
-            p.costOfLiving->overrides!=q.costOfLiving->overrides)) return false;
-    }
-    return true;
-}
 struct Preimage { Step step; std::uint64_t activation; RunSnapshot snapshot; Lifecycle states; };
 struct Matched { RuleMask activeBefore=0, unchangedActive=0, completedAtBoundary=0; };
 struct Postimage { Preimage observed; Matched match; };
@@ -65,7 +46,7 @@ public:
         auto const& p=before.step;
         if(p.attempt!=s.attempt || p.guid!=s.guid || p.source!=s.source || p.oldLevel!=s.oldLevel ||
             p.requested!=s.requested || p.cap!=s.cap || p.quest!=s.quest || p.selfIssued!=s.selfIssued ||
-            !s.alive || before.activation!=activation || !SameSnapshot(before.snapshot,snapshot))
+            !s.alive || before.activation!=activation || !SameFrozenRunSnapshot(before.snapshot,snapshot))
         { Invalidate(); return std::nullopt; }
         if(phase==2 && s.observed==s.oldLevel && before.states==states) return std::nullopt;
         if(phase!=1 || s.observed!=s.requested) { Invalidate(); return std::nullopt; }
@@ -108,7 +89,7 @@ public:
             p.oldLevel!=s.oldLevel || p.requested!=s.requested || p.cap!=s.cap ||
             p.quest!=s.quest || p.selfIssued!=s.selfIssued || !s.alive ||
             s.observed<s.requested || s.observed>s.cap || activation!=after.observed.activation ||
-            !SameSnapshot(after.observed.snapshot,snapshot) || after.observed.states!=states)
+            !SameFrozenRunSnapshot(after.observed.snapshot,snapshot) || after.observed.states!=states)
         { Invalidate(); return std::nullopt; }
         return after.match;
     }
