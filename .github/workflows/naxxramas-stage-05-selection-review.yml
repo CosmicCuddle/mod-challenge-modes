@@ -1,0 +1,91 @@
+name: Challenge Modes Stage 5 internal selection review
+on:
+  push:
+    branches:
+      - naxxramas/stage-05-public-builder
+    paths:
+      - 'src/ChallengeSelectionReview.h'
+      - 'src/ChallengeBuilderCatalogue.h'
+      - 'src/ChallengeBuilderDifficultyDraft.h'
+      - 'tests/challenge_builder_difficulty_draft_test.cpp'
+      - 'src/ChallengeBuilderManifest.h'
+      - 'src/ChallengeBuilderRuleCopy.h'
+      - 'src/ChallengeBuilderPresets.h'
+      - 'tests/challenge_builder_manifest_fixture.cpp'
+      - 'tests/challenge_builder_manifest_test.mjs'
+      - 'development/stage-05/builder/catalogue.mjs'
+      - 'development/stage-05/builder/admin-draft.mjs'
+      - 'tests/challenge_builder_admin_draft_test.mjs'
+      - 'development/stage-05/catalogue-history-review.mjs'
+      - 'tests/challenge_catalogue_history_review_test.mjs'
+      - 'development/stage-05/catalogue-schema-02-history.mjs'
+      - 'development/stage-05/catalogue-schema-03-history.mjs'
+      - 'development/stage-05/catalogue-successor-review.mjs'
+      - 'tests/challenge_catalogue_successor_review_test.mjs'
+      - 'development/stage-05/catalogue-artifact-review.mjs'
+      - 'tests/challenge_catalogue_artifact_review_test.mjs'
+      - 'development/stage-05/builder/index.html'
+      - 'development/stage-05/builder/builder.css'
+      - 'development/stage-05/builder/builder.mjs'
+      - 'src/ChallengeBuilderSelectionCode.h'
+      - 'tests/challenge_builder_selection_code_test.cpp'
+      - 'tests/challenge_builder_catalogue_test.cpp'
+      - 'src/ChallengePriceDraftReview.h'
+      - 'src/ChallengeCostOfLivingPolicy.h'
+      - 'tests/challenge_price_draft_review_test.cpp'
+      - 'src/ChallengeRuleRegistry.h'
+      - 'tests/challenge_selection_review_test.cpp'
+      - '.github/workflows/naxxramas-stage-05-selection-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify internal selection review
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_selection_review_test.cpp -o /tmp/challenge_selection_review
+          /tmp/challenge_selection_review
+      - name: Verify internal price draft preview
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_price_draft_review_test.cpp -o /tmp/challenge_price_draft_review
+          /tmp/challenge_price_draft_review
+      - name: Verify versioned catalogue review
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_catalogue_test.cpp -o /tmp/challenge_builder_catalogue
+          /tmp/challenge_builder_catalogue
+      - name: Verify bounded canonical selection codes
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_selection_code_test.cpp -o /tmp/challenge_builder_selection_code
+          /tmp/challenge_builder_selection_code
+      - name: Verify native manifest and browser code parity
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_manifest_fixture.cpp -o /tmp/challenge_builder_manifest_fixture
+          /tmp/challenge_builder_manifest_fixture synthetic > /tmp/challenge-manifest-synthetic.json
+          /tmp/challenge_builder_manifest_fixture restricted > /tmp/challenge-manifest-restricted.json
+          /tmp/challenge_builder_manifest_fixture empty > /tmp/challenge-manifest-empty.json
+          /tmp/challenge_builder_manifest_fixture vectors > /tmp/challenge-code-vectors.jsonl
+          node tests/challenge_builder_manifest_test.mjs /tmp/challenge-manifest-synthetic.json /tmp/challenge-manifest-restricted.json /tmp/challenge-manifest-empty.json /tmp/challenge-code-vectors.jsonl
+      - name: Verify local administrator draft model
+        run: |
+          node tests/challenge_builder_admin_draft_test.mjs /tmp/challenge-manifest-synthetic.json /tmp/challenge-manifest-restricted.json /tmp/challenge-manifest-empty.json
+      - name: Verify immutable development catalogue history
+        run: |
+          node tests/challenge_catalogue_history_review_test.mjs /tmp/challenge-manifest-synthetic.json
+          node tests/challenge_catalogue_successor_review_test.mjs /tmp/challenge-manifest-synthetic.json
+          node tests/challenge_catalogue_artifact_review_test.mjs /tmp/challenge-manifest-synthetic.json
+      - name: Verify provisional difficulty calibration
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_difficulty_draft_test.cpp -o /tmp/challenge_builder_difficulty_draft
+          /tmp/challenge_builder_difficulty_draft
+      - name: Verify carried snapshot and pricing rules
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/challenge_snapshot_test
+          /tmp/challenge_snapshot_test
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_cost_of_living_test.cpp -o /tmp/challenge_pricing_test
+          /tmp/challenge_pricing_test
