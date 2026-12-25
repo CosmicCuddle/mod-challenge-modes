@@ -202,4 +202,35 @@ constexpr std::optional<std::uint32_t> QuoteRepairCopper(
         return std::nullopt;
     return EffectiveCopper(profile, Category::Repair, effectiveCopper, cap);
 }
+
+// Isolated settlement classification, not a writer ABI or release authority.
+// All evidence must be authenticated by the existing shared writer.
+enum class SettlementState { Hold, ReadyForTerminalReview, TerminalConfirmed };
+struct SettlementEvidence
+{
+    bool exactAttemptIntentReceipt, committedEffect, durableOwnerReconciliation;
+    bool sameOrderedOwnerLane, openAttempt, exactTerminalReadback;
+    bool positiveTerminalAck, conflictingOutcome;
+};
+constexpr SettlementState InspectSettlement(SettlementEvidence const& e)
+{
+    if (!e.exactAttemptIntentReceipt || !e.committedEffect ||
+        !e.durableOwnerReconciliation || !e.sameOrderedOwnerLane || e.conflictingOutcome)
+        return SettlementState::Hold;
+    if (e.openAttempt)
+        return (!e.exactTerminalReadback && !e.positiveTerminalAck)
+            ? SettlementState::ReadyForTerminalReview : SettlementState::Hold;
+    return e.exactTerminalReadback && e.positiveTerminalAck
+        ? SettlementState::TerminalConfirmed : SettlementState::Hold;
+}
+static_assert(InspectSettlement({true,true,true,true,true,false,false,false}) == SettlementState::ReadyForTerminalReview);
+static_assert(InspectSettlement({true,true,true,true,false,true,true,false}) == SettlementState::TerminalConfirmed);
+static_assert(InspectSettlement({true,true,false,true,false,true,true,false}) == SettlementState::Hold);
+static_assert(InspectSettlement({true,true,true,true,false,true,false,false}) == SettlementState::Hold);
+static_assert(InspectSettlement({true,true,true,true,false,false,true,false}) == SettlementState::Hold);
+static_assert(InspectSettlement({false,true,true,true,false,true,true,false}) == SettlementState::Hold);
+static_assert(InspectSettlement({true,true,true,false,false,true,true,false}) == SettlementState::Hold);
+static_assert(InspectSettlement({true,true,true,true,true,true,true,false}) == SettlementState::Hold);
+static_assert(InspectSettlement({true,true,true,true,false,true,true,true}) == SettlementState::Hold);
+static_assert(InspectSettlement({true,false,true,true,false,true,true,false}) == SettlementState::Hold);
 }
