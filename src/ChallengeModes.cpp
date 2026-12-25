@@ -1002,6 +1002,50 @@ bool CanReviewPrivateShrine(Player* player,GameObject* go)
         sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview",false);
 }
 
+// Read-only reuse of the existing isolated manual enrollment checks.
+// No admission or durable authority; the eventual writer must revalidate
+// under exclusive ownership. No equipment/talent/group changes here.
+NaxxChallenge::ShrineSelection::EntryCheck CheckIsolatedEntryState(
+    Player* player,NaxxChallenge::RuleMask selected)
+{
+    using namespace NaxxChallenge;
+    using namespace ShrineSelection;
+    if(!player) return EntryCheck::PriorStateUnclear;
+    if(auto group=CheckEntryGroup(selected,player->GetGroup()!=nullptr,
+        !player->GetTalentMap().empty());group!=EntryCheck::Pass)
+        return group;
+    for(uint8 slot=0;slot<EQUIPMENT_SLOT_END;++slot)
+    {
+        Item const* item=player->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
+        if(!item) continue;
+        auto const* proto=item->GetTemplate();
+        auto check=CheckEntryItem(selected,true,proto!=nullptr,
+            proto && proto->HasSignature(),item->GetGuidValue(ITEM_FIELD_CREATOR)==player->GetGUID(),
+            proto && proto->Quality<=ITEM_QUALITY_NORMAL);
+        if(check!=EntryCheck::Pass) return check;
+    }
+    auto const guid=player->GetGUID().GetCounter();
+    auto const marker=HasSnapshotMarker(guid);
+    // Preserve the original short circuit; do not interpret a failed read
+    // or an existing run/marker as fresh enrollment eligibility.
+    return CheckEntryHistory(marker,marker && !*marker && LoadRun(guid).state==LoadState::Absent);
+}
+
+char const* PrivateEntryRefusal(NaxxChallenge::ShrineSelection::EntryCheck check)
+{
+    using NaxxChallenge::ShrineSelection::EntryCheck;
+    switch(check)
+    {
+        case EntryCheck::GroupOrTalents: return "Private Shrine review refused: Iron Man requires no group or allocated talents.";
+        case EntryCheck::UnknownItem: return "Private Shrine review refused: equipped item data unavailable.";
+        case EntryCheck::NotSelfCrafted: return "Private Shrine review refused: equipped item does not meet the self-crafted rule.";
+        case EntryCheck::Quality: return "Private Shrine review refused: equipped item exceeds the allowed quality.";
+        case EntryCheck::PriorStateUnclear: return "Private Shrine review refused: previous challenge state is not verified empty.";
+        case EntryCheck::Pass: break;
+    }
+    return "Private Shrine review refused.";
+}
+
 class ChallengePrivateShrineConfirmationScript final : public PlayerScript
 {
 public:
@@ -1040,7 +1084,9 @@ public:
                 auto decoded=Builder::Code::Decode(preview->canonicalCode,catalogue->catalogue);
                 if(decoded.selection)
                     if(auto snapshot=catalogue->Resolve(*decoded.selection))
-                        confirmed=cache->review.Confirm(request,context,catalogue->catalogue,*snapshot);
+                        if(CheckIsolatedEntryState(player,snapshot->Selected())==EntryCheck::Pass &&
+                            CanReviewPrivateShrine(player,go))
+                            confirmed=cache->review.Confirm(request,context,catalogue->catalogue,*snapshot);
             }
         }
         cache->Clear();
@@ -1066,32 +1112,9 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
     if (!snapshot)
         return;
 
-    // Existing equipment must already comply. No automatic destruction,
-    // unequip, talent reset or group removal on enrollment.
-    using NaxxChallenge::Bit;
-    if ((selected & Bit(SETTING_IRON_MAN)) &&
-        (player->GetGroup() || !player->GetTalentMap().empty()))
+    if (CheckIsolatedEntryState(player,selected)!=ShrineSelection::EntryCheck::Pass)
         return;
-    for (uint8 slot = 0; slot < EQUIPMENT_SLOT_END; ++slot)
-    {
-        Item const* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-        if (!item)
-            continue;
-        auto const* proto = item->GetTemplate();
-        if (!proto)
-            return;
-        if ((selected & Bit(SETTING_SELF_CRAFTED)) &&
-            (!proto->HasSignature() || item->GetGuidValue(ITEM_FIELD_CREATOR) != player->GetGUID()))
-            return;
-        if ((selected & (Bit(SETTING_ITEM_QUALITY_LEVEL) | Bit(SETTING_IRON_MAN))) &&
-            proto->Quality > ITEM_QUALITY_NORMAL)
-            return;
-    }
-
     auto const guid = player->GetGUID().GetCounter();
-    auto marker = HasSnapshotMarker(guid);
-    if (!marker || *marker || LoadRun(guid).state != LoadState::Absent)
-        return;
     auto const now = static_cast<std::uint64_t>(GameTime::GetGameTime().count());
     auto tx = CharacterDatabase.BeginTransaction();
     if (!AppendNewRun(tx, guid, now, *snapshot))
@@ -2704,6 +2727,18 @@ public:
                 if (auto snapshot=catalogue->Resolve(*decoded.selection))
                     if (auto lines=PrivatePreview(*decoded.selection,*snapshot))
                     {
+                        auto const check=CheckIsolatedEntryState(player,snapshot->Selected());
+                        if(check!=EntryCheck::Pass)
+                        {
+                            CloseGossipMenuFor(player);
+                            ChatHandler(player->GetSession()).SendSysMessage(PrivateEntryRefusal(check));
+                            return true;
+                        }
+                        if(!CanReviewPrivateShrine(player,go))
+                        {
+                            CloseGossipMenuFor(player);
+                            return true;
+                        }
                         auto const menuId=NextPrivateShrineMenu();
                         auto* cache=player->CustomData.GetDefault<PrivateShrineCache>(PrivateShrineKey);
                         // The process-unique menu value is a private context
@@ -2720,6 +2755,7 @@ public:
                             cache->expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);
                             for(auto const& line:*lines)
                                 ChatHandler(player->GetSession()).SendSysMessage(line);
+                            ChatHandler(player->GetSession()).SendSysMessage("Current isolated entry checks passed; protected enrollment is still unavailable.");
                             auto* talk=player->PlayerTalkClass;
                             talk->ClearMenus();
                             auto& menu=talk->GetGossipMenu();

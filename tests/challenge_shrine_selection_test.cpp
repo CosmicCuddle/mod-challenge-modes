@@ -7,6 +7,30 @@ using namespace NaxxChallenge::ShrineSelection;
 
 int main()
 {
+    // Match the existing manual isolated entry checks for every valid
+    // selection and all combinations of observed equipment/group facts.
+    for(RuleMask mask=1;mask<=KnownRulesMask();++mask)
+    {
+        if(!ValidSelection(mask)) continue;
+        for(unsigned bits=0;bits<32;++bits)
+        {
+            bool occupied=bits&1,known=bits&2,signature=bits&4,own=bits&8,quality=bits&16;
+            EntryCheck expected=EntryCheck::Pass;
+            if(occupied && !known) expected=EntryCheck::UnknownItem;
+            else if(occupied && (mask&Bit(SETTING_SELF_CRAFTED)) && (!signature || !own))
+                expected=EntryCheck::NotSelfCrafted;
+            else if(occupied && (mask&(Bit(SETTING_ITEM_QUALITY_LEVEL)|Bit(SETTING_IRON_MAN))) && !quality)
+                expected=EntryCheck::Quality;
+            assert(CheckEntryItem(mask,occupied,known,signature,own,quality)==expected);
+        }
+        for(unsigned bits=0;bits<4;++bits)
+            assert(CheckEntryGroup(mask,bits&1,bits&2)==
+                ((mask&Bit(SETTING_IRON_MAN)) && bits ? EntryCheck::GroupOrTalents:EntryCheck::Pass));
+    }
+    for(auto marker:{std::optional<bool>{},std::optional<bool>{false},std::optional<bool>{true}})
+        for(bool absent:{false,true})
+            assert(CheckEntryHistory(marker,absent)==
+                (marker && !*marker && absent?EntryCheck::Pass:EntryCheck::PriorStateUnclear));
     Builder::Catalogue c;
     c.version=42;
     c.installed=c.enabled=c.approved=c.published=KnownRulesMask();

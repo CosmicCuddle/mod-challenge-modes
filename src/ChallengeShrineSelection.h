@@ -38,6 +38,31 @@ inline bool MatchesSelection(Builder::Selection const& selection, RunSnapshot co
     return true;
 }
 
+// Existing isolated enrollment checks, not complete release eligibility.
+// Keep item presence separate from a missing template. Only occupied slots
+// are inspected; do not turn an empty slot into an equipment violation.
+enum class EntryCheck { Pass, GroupOrTalents, UnknownItem, NotSelfCrafted, Quality, PriorStateUnclear };
+constexpr EntryCheck CheckEntryGroup(RuleMask selected,bool grouped,bool hasTalents)
+{
+    return (selected & Bit(SETTING_IRON_MAN)) && (grouped || hasTalents)
+        ? EntryCheck::GroupOrTalents : EntryCheck::Pass;
+}
+constexpr EntryCheck CheckEntryItem(RuleMask selected,bool occupied,bool templateKnown,
+    bool hasSignature,bool ownCreator,bool normalOrPoor)
+{
+    if(!occupied) return EntryCheck::Pass;
+    if(!templateKnown) return EntryCheck::UnknownItem;
+    if((selected & Bit(SETTING_SELF_CRAFTED)) && (!hasSignature || !ownCreator))
+        return EntryCheck::NotSelfCrafted;
+    if((selected & (Bit(SETTING_ITEM_QUALITY_LEVEL)|Bit(SETTING_IRON_MAN))) && !normalOrPoor)
+        return EntryCheck::Quality;
+    return EntryCheck::Pass;
+}
+constexpr EntryCheck CheckEntryHistory(std::optional<bool> marker,bool verifiedRunAbsent)
+{
+    return marker && !*marker && verifiedRunAbsent ? EntryCheck::Pass : EntryCheck::PriorStateUnclear;
+}
+
 enum class Status { InvalidContext, RejectedCode, SnapshotMismatch, SequenceExhausted, Preview };
 struct Result
 {
