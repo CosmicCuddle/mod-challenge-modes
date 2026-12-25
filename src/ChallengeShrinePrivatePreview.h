@@ -120,6 +120,105 @@ inline std::optional<RunSnapshot> WithPrivatePricing(Builder::Selection const& c
     return result;
 }
 
+// Exact process-local review image: all explicitly listed combinations,
+// including the preset template for economy. Custom choices may change
+// ONLY the seven allowed rates. No persistent release-history authority.
+struct PrivateCatalogueImage
+{
+    Builder::Catalogue catalogue;
+    std::vector<RunSnapshot> templates;
+
+    bool Valid() const
+    {
+        if(!Builder::ValidCatalogue(catalogue) || templates.empty()) return false;
+        std::size_t index=0;
+        for(std::size_t i=0;i<catalogue.reviewedSelections.size();++i)
+            if(catalogue.reviewedSelections[i])
+            {
+                if(index>=templates.size()) return false;
+                auto const& snapshot=templates[index++];
+                Builder::Selection choice{catalogue.version,static_cast<RuleMask>(i),{}};
+                if(choice.selected & Bit(SETTING_COST_OF_LIVING))
+                    choice.pricing=CostOfLiving::ApprovedPreset.quarters;
+                if(Builder::Inspect(choice,catalogue)!=Builder::Status::Candidate ||
+                    !MatchesSelection(choice,snapshot)) return false;
+                if(auto const* pricing=snapshot.Find(SETTING_COST_OF_LIVING))
+                {
+                    auto const& p=*pricing->parameters.costOfLiving;
+                    if(p.classificationRevision || !p.overrides.empty()) return false;
+                }
+            }
+        return index==templates.size();
+    }
+
+    std::optional<RunSnapshot> Resolve(Builder::Selection const& choice) const
+    {
+        if(Builder::Inspect(choice,catalogue)!=Builder::Status::Candidate)
+            return std::nullopt;
+        for(auto const& snapshot:templates)
+            if(snapshot.Selected()==choice.selected)
+            {
+                if(!choice.pricing)
+                    return MatchesSelection(choice,snapshot)?std::optional<RunSnapshot>(snapshot):std::nullopt;
+                auto entries=snapshot.Entries();
+                for(auto& entry:entries)
+                    if(entry.slot==SETTING_COST_OF_LIVING)
+                    {
+                        if(!entry.parameters.costOfLiving ||
+                            entry.parameters.costOfLiving->classificationRevision ||
+                            !entry.parameters.costOfLiving->overrides.empty()) return std::nullopt;
+                        entry.parameters.costOfLiving->quarters=*choice.pricing;
+                        auto result=RunSnapshot::Create(std::move(entries));
+                        if(result && MatchesSelection(choice,*result)) return result;
+                        return std::nullopt;
+                    }
+                return std::nullopt;
+            }
+        return std::nullopt;
+    }
+};
+inline bool SamePrivateCatalogueImage(PrivateCatalogueImage const& a,PrivateCatalogueImage const& b)
+{
+    if(!SameCatalogue(a.catalogue,b.catalogue) || a.templates.size()!=b.templates.size())
+        return false;
+    for(std::size_t i=0;i<a.templates.size();++i)
+        if(!SameFrozenRunSnapshot(a.templates[i],b.templates[i])) return false;
+    return true;
+}
+
+enum class HistoryStatus { Invalid, Initial, Unchanged, Successor, ReusedVersion, OutOfSequence };
+class PrivateHistoryGuard
+{
+public:
+    // Caller serializes access; invalid observations never advance the
+    // checkpoint. Initial image is only a local fixture anchor, not approval.
+    HistoryStatus Observe(PrivateCatalogueImage const& candidate)
+    {
+        if(!candidate.Valid()) return HistoryStatus::Invalid;
+        if(!latest)
+        {
+            latest=candidate;
+            return HistoryStatus::Initial;
+        }
+        auto const before=latest->catalogue.version;
+        auto const after=candidate.catalogue.version;
+        if(after==before)
+            return SamePrivateCatalogueImage(*latest,candidate)
+                ? HistoryStatus::Unchanged : HistoryStatus::ReusedVersion;
+        if(before==std::numeric_limits<std::uint32_t>::max() || after!=before+1)
+            return HistoryStatus::OutOfSequence;
+        latest=candidate;
+        return HistoryStatus::Successor;
+    }
+private:
+    std::optional<PrivateCatalogueImage> latest;
+};
+inline bool AcceptedPrivateHistory(HistoryStatus status)
+{
+    return status==HistoryStatus::Initial || status==HistoryStatus::Unchanged ||
+        status==HistoryStatus::Successor;
+}
+
 inline std::string QuarterMultiplier(std::uint8_t quarters)
 {
     constexpr std::array<std::string_view,4> fraction{"",".25",".5",".75"};

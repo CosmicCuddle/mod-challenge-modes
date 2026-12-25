@@ -34,6 +34,7 @@
 #include <limits>
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include "DBCStructure.h"
 
@@ -874,7 +875,7 @@ std::optional<NaxxChallenge::RunSnapshot> CapturePrivateShrineSelection(
     return ShrineSelection::WithPrivatePricing(choice,catalogue,
         remaining?CaptureDevelopmentSelection(remaining):std::nullopt);
 }
-std::optional<NaxxChallenge::Builder::Catalogue> CapturePrivateShrineCatalogue()
+std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> CapturePrivateShrineCatalogue()
 {
     using namespace NaxxChallenge;
     if (!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview", false))
@@ -890,17 +891,27 @@ std::optional<NaxxChallenge::Builder::Catalogue> CapturePrivateShrineCatalogue()
         sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineMasks",""),preset,
         sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineRateOptions",""));
     if (!catalogue) return std::nullopt;
-    // All explicit masks must resolve. Every private pricing allowlist
-    // includes the preset; exact custom rates are revalidated per code.
+    // Capture once, then resolve preview/confirmation from the exact
+    // observed image, not another independent read of reward settings.
+    ShrineSelection::PrivateCatalogueImage image{*catalogue,{}};
     for(std::size_t i=0;i<catalogue->reviewedSelections.size();++i)
         if(catalogue->reviewedSelections[i])
         {
             Builder::Selection choice{catalogue->version,static_cast<RuleMask>(i),{}};
             if(choice.selected & Bit(SETTING_COST_OF_LIVING))
                 choice.pricing=CostOfLiving::ApprovedPreset.quarters;
-            if(!CapturePrivateShrineSelection(choice,*catalogue)) return std::nullopt;
+            auto snapshot=CapturePrivateShrineSelection(choice,*catalogue);
+            if(!snapshot) return std::nullopt;
+            image.templates.push_back(std::move(*snapshot));
         }
-    return catalogue;
+    // Process-local only. Disabling the fixture does not reset its version
+    // guard. This mutex protects the guard, not external config reloads.
+    static std::mutex historyMutex;
+    static ShrineSelection::PrivateHistoryGuard history;
+    std::lock_guard<std::mutex> lock(historyMutex);
+    if(!ShrineSelection::AcceptedPrivateHistory(history.Observe(image)))
+        return std::nullopt;
+    return image;
 }
 
 // One private review per Player lifetime. Session pointer and map are
@@ -975,10 +986,10 @@ public:
             auto catalogue=CapturePrivateShrineCatalogue();
             if(preview && catalogue)
             {
-                auto decoded=Builder::Code::Decode(preview->canonicalCode,*catalogue);
+                auto decoded=Builder::Code::Decode(preview->canonicalCode,catalogue->catalogue);
                 if(decoded.selection)
-                    if(auto snapshot=CapturePrivateShrineSelection(*decoded.selection,*catalogue))
-                        confirmed=cache->review.Confirm(request,context,*catalogue,*snapshot);
+                    if(auto snapshot=catalogue->Resolve(*decoded.selection))
+                        confirmed=cache->review.Confirm(request,context,catalogue->catalogue,*snapshot);
             }
         }
         cache->Clear();
@@ -2636,9 +2647,9 @@ public:
         auto catalogue=CapturePrivateShrineCatalogue();
         if (code && length && length<=Builder::Code::MaxLength && catalogue)
         {
-            auto decoded=Builder::Code::Decode(std::string_view(code,length),*catalogue);
+            auto decoded=Builder::Code::Decode(std::string_view(code,length),catalogue->catalogue);
             if (decoded.selection)
-                if (auto snapshot=CapturePrivateShrineSelection(*decoded.selection,*catalogue))
+                if (auto snapshot=catalogue->Resolve(*decoded.selection))
                     if (auto lines=PrivatePreview(*decoded.selection,*snapshot))
                     {
                         auto const menuId=NextPrivateShrineMenu();
@@ -2647,7 +2658,7 @@ public:
                         // discriminator, NOT a durable attachment/writer epoch.
                         Context context{player->GetGUID().GetCounter(),player->GetSession()->GetAccountId(),
                             menuId,go->GetGUID().GetRawValue(),menuId};
-                        auto staged=cache->review.Stage(std::string_view(code,length),context,*catalogue,*snapshot);
+                        auto staged=cache->review.Stage(std::string_view(code,length),context,catalogue->catalogue,*snapshot);
                         if(staged.status==Status::Preview)
                         {
                             cache->request=staged.request;

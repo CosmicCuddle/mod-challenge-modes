@@ -98,5 +98,37 @@ int main()
     offered=review.Stage(*customCode,context,*custom,*customSnapshot);assert(offered.request);
     assert(review.Confirm(offered.request,context,*custom,*customSnapshot));
     assert(!review.Confirm(offered.request,context,*custom,*customSnapshot));
-    std::cout<<"PASS private explicit catalogue, exact custom rate allowlists, full preview and confirmation; no activation\n";
+    // Complete image includes every allowed mask in stable numeric order.
+    PrivateCatalogueImage image{*custom,{*priceSnapshot,*mixed}};
+    assert(image.Valid());
+    auto fromImage=image.Resolve(*customChoice.selection);assert(fromImage);
+    assert(SameFrozenRunSnapshot(*fromImage,*customSnapshot));
+    PrivateHistoryGuard history;
+    auto missing=image;missing.templates.pop_back();
+    assert(history.Observe(missing)==HistoryStatus::Invalid);
+    auto reversed=image;std::reverse(reversed.templates.begin(),reversed.templates.end());
+    assert(history.Observe(reversed)==HistoryStatus::Invalid);
+    assert(history.Observe(image)==HistoryStatus::Initial);
+    assert(history.Observe(image)==HistoryStatus::Unchanged);
+    auto changedImage=image;changedImage.catalogue=*changedOptions;
+    assert(history.Observe(changedImage)==HistoryStatus::ReusedVersion);
+    auto changedLegacy=RuleSnapshot{SETTING_HARDCORE,1,{}};
+    changedLegacy.parameters.items[60]=123;
+    auto changedMixed=WithPrivatePricing(*mixedChoice.selection,*custom,RunSnapshot::Create({changedLegacy}));assert(changedMixed);
+    changedImage=image;changedImage.templates[1]=*changedMixed;
+    assert(history.Observe(changedImage)==HistoryStatus::ReusedVersion);
+    auto skipped=image;skipped.catalogue.version+=2;
+    assert(history.Observe(skipped)==HistoryStatus::OutOfSequence);
+    auto successor=changedImage;++successor.catalogue.version;
+    assert(history.Observe(successor)==HistoryStatus::Successor);
+    assert(!successor.Resolve(*customChoice.selection));
+    auto nextChoice=*customChoice.selection;++nextChoice.catalogueVersion;
+    assert(successor.Resolve(nextChoice));
+    assert(history.Observe(image)==HistoryStatus::OutOfSequence);
+    assert(history.Observe(successor)==HistoryStatus::Unchanged);
+    auto last=image;last.catalogue.version=std::numeric_limits<std::uint32_t>::max();
+    PrivateHistoryGuard exhausted;
+    assert(exhausted.Observe(last)==HistoryStatus::Initial);
+    assert(exhausted.Observe(image)==HistoryStatus::OutOfSequence);
+    std::cout<<"PASS private custom pricing and exact process-local catalogue history; no activation\n";
 }
