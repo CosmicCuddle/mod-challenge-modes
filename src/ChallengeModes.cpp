@@ -6,6 +6,7 @@
 #include "ChallengeRunStorage.h"
 #include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
+#include "ChallengeLevelLifecycleObservation.h"
 #include "ChallengeMilestoneRewardPolicy.h"
 #include "ReputationMgr.h"
 #include "ChallengeUnbrokenSoulPolicy.h" // Isolated calculations only; no native effect registration.
@@ -140,6 +141,10 @@ struct ChallengeSnapshotCache final : DataMap::Base
     NaxxChallenge::LoadResult loaded;
     uint32 claimedTalents = 0;
     bool semiDeathHandled = false;
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+    // Existing cache lifetime bounds the observation; never persisted.
+    mutable NaxxChallenge::LevelLifecycleObservation::Trace levelLifecycleTrace;
+#endif
 };
 
 
@@ -2730,6 +2735,25 @@ public:
         auto const* cache = GetSnapshotCache(player);
         if (!cache || !cache->loaded.run)
             return;
+        namespace L = NaxxChallenge::LevelLifecycleObservation;
+        L::Lifecycle images{};
+        auto const& run = *cache->loaded.run;
+        for (std::size_t i=0;i<NaxxChallenge::Rules.size();++i)
+        {
+            auto found=run.lifecycle.find(NaxxChallenge::Rules[i].slot);
+            if(found==run.lifecycle.end()) continue;
+            auto const& state=found->second;
+            auto status=state.status==NaxxChallenge::RuleStatus::Active ? L::State::Active :
+                state.status==NaxxChallenge::RuleStatus::Completed ? L::State::Completed : L::State::Failed;
+            images[i]={status,state.endedAt,state.deathLevel.value_or(0)};
+        }
+        L::Step step{attempt,player->GetGUID().GetCounter(),source,oldLevel,requestedLevel,observedLevel,
+            effectiveCap,questId,selfIssuedQuest,player->IsAlive()};
+        if(phase==0)
+            cache->levelLifecycleTrace.Begin(step,run.activatedAt,run.snapshot,images);
+        else if(auto match=cache->levelLifecycleTrace.Finish(step,phase,run.activatedAt,run.snapshot,images))
+            LOG_INFO("mod-challenge-modes", "Isolated matched milestone lifecycle: attempt={} active_before={} active_after={} completed_at_boundary={} (not entitlement)",
+                attempt,match->activeBefore,match->unchangedActive,match->completedAtBoundary);
         for (auto const& [slot, state] : cache->loaded.run->lifecycle)
             LOG_INFO("mod-challenge-modes", "Isolated XP attempt diagnostic: attempt={} phase={} source={} old={} requested={} observed={} cap={} quest={} self_issued={} rule={} lifecycle={} alive={} (not entitlement)",
                 attempt, uint32(phase), uint32(source), uint32(oldLevel), requestedLevel, uint32(observedLevel),

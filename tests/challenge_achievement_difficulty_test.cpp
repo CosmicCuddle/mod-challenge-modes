@@ -1,3 +1,4 @@
+#include "ChallengeLevelLifecycleObservation.h"
 #include "ChallengeNaturalLevelEvidence.h"
 #include "ChallengeCandidateAchievementCatalogue.h"
 #include <cassert>
@@ -148,5 +149,41 @@ int main()
             b=t;b.effectiveCap--;assert(!select(b));
             b=t;b.accepted=false;assert(!select(b));
         }
+    }
+
+    {
+        namespace L=LevelLifecycleObservation;
+        RuleSnapshot slow{SETTING_SLOW_XP_GAIN,FindRule(SETTING_SLOW_XP_GAIN)->handlerVersion,{}};
+        slow.parameters.xpMultiplier=.5f; slow.parameters.disableLevel=60;
+        auto snapshot=RunSnapshot::Create({slow}); assert(snapshot);
+        L::Lifecycle before{},after{};
+        std::size_t index=0;
+        while(Rules[index].slot!=slow.slot) ++index;
+        before[index]={L::State::Active,0,0};
+        after=before;after[index]={L::State::Completed,2,0};
+        L::Step start{1,42,1,59,60,59,60,123,false,true};
+        auto end=start;end.observed=60;
+        L::Trace trace;
+        assert(trace.Begin(start,1,*snapshot,before));
+        auto match=trace.Finish(end,1,1,*snapshot,after);
+        assert(match && match->completedAtBoundary==Bit(slow.slot) && match->activeBefore==Bit(slow.slot));
+        assert(!trace.Finish(end,1,1,*snapshot,after));
+        start.attempt=2;assert(!trace.Begin(start,1,*snapshot,before));
+        L::Trace nested;assert(nested.Begin(start,1,*snapshot,before));
+        assert(!nested.Begin(start,1,*snapshot,before));
+        end.attempt=2;assert(!nested.Finish(end,1,1,*snapshot,after));
+        L::Trace veto;assert(veto.Begin(start,1,*snapshot,before));
+        assert(!veto.Finish(start,2,1,*snapshot,before));
+        start.attempt=3;assert(veto.Begin(start,1,*snapshot,before));
+        end.attempt=3;assert(veto.Finish(end,1,1,*snapshot,before));
+        L::Trace changed;assert(changed.Begin(start,1,*snapshot,before));
+        slow.parameters.xpMultiplier=.25f;
+        auto different=RunSnapshot::Create({slow});assert(different);
+        assert(!changed.Finish(end,1,1,*different,after));
+        L::Trace failed;assert(failed.Begin(start,1,*snapshot,before));
+        after[index]={L::State::Failed,2,60};
+        assert(!failed.Finish(end,1,1,*snapshot,after));
+        L::Trace wrong;assert(wrong.Begin(start,1,*snapshot,before));
+        end.quest++;assert(!wrong.Finish(end,1,1,*snapshot,before));
     }
 }
