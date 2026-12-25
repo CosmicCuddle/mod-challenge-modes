@@ -20,6 +20,13 @@ class UnbrokenDisplayProposalTests(unittest.TestCase):
             self.assertIn(f"increased by {rep}%", strings[187])
             self.assertIn("highest earned tier", strings[187])
             self.assertIn("remain after Hardcore failure", strings[187])
+            for field in (170, 171, 187, 188):
+                self.assertEqual(strings[field], strings[187])
+                self.assertIn("distinct qualifying Hardcore raid full clear", strings[field])
+                self.assertIn("0.2 percentage points", strings[field])
+                self.assertIn("up to 5 additional percentage points", strings[field])
+                self.assertIn("Repeated clears do not add more", strings[field])
+                self.assertIn("no further Hardcore benefits accrue", strings[field])
         self.assertEqual(len({p[0] for p in PROPOSALS.values()}), 3)
 
     def test_unreviewed_tier_refused(self):

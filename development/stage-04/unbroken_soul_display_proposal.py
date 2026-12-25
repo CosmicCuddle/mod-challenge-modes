@@ -29,6 +29,8 @@ def proposed_record(level):
            f"Eligible ordinary percentage durability loss reduced by {durability}%. "
            f"Eligible personal repair costs reduced by {repair}%. "
            f"Eligible positive primary reputation gains increased by {reputation}%. "
-           "Only your highest earned tier applies. Benefits remain after Hardcore failure.")
+           "Only your highest earned tier applies. Each distinct qualifying Hardcore raid full clear adds 0.2 percentage points "
+           "to your personal repair reduction, up to 5 additional percentage points. "
+           "Repeated clears do not add more. Earned benefits remain after Hardcore failure; no further Hardcore benefits accrue.")
     return words, {136: "Unbroken Soul", 137: "Unbroken Soul",
                    153: rank, 154: rank, 170: tip, 171: tip, 187: tip, 188: tip}
