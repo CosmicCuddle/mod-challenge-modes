@@ -41,16 +41,18 @@ inline bool SameSnapshot(RunSnapshot const& a,RunSnapshot const& b)
 }
 struct Preimage { Step step; std::uint64_t activation; RunSnapshot snapshot; Lifecycle states; };
 struct Matched { RuleMask activeBefore=0, unchangedActive=0, completedAtBoundary=0; };
+struct Postimage { Preimage observed; Matched match; };
 class Trace
 {
 public:
-    void Invalidate() { pending.reset(); incomplete=true; }
+    void Invalidate() { pending.reset(); post.reset(); incomplete=true; }
     bool Begin(Step const& s,std::uint64_t activation,RunSnapshot const& snapshot,Lifecycle const& states)
     {
         if(incomplete || pending || !s.attempt || s.attempt<=lastAttempt || !s.guid || !activation ||
             !s.alive || s.oldLevel!=s.observed || s.oldLevel+1!=s.requested ||
             (s.requested!=60 && s.requested!=70 && s.requested!=80) || s.requested>s.cap)
         { Invalidate(); return false; }
+        post.reset(); // Only the last attempted milestone in this XP call.
         lastAttempt=s.attempt;
         pending.emplace(Preimage{s,activation,snapshot,states});
         return true;
@@ -91,10 +93,28 @@ public:
                 out.completedAtBoundary |= Bit(slot);
             else { Invalidate(); return std::nullopt; }
         }
+        post.emplace(Postimage{Preimage{s,activation,snapshot,states},out});
         return out;
+    }
+    // Final in-memory XP write observed, not proof that an outer quest
+    // reward or automation caller will retain the level after return.
+    std::optional<Matched> Retained(Step const& s,std::uint64_t activation,
+        RunSnapshot const& snapshot,Lifecycle const& states)
+    {
+        if(incomplete || pending || !post) { Invalidate(); return std::nullopt; }
+        auto after=std::move(*post); post.reset();
+        auto const& p=after.observed.step;
+        if(p.attempt!=s.attempt || p.guid!=s.guid || p.source!=s.source ||
+            p.oldLevel!=s.oldLevel || p.requested!=s.requested || p.cap!=s.cap ||
+            p.quest!=s.quest || p.selfIssued!=s.selfIssued || !s.alive ||
+            s.observed<s.requested || s.observed>s.cap || activation!=after.observed.activation ||
+            !SameSnapshot(after.observed.snapshot,snapshot) || after.observed.states!=states)
+        { Invalidate(); return std::nullopt; }
+        return after.match;
     }
 private:
     std::optional<Preimage> pending;
+    std::optional<Postimage> post;
     std::uint64_t lastAttempt=0;
     bool incomplete=false;
 };

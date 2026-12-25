@@ -167,6 +167,9 @@ int main()
         assert(trace.Begin(start,1,*snapshot,before));
         auto match=trace.Finish(end,1,1,*snapshot,after);
         assert(match && match->completedAtBoundary==Bit(slow.slot) && match->activeBefore==Bit(slow.slot));
+        auto retained=trace.Retained(end,1,*snapshot,after);
+        assert(retained && retained->completedAtBoundary==Bit(slow.slot));
+        assert(!trace.Retained(end,1,*snapshot,after));
         assert(!trace.Finish(end,1,1,*snapshot,after));
         start.attempt=2;assert(!trace.Begin(start,1,*snapshot,before));
         L::Trace nested;assert(nested.Begin(start,1,*snapshot,before));
@@ -185,5 +188,19 @@ int main()
         assert(!failed.Finish(end,1,1,*snapshot,after));
         L::Trace wrong;assert(wrong.Begin(start,1,*snapshot,before));
         end.quest++;assert(!wrong.Finish(end,1,1,*snapshot,before));
+        --end.quest;
+        L::Trace reversed;assert(reversed.Begin(start,1,*snapshot,before));
+        assert(reversed.Finish(end,1,1,*snapshot,before));
+        auto returned=end;returned.observed=59;
+        assert(!reversed.Retained(returned,1,*snapshot,before));
+        L::Trace changedAtReturn;assert(changedAtReturn.Begin(start,1,*snapshot,before));
+        assert(changedAtReturn.Finish(end,1,1,*snapshot,before));
+        assert(!changedAtReturn.Retained(end,1,*different,before));
+        L::Trace failedAtReturn;assert(failedAtReturn.Begin(start,1,*snapshot,before));
+        assert(failedAtReturn.Finish(end,1,1,*snapshot,before));
+        assert(!failedAtReturn.Retained(end,1,*snapshot,after));
+        L::Trace noStep;assert(noStep.Begin(start,1,*snapshot,before));
+        assert(!noStep.Finish(start,2,1,*snapshot,before));
+        assert(!noStep.Retained(end,1,*snapshot,before));
     }
 }

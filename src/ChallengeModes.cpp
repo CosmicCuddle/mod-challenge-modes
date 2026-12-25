@@ -2720,7 +2720,7 @@ public:
     void OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
         uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase, uint32 questId, bool selfIssuedQuest) override
     {
-        if (!player || !attempt || phase > 3 || !DevelopmentEnrollmentRequested() ||
+        if (!player || !attempt || phase > 4 || !DevelopmentEnrollmentRequested() ||
             snapshotSchemaState != SnapshotSchemaState::Ready ||
             !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentXPAttemptDiagnostic", false) ||
             !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
@@ -2751,6 +2751,12 @@ public:
             effectiveCap,questId,selfIssuedQuest,player->IsAlive()};
         if(phase==0)
             cache->levelLifecycleTrace.Begin(step,run.activatedAt,run.snapshot,images);
+        else if(phase==4)
+        {
+            if(auto retained=cache->levelLifecycleTrace.Retained(step,run.activatedAt,run.snapshot,images))
+                LOG_INFO("mod-challenge-modes", "Isolated XP return lifecycle: attempt={} observed={} active_before={} completed_at_boundary={} (not entitlement)",
+                    attempt,uint32(observedLevel),retained->activeBefore,retained->completedAtBoundary);
+        }
         else if(auto match=cache->levelLifecycleTrace.Finish(step,phase,run.activatedAt,run.snapshot,images))
             LOG_INFO("mod-challenge-modes", "Isolated matched milestone lifecycle: attempt={} active_before={} active_after={} completed_at_boundary={} (not entitlement)",
                 attempt,match->activeBefore,match->unchangedActive,match->completedAtBoundary);

@@ -24,7 +24,7 @@ diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entiti
              // durability lost message
              SendDurabilityLoss();
          }
-@@ -4876,8 +4876,14 @@
+@@ -4899,8 +4899,14 @@
      SendDirectMessage(WorldPackets::Misc::DurabilityDamageDeath().Write());
  }
  
@@ -84,7 +84,7 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server
      virtual void OnPlayerObservedXPLevelStep(Player const* /*player*/, uint8 /*source*/,
          uint8 /*oldLevel*/, uint8 /*newLevel*/, uint32 /*effectiveCap*/,
          uint32 /*requiredXP*/, uint64 /*availableXP*/) { }
-     // Diagnostic pair: phase 0 before, 1 exact step, 2 no increase, 3 unexpected.
+     // Diagnostic phases: 0 before, 1 exact step, 2 no increase, 3 unexpected, 4 XP return.
      virtual void OnPlayerObservedXPLevelAttempt(Player const* /*player*/, uint64 /*attempt*/, uint8 /*source*/,
          uint8 /*oldLevel*/, uint32 /*requestedLevel*/, uint8 /*observedLevel*/, uint32 /*effectiveCap*/, uint8 /*phase*/, uint32 /*questId*/, bool /*selfIssuedQuest*/) { }
 +
