@@ -9,6 +9,9 @@
 #include "ChallengeLevelLifecycleObservation.h"
 #include "ChallengeMilestoneRewardPolicy.h"
 #include "ChallengeCandidateAchievementCatalogue.h"
+#include "ChallengeShrinePrivatePreview.h"
+#include "GossipDef.h"
+#include "GameObject.h"
 #include "ReputationMgr.h"
 #include "ChallengeUnbrokenSoulPolicy.h" // Isolated calculations only; no native effect registration.
 #include "Map.h"
@@ -851,6 +854,26 @@ std::optional<NaxxChallenge::RunSnapshot> CaptureDevelopmentSelection(NaxxChalle
     if (!SupportedDevelopmentSnapshot(fixture))
         return std::nullopt;
     return snapshot;
+}
+
+// Stage 6 read-only staff fixture, never a publication or enrollment source.
+std::optional<NaxxChallenge::Builder::Catalogue> CapturePrivateShrineCatalogue()
+{
+    using namespace NaxxChallenge;
+    if (!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview", false))
+        return std::nullopt;
+    RuleMask enabled=0;
+    for(auto const& rule:Rules)
+        if(IsLegacyRule(rule.slot) && sChallengeModes->challengeEnabled(rule.slot))
+            enabled|=Bit(rule.slot);
+    auto catalogue=ShrineSelection::PrivateCatalogue(
+        sConfigMgr->GetOption<uint32>("ChallengeModes.DevelopmentShrineVersion",0),enabled,
+        sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineMasks",""));
+    if (!catalogue) return std::nullopt;
+    for(std::size_t i=0;i<catalogue->reviewedSelections.size();++i)
+        if(catalogue->reviewedSelections[i] && !CaptureDevelopmentSelection(static_cast<RuleMask>(i)))
+            return std::nullopt;
+    return catalogue;
 }
 
 void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask selected)
@@ -2400,6 +2423,9 @@ public:
             }
             if (CaptureDevelopmentSelection(draft->selected))
                 AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Confirm isolated test selection", 0, 100);
+            if (CapturePrivateShrineCatalogue())
+                AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Preview website selection code (staff test only)", 0, 101,
+                    "Paste the private NXC1 selection code. No challenge will be activated.", 0, true);
             SendGossipMenuFor(player, 12669, go->GetGUID());
             return true;
         }
@@ -2467,6 +2493,48 @@ public:
             ChatHandler(player->GetSession()).PSendSysMessage("挑战模式已启用。");
         }
         CloseGossipMenuFor(player);
+        return true;
+    }
+
+    bool OnGossipSelectCode(Player* player, GameObject* go, uint32 sender, uint32 action, char const* code) override
+    {
+        if (sender != 0 || action != 101)
+            return false;
+        if (!player) return true;
+        using namespace NaxxChallenge;
+        auto const validContext=[&]()
+        {
+            return go && go->IsInWorld() && CanUseDevelopmentEnrollment(player) &&
+                !LegacyEnrollmentAvailable() && player->IsWithinDistInMap(go, INTERACTION_DISTANCE) &&
+                player->PlayerTalkClass->GetGossipMenu().GetSenderGUID()==go->GetGUID();
+        };
+        if (!validContext() || !EmptyLegacySelection(player) || !validContext())
+        {
+            CloseGossipMenuFor(player);
+            return true;
+        }
+        // Core supplies a terminated packet string. Bound the scan and do
+        // not store or log untrusted input. Actual client paste limit TBD.
+        std::size_t length=0;
+        if (code)
+            while (length<=Builder::Code::MaxLength && code[length]) ++length;
+        auto catalogue=CapturePrivateShrineCatalogue();
+        std::optional<std::vector<std::string>> preview;
+        if (code && length && length<=Builder::Code::MaxLength && catalogue)
+        {
+            auto decoded=Builder::Code::Decode(std::string_view(code,length),*catalogue);
+            if (decoded.selection)
+                if (auto snapshot=CaptureDevelopmentSelection(decoded.selection->selected))
+                    preview=ShrineSelection::PrivatePreview(*decoded.selection,*snapshot);
+        }
+        // No pending native confirmation, no selected-mask mutation, no
+        // call to the old isolated enrollment function, no write.
+        CloseGossipMenuFor(player);
+        if (!preview)
+            ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview refused. Check the code and current test catalogue.");
+        else
+            for (auto const& line:*preview)
+                ChatHandler(player->GetSession()).SendSysMessage(line);
         return true;
     }
 

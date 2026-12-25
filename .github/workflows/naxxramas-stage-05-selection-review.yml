@@ -7,6 +7,8 @@ on:
     paths:
       - 'src/ChallengeSelectionReview.h'
       - 'src/ChallengeShrineSelection.h'
+      - 'src/ChallengeShrinePrivatePreview.h'
+      - 'tests/challenge_shrine_private_preview_test.cpp'
       - 'src/ChallengeRunSnapshot.h'
       - 'tests/challenge_shrine_selection_test.cpp'
       - 'src/ChallengeBuilderCatalogue.h'
@@ -91,6 +93,10 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_shrine_selection_test.cpp -o /tmp/challenge_shrine_selection
           /tmp/challenge_shrine_selection
+      - name: Verify private Shrine catalogue and bounded preview
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_shrine_private_preview_test.cpp -o /tmp/challenge_shrine_private_preview
+          /tmp/challenge_shrine_private_preview
       - name: Verify carried snapshot and pricing rules
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/challenge_snapshot_test

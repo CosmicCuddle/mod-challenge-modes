@@ -1,0 +1,81 @@
+#pragma once
+#include "ChallengeShrineSelection.h"
+#include <algorithm>
+
+namespace NaxxChallenge::ShrineSelection
+{
+// Explicit PRIVATE staff fixture only. No pricing, real release manifest,
+// implied approval of public choices, or eligibility from this allowlist.
+// The native caller independently checks every listed combination against
+// current configuration, handler and asset availability.
+inline std::optional<Builder::Catalogue> PrivateCatalogue(std::uint32_t version,
+    RuleMask enabled, std::string_view masks)
+{
+    constexpr RuleMask legacy=255;
+    if(!version || (enabled & ~legacy) || masks.empty() || masks.size()>1024)
+        return std::nullopt;
+    Builder::Catalogue c;
+    c.version=version; c.installed=legacy; c.enabled=enabled;
+    for(;;)
+    {
+        auto comma=masks.find(',');
+        std::uint32_t mask=0;
+        if(!Builder::Code::ParseUnsigned(masks.substr(0,comma),mask) ||
+            !mask || (mask & ~legacy) || (mask & ~enabled) ||
+            !Builder::ValidBuilderSelection(static_cast<RuleMask>(mask)) ||
+            c.reviewedSelections[mask]) return std::nullopt;
+        c.reviewedSelections[mask]=true;
+        c.approved |= static_cast<RuleMask>(mask); // private fixture allowance only
+        if(comma==masks.npos) break;
+        masks.remove_prefix(comma+1);
+    }
+    c.published=c.approved; // private decoder input, never public publication
+    return Builder::ValidCatalogue(c) ? std::optional<Builder::Catalogue>(c) : std::nullopt;
+}
+
+// Exact values, bounded output. Refuse oversized preview instead of hiding
+// some configured rewards or promising dedicated benefits not yet active.
+// Only supported nonpricing staff fixtures reach this renderer.
+inline std::optional<std::vector<std::string>> PrivatePreview(Builder::Selection const& choice,
+    RunSnapshot const& snapshot)
+{
+    if(choice.pricing || !MatchesSelection(choice,snapshot)) return std::nullopt;
+    constexpr std::size_t maxLines=64, maxLine=192;
+    std::vector<std::string> lines;
+    auto add=[&](std::string line)
+    {
+        if(line.size()>maxLine || lines.size()>=maxLines) return false;
+        lines.push_back(std::move(line));
+        return true;
+    };
+    if(!add("Private Stage 6 review only - no challenge activated.") ||
+        !add("Catalogue version "+std::to_string(choice.catalogueVersion)))
+        return std::nullopt;
+    for(auto const& entry:snapshot.Entries())
+    {
+        auto const* rule=FindRule(entry.slot);
+        auto const& p=entry.parameters;
+        if(!rule || p.costOfLiving) return std::nullopt;
+        char number[64];
+        auto result=std::to_chars(number,number+sizeof(number),p.xpMultiplier,
+            std::chars_format::general,std::numeric_limits<float>::max_digits10);
+        if(result.ec!=std::errc{}) return std::nullopt;
+        if(!add(std::string(rule->id)+": XP multiplier "+std::string(number,result.ptr)+
+            "; completion "+(p.disableLevel?std::to_string(p.disableLevel):"no automatic completion")+
+            "; handler "+std::to_string(entry.handlerVersion))) return std::nullopt;
+        auto rewards=[&](std::string_view kind,MilestoneMap const& map,bool item)
+        {
+            for(auto const& [level,id]:map)
+                if(!add("  "+std::string(kind)+" at "+std::to_string(level)+": "+std::to_string(id)+
+                    (item?" x"+std::to_string(p.itemRewardAmount):""))) return false;
+            return true;
+        };
+        if(!rewards("Title ID",p.titles,false) || !rewards("Talent points",p.talents,false) ||
+            !rewards("Item ID",p.items,true) || !rewards("Achievement ID",p.achievements,false)) return std::nullopt;
+        if(p.titles.empty() && p.talents.empty() && p.items.empty() && p.achievements.empty() &&
+            !add("  No configured generic milestone rewards.")) return std::nullopt;
+    }
+    if(!add("Dedicated achievements, Soul benefits and enrollment are not activated by this preview.")) return std::nullopt;
+    return lines;
+}
+}

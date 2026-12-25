@@ -130,3 +130,12 @@ IronMan.ItemRewardAmount = 1
 IronMan.DisableLevel = 0
 IronMan.XPMultiplier = 1
 IronMan.AchievementReward = ""
+
+# Private staff-only Stage 6 preview, never a public catalogue or enrollment.
+# Requires existing isolated development snapshot mode and staff eligibility.
+# Explicit nonpricing legacy rule-mask allowlist (canonical comma-separated
+# unsigned masks), version > 0. Empty/default values refuse all codes.
+# Do not enable on production. No public approval implied by these settings.
+ChallengeModes.DevelopmentShrinePreview = 0
+ChallengeModes.DevelopmentShrineVersion = 0
+ChallengeModes.DevelopmentShrineMasks = ""
