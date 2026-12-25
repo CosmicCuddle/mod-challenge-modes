@@ -17,6 +17,20 @@ MODES = (
 )
 SUFFIXES = ("Azeroth", "Outland", "Northrend")
 
+# Draft English wording of approved requirements; no new gameplay rules.
+# Preserve the established exceptions and require reviewed native enforcement.
+QUALIFYING_RULES = {
+    "semi-hardcore": "maintaining the full Semi-Hardcore rules, including loss of worn equipment and carried gold on a qualifying death",
+    "self-crafted": "maintaining the full Self-Crafted equipment restrictions",
+    "item-quality": "equipping only Common (white) or lower-quality items under the full Item Quality rules",
+    "slow-xp": "maintaining Slow XP at 50% or less of otherwise applicable experience",
+    "very-slow-xp": "maintaining Very Slow XP at 25% or less of otherwise applicable experience",
+    "quest-xp-only": "maintaining the full Quest XP Only rules",
+    "iron-man": "maintaining the full Iron Man rules",
+    "cost-of-living": "maintaining the full Cost of Living rules with every price multiplier at least the approved preset (riding 2.5x, mounts 2.5x, class training 3x, profession training 2x, vendors 1.5x, flights 2x, repairs 2x)",
+}
+
+
 def load_non_hardcore():
     return json.loads((ROOT / "non-hardcore-achievement-icon-candidates.json").read_text())
 
@@ -45,7 +59,7 @@ def expanded_records(hardcore, non_hardcore, first_order):
             raise ValueError("invalid candidate icon metadata")
         used.add(entry["id"])
         words, texts = achievement_row(entry, first_order + 28 + i, raid=False, category=81, points=0)
-        texts[21] = f"Reach level {level} while eligible for {mode.replace('-', ' ').title()}."
+        texts[21] = f"Naturally reach level {level} with progression permission while {QUALIFYING_RULES[mode]}."
         rows["Achievement.dbc"].append((words, texts))
     return rows
 

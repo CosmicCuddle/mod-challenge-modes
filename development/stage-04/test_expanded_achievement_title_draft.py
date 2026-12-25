@@ -17,7 +17,12 @@ class ExpandedDraftTests(unittest.TestCase):
             self.assertEqual((words[1], words[2], words[3], words[38], words[39], words[41], words[60], words[61]), (0xffffffff, 0xffffffff, 0, 81, 0, 0, 0, 0))
             self.assertEqual(words[40], 189+i)
             self.assertEqual(set(texts), {4, 21})
-            self.assertNotIn("Hardcore", texts[21].replace("Semi Hardcore", ""))
+            self.assertTrue(texts[21].startswith(f"Naturally reach level {60+10*(i%3)} with progression permission while "))
+            if 9 <= i < 12: self.assertIn("50% or less", texts[21])
+            if 12 <= i < 15: self.assertIn("25% or less", texts[21])
+            if 21 <= i < 24:
+                for required in ("riding 2.5x", "mounts 2.5x", "class training 3x", "profession training 2x", "vendors 1.5x", "flights 2x", "repairs 2x"):
+                    self.assertIn(required, texts[21])
             self.assertTrue(all(not words[k] for k in range(43,59)))
         existing = [0]*62
         existing[0] = 17
