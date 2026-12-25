@@ -130,5 +130,36 @@ int main()
     PrivateHistoryGuard exhausted;
     assert(exhausted.Observe(last)==HistoryStatus::Initial);
     assert(exhausted.Observe(image)==HistoryStatus::OutOfSequence);
-    std::cout<<"PASS private custom pricing and exact process-local catalogue history; no activation\n";
+    auto originalBytes=PrivateImageBytes(image);assert(originalBytes);
+    assert(originalBytes->starts_with("NXC-PRIVATE-IMAGE-1"));
+    assert(PrivateImageBytes(image)==originalBytes);
+    assert(!PrivateImageBytes(missing));
+    assert(!PrivateImageBytes(reversed));
+    assert(PrivateImageBytes(changedImage)!=originalBytes);
+    assert(PrivateImageBytes(successor)!=originalBytes);
+    auto newOptions=image;newOptions.catalogue=*changedOptions;
+    assert(PrivateImageBytes(newOptions)!=originalBytes);
+    std::array<std::uint8_t,32> sample{};
+    sample[0]=0xab;sample[31]=0xcd;
+    auto digest=PrivateDigestHex(sample);
+    assert(digest=="ab"+std::string(60,'0')+"cd");
+    assert(ValidPrivateDigest(digest));
+    for(auto invalid:{"","AB","abc","0x1234"}) assert(!ValidPrivateDigest(invalid));
+    assert(!ValidPrivateDigest(std::string(64,'0')));
+    assert(!ValidPrivateDigest(std::string(64,'A')));
+    assert(!ValidPrivateDigest(std::string(64,'g')));
+    // Digest syntax and matching are value-only tests; actual SHA-256
+    // computation uses the pinned core CryptoHash in native code.
+    assert(MatchesPrivateCheckpoint(42,digest,image,digest));
+    assert(!MatchesPrivateCheckpoint(0,digest,image,digest));
+    assert(!MatchesPrivateCheckpoint(42,"",image,digest));
+    assert(!MatchesPrivateCheckpoint(42,digest,successor,digest));
+    assert(!MatchesPrivateCheckpoint(43,digest,image,digest));
+    assert(!MatchesPrivateCheckpoint(42,digest,image,std::string(64,'1')));
+    assert(!MatchesPrivateCheckpoint(42,digest,missing,digest));
+    // Fresh process-local guard cannot bypass the independent checkpoint.
+    PrivateHistoryGuard fresh;
+    assert(fresh.Observe(image)==HistoryStatus::Initial);
+    assert(!MatchesPrivateCheckpoint(43,digest,image,digest));
+    std::cout<<"PASS exact private catalogue identity bytes and independent checkpoint refusal; no activation\n";
 }

@@ -10,6 +10,7 @@
 #include "ChallengeMilestoneRewardPolicy.h"
 #include "ChallengeCandidateAchievementCatalogue.h"
 #include "ChallengeShrinePrivatePreview.h"
+#include "CryptoHash.h"
 #include "GossipDef.h"
 #include "GameObject.h"
 #include "ReputationMgr.h"
@@ -904,8 +905,18 @@ std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> CapturePriv
             if(!snapshot) return std::nullopt;
             image.templates.push_back(std::move(*snapshot));
         }
-    // Process-local only. Disabling the fixture does not reset its version
-    // guard. This mutex protects the guard, not external config reloads.
+    // The persisted checkpoint is supplied independently by an operator.
+    // Never write or self-approve the current image. Missing or mismatching
+    // evidence refuses the private preview even on the first call after restart.
+    auto const bytes=ShrineSelection::PrivateImageBytes(image);
+    if(!bytes) return std::nullopt;
+    auto const observed=ShrineSelection::PrivateDigestHex(Acore::Crypto::SHA256::GetDigestOf(*bytes));
+    auto const checkpointVersion=sConfigMgr->GetOption<uint32>("ChallengeModes.DevelopmentShrineCheckpointVersion",0);
+    auto const checkpointDigest=sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineCheckpointSHA256","");
+    if(!ShrineSelection::MatchesPrivateCheckpoint(checkpointVersion,checkpointDigest,image,observed))
+        return std::nullopt;
+    // Additional process-local monotonic protection. Disabling the fixture
+    // does not reset it. The mutex does not protect external config reloads.
     static std::mutex historyMutex;
     static ShrineSelection::PrivateHistoryGuard history;
     std::lock_guard<std::mutex> lock(historyMutex);

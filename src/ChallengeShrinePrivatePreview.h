@@ -186,6 +186,78 @@ inline bool SamePrivateCatalogueImage(PrivateCatalogueImage const& a,PrivateCata
     return true;
 }
 
+// Stable identity encoding for PRIVATE reviewed images. Explicit field
+// order, fixed little-endian integers, counted sequences, no struct padding,
+// locale or platform-dependent text formatting. Schema tag is immutable.
+// Only automatic classification (no overrides) is supported by this image.
+inline std::optional<std::string> PrivateImageBytes(PrivateCatalogueImage const& image)
+{
+    if(!image.Valid()) return std::nullopt;
+    std::string bytes="NXC-PRIVATE-IMAGE-1";
+    auto put=[&](std::uint32_t n)
+    {
+        for(unsigned i=0;i<4;++i) bytes.push_back(static_cast<char>((n>>(i*8))&255u));
+    };
+    auto const& c=image.catalogue;
+    put(c.version);put(c.installed);put(c.enabled);put(c.approved);put(c.published);
+    for(auto n:c.permittedPrices) put(n);
+    put(static_cast<std::uint32_t>(c.reviewedSelections.size()));
+    for(bool b:c.reviewedSelections) put(b?1:0);
+    put(static_cast<std::uint32_t>(image.templates.size()));
+    for(auto const& snapshot:image.templates)
+    {
+        put(snapshot.Selected());put(snapshot.SchemaVersion());
+        put(static_cast<std::uint32_t>(snapshot.Entries().size()));
+        for(auto const& entry:snapshot.Entries())
+        {
+            auto const& p=entry.parameters;
+            put(static_cast<std::uint32_t>(entry.slot));put(entry.handlerVersion);
+            put(std::bit_cast<std::uint32_t>(p.xpMultiplier));put(p.disableLevel);
+            put(p.itemRewardAmount);
+            auto milestones=[&](MilestoneMap const& map)
+            {
+                put(static_cast<std::uint32_t>(map.size()));
+                for(auto const& [level,id]:map) { put(level);put(id); }
+            };
+            milestones(p.titles);milestones(p.talents);milestones(p.items);milestones(p.achievements);
+            put(p.costOfLiving?1:0);
+            if(p.costOfLiving)
+            {
+                for(auto q:p.costOfLiving->quarters) put(q);
+                put(p.costOfLiving->classificationRevision);
+                put(static_cast<std::uint32_t>(p.costOfLiving->overrides.size()));
+            }
+        }
+    }
+    return bytes;
+}
+
+inline bool ValidPrivateDigest(std::string_view value)
+{
+    return value.size()==64 && std::all_of(value.begin(),value.end(),[](char c)
+    { return (c>='0' && c<='9') || (c>='a' && c<='f'); }) &&
+        value.find_first_not_of('0')!=value.npos;
+}
+inline std::string PrivateDigestHex(std::array<std::uint8_t,32> const& digest)
+{
+    constexpr std::string_view digits="0123456789abcdef";
+    std::string result;
+    result.reserve(64);
+    for(auto byte:digest)
+    {
+        result.push_back(digits[byte>>4]);result.push_back(digits[byte&15]);
+    }
+    return result;
+}
+// Both version and digest are independently supplied by a protected review
+// record. Matching bytes do NOT establish that record's authority/freshness.
+inline bool MatchesPrivateCheckpoint(std::uint32_t version,std::string_view expected,
+    PrivateCatalogueImage const& image,std::string_view observed)
+{
+    return image.Valid() && version && version==image.catalogue.version &&
+        ValidPrivateDigest(expected) && ValidPrivateDigest(observed) && expected==observed;
+}
+
 enum class HistoryStatus { Invalid, Initial, Unchanged, Successor, ReusedVersion, OutOfSequence };
 class PrivateHistoryGuard
 {
