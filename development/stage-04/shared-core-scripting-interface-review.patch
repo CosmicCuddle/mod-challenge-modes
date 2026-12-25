@@ -1,0 +1,232 @@
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+@@ -41,2 +41,3 @@
+ struct ReputationRewardContext;
++struct ItemTemplate;
+ 
+@@ -258,3 +259,14 @@
+     PLAYERHOOK_ON_ALT_NATURAL_ORIGIN_OBSERVATION,
++    PLAYERHOOK_ON_FINAL_XP,
++    PLAYERHOOK_AFTER_XP_MODIFIER,
++    PLAYERHOOK_LIMIT_XP_LEVEL,
++    PLAYERHOOK_CAN_LOAD_PERSISTENT_STATE,
++    PLAYERHOOK_FINAL_TRAINER_PRICE,
++    PLAYERHOOK_FINAL_VENDOR_PRICE,
++    PLAYERHOOK_FINAL_TAXI_FARES,
++    PLAYERHOOK_CAN_USE_REPAIR_FUNDING,
++    PLAYERHOOK_FINAL_REPAIR_PRICE,
++    PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION,
++    PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
+     PLAYERHOOK_END
+ };
+@@ -337,6 +349,18 @@
+     // Called when a player gains XP (before anything is given)
+     virtual void OnPlayerGiveXP(Player* /*player*/, uint32& /*amount*/, Unit* /*victim*/, uint8 /*xpSource*/) { }
+ 
++    // Final rule stage, after ordinary XP hooks. A zero amount cannot be restored.
++    virtual void OnPlayerFinalXP(Player* /*player*/, uint32 /*baseAmount*/, uint32& /*amount*/,
++        Unit* /*victim*/, uint8 /*xpSource*/) { }
++
++    // Inspect an ordinary modifier's contribution without executing it twice.
++    // Default leaves all existing module ordering and rates untouched.
++    virtual void OnPlayerAfterXPModifier(Player* /*player*/, std::string const& /*modifier*/,
++        uint32 /*before*/, uint32& /*amount*/) { }
++
++    // Reduce the effective cap for XP awards; does not affect GM level commands.
++    virtual void OnPlayerLimitXPLevel(Player* /*player*/, uint32& /*maxLevel*/) { }
++
+     // Called when a player's reputation changes (before it is actually changed)
+     virtual bool OnPlayerReputationChange(Player* /*player*/, uint32 /*factionID*/, int32& /*standing*/, bool /*incremental*/) { return true; }
+ 
+@@ -383,6 +407,10 @@
+     // Called during data loading
+     virtual void OnPlayerLoadFromDB(Player* /*player*/) { };
+ 
++    // Before map recovery, automatic resurrection or inventory loading.
++    // Saved values are supplied explicitly; the Player is not fully loaded.
++    virtual bool OnPlayerCanLoadPersistentState(Player* /*player*/, uint32 /*savedHealth*/, uint32 /*savedFlags*/) { return true; }
++
+     // Called when a player logs in.
+     virtual void OnPlayerLogin(Player* /*player*/) { }
+ 
+@@ -890,6 +918,13 @@
+      */
+     virtual bool OnPlayerCanResurrect(Player* /*player*/) { return true; }
+ 
++    // Validated native Spirit Healer interaction. False consumes the request
++    // before ordinary gossip/AI or resurrection; it does not authorize revival.
++    virtual bool OnPlayerCanContinueSpiritHealerInteraction(Player* /*player*/, Creature* /*healer*/) { return true; }
++    // Early packet interception for server-owned menus. Implementations must
++    // validate the complete sender/menu/option context; false consumes.
++    virtual bool OnPlayerCanContinueGossipSelection(Player* /*player*/, ObjectGuid const& /*sender*/, uint32 /*menuId*/, uint32 /*optionId*/, bool /*hasExtraData*/) { return true; }
++
+     /**
+      * @brief This hook is called, to cancel the normal level up flow
+      *
+@@ -1002,6 +1037,23 @@
+     // Scripts may veto but must not restore a veto; direct learning verification is opt-in.
+     virtual void OnPlayerModifyTrainerOffer(Player const* /*player*/, Creature const* /*trainer*/, uint32 /*spellId*/, uint32 /*baseCost*/, bool /*buying*/, bool& /*allowed*/, int32& /*cost*/, bool& /*verifyDirectLearning*/) {}
+ 
++    // Final effective copper price, shared by trainer list and debit. A veto
++    // must not be undone. Does not replace existing offer/eligibility hooks.
++    virtual bool OnPlayerFinalTrainerPrice(Player const* /*player*/, Creature const* /*trainer*/, uint32 /*trainerType*/, uint32 /*spellId*/, int32& /*cost*/) { return true; }
++
++    // Final per-BuyCount vendor quote. Opt in to quote-times-quantity debit only
++    // for explicitly handled characters; return false to refuse the offer.
++    virtual bool OnPlayerFinalVendorPrice(Player const* /*player*/, Creature const* /*vendor*/, ItemTemplate const* /*item*/, uint32 /*extendedCost*/, uint32& /*bundlePrice*/, bool& /*useBundlePrice*/) { return true; }
++
++    // NPC taxi only: one effective discounted copper value per leg.
++    // Opt in to frozen leg fares for both initial debit and resumed routes.
++    virtual bool OnPlayerFinalTaxiFares(Player const* /*player*/, Creature const* /*flightmaster*/, std::vector<uint32>& /*legCosts*/, bool& /*useQuotedFares*/) { return true; }
++
++    // Paid durability repair only. A funding veto is checked before any
++    // guild withdrawal or item modification, including repair-all.
++    virtual bool OnPlayerCanUseRepairFunding(Player const* /*player*/, bool /*guildBank*/) { return true; }
++    virtual bool OnPlayerFinalRepairPrice(Player const* /*player*/, Item const* /*item*/, bool /*guildBank*/, uint32& /*copper*/) { return true; }
++
+     /**
+      * @brief This hook is called when a trainer resolves the state of one of its spells for a
+      *        player, and can override it. The state drives both how the spell is displayed and
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+@@ -169,7 +169,28 @@
+ 
+ void ScriptMgr::OnPlayerGiveXP(Player* player, uint32& amount, Unit* victim, uint8 xpSource)
+ {
+-    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_GIVE_EXP, script->OnPlayerGiveXP(player, amount, victim, xpSource));
++    uint32 const baseAmount = amount;
++    for (auto const& modifier : ScriptRegistry<PlayerScript>::EnabledHooks[PLAYERHOOK_ON_GIVE_EXP])
++    {
++        uint32 const before = amount;
++        modifier->OnPlayerGiveXP(player, amount, victim, xpSource);
++        CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_AFTER_XP_MODIFIER,
++            script->OnPlayerAfterXPModifier(player, modifier->GetName(), before, amount));
++    }
++    // Preserve all existing module decisions before applying final rule restrictions.
++    if (!amount)
++        return;
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_FINAL_XP, script->OnPlayerFinalXP(player, baseAmount, amount, victim, xpSource));
++}
++
++void ScriptMgr::OnPlayerLimitXPLevel(Player* player, uint32& maxLevel)
++{
++    for (auto const& script : ScriptRegistry<PlayerScript>::EnabledHooks[PLAYERHOOK_LIMIT_XP_LEVEL])
++    {
++        uint32 proposed = maxLevel;
++        script->OnPlayerLimitXPLevel(player, proposed);
++        maxLevel = std::min(maxLevel, proposed);
++    }
+ }
+ 
+ bool ScriptMgr::OnPlayerReputationChange(Player* player, uint32 factionID, int32& standing, bool incremental)
+@@ -262,6 +283,12 @@
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_LOGIN, script->OnPlayerLogin(player));
+ }
+ 
++bool ScriptMgr::OnPlayerCanLoadPersistentState(Player* player, uint32 savedHealth, uint32 savedFlags)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_LOAD_PERSISTENT_STATE,
++        !script->OnPlayerCanLoadPersistentState(player, savedHealth, savedFlags));
++}
++
+ void ScriptMgr::OnPlayerLoadFromDB(Player* player)
+ {
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_LOAD_FROM_DB, script->OnPlayerLoadFromDB(player));
+@@ -1011,6 +1038,18 @@
+     CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_RESURRECT, !script->OnPlayerCanResurrect(player));
+ }
+ 
++bool ScriptMgr::OnPlayerCanContinueSpiritHealerInteraction(Player* player, Creature* healer)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION,
++        !script->OnPlayerCanContinueSpiritHealerInteraction(player, healer));
++}
++
++bool ScriptMgr::OnPlayerCanContinueGossipSelection(Player* player, ObjectGuid const& sender, uint32 menuId, uint32 optionId, bool hasExtraData)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
++        !script->OnPlayerCanContinueGossipSelection(player, sender, menuId, optionId, hasExtraData));
++}
++
+ bool ScriptMgr::OnPlayerCanGiveLevel(Player* player, uint8 newLevel)
+ {
+     CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_ON_CAN_GIVE_LEVEL, !script->OnPlayerCanGiveLevel(player, newLevel));
+@@ -1083,6 +1122,36 @@
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_MODIFY_TRAINER_OFFER, script->OnPlayerModifyTrainerOffer(player, trainer, spellId, baseCost, buying, allowed, cost, verifyDirectLearning));
+ }
+ 
++bool ScriptMgr::OnPlayerFinalTrainerPrice(Player const* player, Creature const* trainer, uint32 trainerType, uint32 spellId, int32& cost)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_FINAL_TRAINER_PRICE,
++        !script->OnPlayerFinalTrainerPrice(player, trainer, trainerType, spellId, cost));
++}
++
++bool ScriptMgr::OnPlayerFinalVendorPrice(Player const* player, Creature const* vendor, ItemTemplate const* item, uint32 extendedCost, uint32& bundlePrice, bool& useBundlePrice)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_FINAL_VENDOR_PRICE,
++        !script->OnPlayerFinalVendorPrice(player, vendor, item, extendedCost, bundlePrice, useBundlePrice));
++}
++
++bool ScriptMgr::OnPlayerFinalTaxiFares(Player const* player, Creature const* flightmaster, std::vector<uint32>& legCosts, bool& useQuotedFares)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_FINAL_TAXI_FARES,
++        !script->OnPlayerFinalTaxiFares(player, flightmaster, legCosts, useQuotedFares));
++}
++
++bool ScriptMgr::OnPlayerCanUseRepairFunding(Player const* player, bool guildBank)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_USE_REPAIR_FUNDING,
++        !script->OnPlayerCanUseRepairFunding(player, guildBank));
++}
++
++bool ScriptMgr::OnPlayerFinalRepairPrice(Player const* player, Item const* item, bool guildBank, uint32& copper)
++{
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_FINAL_REPAIR_PRICE,
++        !script->OnPlayerFinalRepairPrice(player, item, guildBank, copper));
++}
++
+ void ScriptMgr::OnPlayerGetTrainerSpellState(Player const* player, uint32 trainerId, uint32 spellId, Trainer::SpellState& state)
+ {
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_GET_TRAINER_SPELL_STATE, script->OnPlayerGetTrainerSpellState(player, trainerId, spellId, state));
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -333,6 +333,7 @@
+     void OnPlayerBeforeLootMoney(Player* player, Loot* loot);
+     void OnPlayerBeforeSendLoot(Player* player, ObjectGuid lootGuid, Loot* loot);
+     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* victim, uint8 xpSource);
++    void OnPlayerLimitXPLevel(Player* player, uint32& maxLevel);
+     bool OnPlayerReputationChange(Player* player, uint32 factionID, int32& standing, bool incremental);
+     void OnPlayerReputationRankChange(Player* player, uint32 factionID, ReputationRank newRank, ReputationRank oldRank, bool increased);
+     void OnPlayerGiveReputation(Player* player, int32 factionID, float& amount, ReputationSource repSource);
+@@ -349,6 +350,7 @@
+     void OnPlayerSpellCast(Player* player, Spell* spell, bool skipCheck);
+     void OnPlayerLogin(Player* player);
+     void OnPlayerLoadFromDB(Player* player);
++    bool OnPlayerCanLoadPersistentState(Player* player, uint32 savedHealth, uint32 savedFlags);
+     void OnPlayerBeforeLogout(Player* player);
+     void OnPlayerLogout(Player* player);
+ #if defined(COSMIC_F14_SESSION_REBIND_EXPERIMENT) && COSMIC_F14_SESSION_REBIND_EXPERIMENT >= 1
+@@ -499,6 +501,8 @@
+     void OnPlayerUpdateSkill(Player* player, uint32 skillId, uint32 value, uint32 max, uint32 step, uint32 newValue);
+     void OnPlayerSetSkill(Player* player, uint32 skillId, uint32 value, uint32 max, uint32 step, uint32 newValue);
+     bool OnPlayerCanResurrect(Player* player);
++    bool OnPlayerCanContinueSpiritHealerInteraction(Player* player, Creature* healer);
++    bool OnPlayerCanContinueGossipSelection(Player* player, ObjectGuid const& sender, uint32 menuId, uint32 optionId, bool hasExtraData);
+     bool OnPlayerCanGiveLevel(Player* player, uint8 newLevel);
+     void OnPlayerSendListInventory(Player* player, ObjectGuid vendorGuid, uint32& vendorEntry);
+     void OnPlayerGetReputationPriceDiscount(Player const* player, Creature const* creature, float& discount);
+@@ -512,6 +516,11 @@
+     bool OnPlayerCanResetLearnedSpell(Player const* player, uint32 spellId);
+     void OnPlayerBeforeReceiveSpellListFromTrainer(Player* player, Creature* trainer, WorldPackets::NPC::TrainerList& trainerList);
+     void OnPlayerModifyTrainerOffer(Player const* player, Creature const* trainer, uint32 spellId, uint32 baseCost, bool buying, bool& allowed, int32& cost, bool& verifyDirectLearning);
++    bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* trainer, uint32 trainerType, uint32 spellId, int32& cost);
++    bool OnPlayerFinalVendorPrice(Player const* player, Creature const* vendor, ItemTemplate const* item, uint32 extendedCost, uint32& bundlePrice, bool& useBundlePrice);
++    bool OnPlayerFinalTaxiFares(Player const* player, Creature const* flightmaster, std::vector<uint32>& legCosts, bool& useQuotedFares);
++    bool OnPlayerCanUseRepairFunding(Player const* player, bool guildBank);
++    bool OnPlayerFinalRepairPrice(Player const* player, Item const* item, bool guildBank, uint32& copper);
+     void OnPlayerGetTrainerSpellState(Player const* player, uint32 trainerId, uint32 spellId, Trainer::SpellState& state);
+     void OnPlayerAfterTrainSpell(Player* player, Creature* trainer, uint32 spellId);
+ 
