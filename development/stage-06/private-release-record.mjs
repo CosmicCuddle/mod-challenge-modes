@@ -64,3 +64,19 @@ export function preparePrivateSuccessorRecord(records,trustedHead,history,manife
   return {status:"private-successor-record-prepared-only",record,
     proposedHead:{version:record.version,sha256:privateRecordDigest(record)}};
 }
+
+// Explicit first native-bound record proposal only. This MUST NOT be used
+// to replace, recover or reset an existing protected head. The operator
+// independently establishes that this is the first native-bound record.
+// It still requires independently trusted pre-existing website history
+// and expected candidate/native/artifact identities, not self-approval.
+export function prepareFirstPrivateRecord(history,manifestBytes,assets,trustedHistory,
+    expectedWebsite,nativeBytes,expectedNative){
+  const reviewed=reviewPrivateReleaseBridge(history,manifestBytes,assets,trustedHistory,
+    expectedWebsite,nativeBytes,expectedNative);
+  const record={version:reviewed.version,nativeSha256:reviewed.nativeSha256,
+    manifestSha256:reviewed.manifestSha256,canonicalSha256:reviewed.canonicalSha256,
+    assets:Object.fromEntries(files.map(n=>[n,reviewed.assets[n]])),previousSha256:null};
+  return {status:"private-first-record-prepared-only",record,
+    proposedHead:{version:record.version,sha256:privateRecordDigest(record)}};
+}

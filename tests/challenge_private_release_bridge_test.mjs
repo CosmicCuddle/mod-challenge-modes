@@ -97,3 +97,58 @@ assert.throws(()=>readPrivateCatalogueExport(damaged.join("\n")),/digest mismatc
 assert.throws(()=>readPrivateCatalogueExport(exportLog.replaceAll(" 43 "," 44 ")),/native version mismatch/);
 assert.deepEqual(run(raw,extracted.bytes),ok);
 console.log("PASS bounded native export transport, independent digest, complete chunk order and release bridge");
+
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,symlinkSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {spawnSync} from "node:child_process";
+const dir=mkdtempSync(join(tmpdir(),"nxc-private-review-"));
+try{
+  const candidateDir=join(dir,"candidate"), evidenceDir=join(dir,"evidence");
+  mkdirSync(candidateDir);mkdirSync(evidenceDir);
+  const put=(root,name,value)=>writeFileSync(join(root,name),JSON.stringify(value));
+  writeFileSync(join(candidateDir,"catalogue-export.log"),exportLog);
+  writeFileSync(join(candidateDir,"manifest.json"),raw);
+  for(const [name,data] of Object.entries(assets))writeFileSync(join(candidateDir,name),data);
+  put(evidenceDir,"website-history.json",history);
+  put(evidenceDir,"website-checkpoint.json",checkpoint);
+  put(evidenceDir,"expected-native.json",native);
+  put(evidenceDir,"expected-website.json",website);
+  const cli=(mode="successor",evidencePath=evidenceDir)=>spawnSync(process.execPath,
+    ["development/stage-06/private-release-review-cli.mjs",mode,candidateDir,evidencePath],
+    {encoding:"utf8"});
+  const first=cli("first");
+  assert.equal(first.status,0,first.stderr);
+  const firstResult=JSON.parse(first.stdout);
+  assert.equal(firstResult.status,"private-first-record-prepared-only");
+  assert.equal(firstResult.record.previousSha256,null);
+  assert.equal(firstResult.reviewOnly,true);
+  assert.equal(firstResult.proposedHead.sha256,privateRecordDigest(firstResult.record));
+  assert.notEqual(cli().status,0); // no implicit fallback to first mode
+  put(evidenceDir,"records.json",[initial]);
+  put(evidenceDir,"protected-head.json",head);
+  assert.notEqual(cli("first").status,0);
+  const successor=cli();
+  assert.equal(successor.status,0,successor.stderr);
+  assert.deepEqual(JSON.parse(successor.stdout),{...proposed,reviewOnly:true});
+  assert.notEqual(cli("successor",candidateDir).status,0);
+  put(evidenceDir,"expected-native.json",{...native,sha256:"1".repeat(64)});
+  assert.notEqual(cli().status,0);
+  assert.equal(cli().stdout,"");
+  put(evidenceDir,"expected-native.json",native);
+  put(evidenceDir,"protected-head.json",proposed.proposedHead);
+  assert.notEqual(cli().status,0);
+  put(evidenceDir,"protected-head.json",head);
+  writeFileSync(join(candidateDir,"manifest.json"),Buffer.concat([raw,Buffer.from(" ")]));
+  assert.notEqual(cli().status,0);
+  writeFileSync(join(candidateDir,"manifest.json"),raw);
+  rmSync(join(candidateDir,"manifest.json"));
+  symlinkSync(join(evidenceDir,"expected-native.json"),join(candidateDir,"manifest.json"));
+  assert.notEqual(cli().status,0);
+  rmSync(join(candidateDir,"manifest.json"));
+  writeFileSync(join(candidateDir,"manifest.json"),raw);
+  assert.equal(cli().status,0);
+  assert.equal(readFileSync(join(evidenceDir,"protected-head.json"),"utf8"),JSON.stringify(head));
+  assert.equal(readFileSync(join(evidenceDir,"records.json"),"utf8"),JSON.stringify([initial]));
+}finally{rmSync(dir,{recursive:true,force:true});}
+console.log("PASS offline operator CLI first/successor proposals, independent evidence, refusal and no history mutation");
