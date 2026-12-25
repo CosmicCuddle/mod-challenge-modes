@@ -25,10 +25,11 @@ diff --git a/src/server/game/Reputation/ReputationMgr.cpp b/src/server/game/Repu
 diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
 --- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
 +++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
-@@ -262,8 +262,9 @@
+@@ -262,9 +262,10 @@
      PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION,
      PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
      PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
+     PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT,
 -    PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
 -    PLAYERHOOK_END
 +    PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
@@ -37,7 +38,7 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server
  };
  
  class PlayerScript : public ScriptObject
-@@ -364,7 +365,11 @@
+@@ -377,7 +378,11 @@
  
      // Before primary or derived reputation is applied. Default preserves native behavior.
      // Amount is a delta for incremental rewards, an absolute target otherwise.
@@ -53,7 +54,7 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server
 diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
 --- a/src/server/game/Scripting/ScriptMgr.h
 +++ b/src/server/game/Scripting/ScriptMgr.h
-@@ -328,7 +328,8 @@
+@@ -333,7 +333,8 @@
      bool OnPlayerReputationChange(Player* player, uint32 factionID, int32& standing, bool incremental);
      void OnPlayerReputationRankChange(Player* player, uint32 factionID, ReputationRank newRank, ReputationRank oldRank, bool increased);
      void OnPlayerGiveReputation(Player* player, int32 factionID, float& amount, ReputationSource repSource);
@@ -66,7 +67,7 @@ diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/S
 diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
 --- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
 +++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
-@@ -185,8 +185,15 @@
+@@ -205,8 +205,15 @@
  
  bool ScriptMgr::OnPlayerEvaluateReputationReward(Player* player, ReputationRewardContext const& context, uint32 primaryFaction, uint32 destinationFaction, bool incremental, bool spillover, float& amount)
  {
