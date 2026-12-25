@@ -120,7 +120,7 @@ jobs:
           cmake -S core -B hook-build \
             -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS="-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 -DNAXX_CHALLENGE_TEST_FIXTURES=1" \
+            -DCMAKE_CXX_FLAGS="-DNAXX_CHALLENGE_REQUIRE_PLAYERBOTS=1 -DNAXX_CHALLENGE_TEST_FIXTURES=1 -DNAXX_CHALLENGE_LEVEL_OBSERVATION=1" \
             -DAPPS_BUILD=all -DTOOLS_BUILD=none -DSCRIPTS=static -DMODULES=static \
             -DBUILD_TESTING=ON
       - name: Build and run only Challenge Modes PlayerScript tests

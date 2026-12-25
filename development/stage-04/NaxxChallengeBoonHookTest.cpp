@@ -6,6 +6,7 @@
 #include "ReputationMgr.h"
 #include "../../../../../modules/mod-challenge-modes/src/ChallengeUnbrokenSoulPolicy.h"
 #include "IntegrationTestFixture.h"
+#include <vector>
 
 void NaxxChallengeRegisterTestHooks();
 
@@ -18,12 +19,20 @@ class BoonObservationProbe final : public PlayerScript
 public:
     BoonObservationProbe() : PlayerScript("BoonObservationProbe",
         {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP, PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
-            PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION}) {}
+            PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION, PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT}) {}
 
     Player const* observed = nullptr;
     uint32 xpCalls = 0, lossCalls = 0, repCalls = 0;
     uint32 source = 0, oldLevel = 0, newLevel = 0, cap = 0, required = 0;
     uint64 available = 0;
+    struct AttemptObservation
+    {
+        Player const* player;
+        uint64 attempt;
+        uint32 source, oldLevel, requestedLevel, observedLevel, cap, phase, questId;
+        bool selfIssued;
+    };
+    std::vector<AttemptObservation> attempts;
     double loss = 0;
     bool inventory = false;
     ReputationRewardContext rep{};
@@ -37,6 +46,12 @@ public:
         ++xpCalls; observed=player; source=kind; oldLevel=oldValue; newLevel=newValue;
         cap=capValue; required=requiredXP; available=availableXP;
     }
+    void OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 kind,
+        uint8 oldValue, uint32 requested, uint8 observedValue, uint32 capValue,
+        uint8 phase, uint32 questId, bool selfIssued) override
+    {
+        attempts.push_back({player,attempt,kind,oldValue,requested,observedValue,capValue,phase,questId,selfIssued});
+    }
     void OnPlayerObservedDurabilityLoss(Player const* player, uint8 kind,
         double value, bool includeInventory) override
     {
@@ -47,6 +62,14 @@ public:
     {
         ++repCalls; observed=player; rep=context; faction=destination; incremental=isIncremental; amount=value;
     }
+};
+
+class MilestoneVetoProbe final : public PlayerScript
+{
+public:
+    MilestoneVetoProbe() : PlayerScript("MilestoneVetoProbe", {PLAYERHOOK_ON_CAN_GIVE_LEVEL}) {}
+    uint32 calls=0;
+    bool OnPlayerCanGiveLevel(Player*, uint8) override { ++calls; return false; }
 };
 
 class NaxxChallengeBoonHookTest : public IntegrationTestFixture
@@ -129,4 +152,69 @@ TEST_F(NaxxChallengeBoonHookTest, OrdinaryRepairDispatchRemainsNeutral)
     EXPECT_TRUE(sScriptMgr->OnPlayerFinalRepairPrice(player,nullptr,true,copper));
     EXPECT_EQ(copper,100u);
 }
+
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+TEST_F(NaxxChallengeBoonHookTest, NativeVetoedMilestoneCarriesPairedQuestContext)
+{
+    auto* player=CreateTestPlayer(5);
+    auto* probe=new BoonObservationProbe();
+    auto* veto=new MilestoneVetoProbe();
+    ON_CALL(*GetWorldMock(), getIntConfig(CONFIG_MAX_PLAYER_LEVEL)).WillByDefault(Return(60));
+    // Seed only fixture fields; the level veto prevents native level writes,
+    // level-data lookup, mail rewards and ordinary level-change callbacks.
+    player->SetUInt32Value(UNIT_FIELD_LEVEL,59);
+    player->SetUInt32Value(PLAYER_XP,900);
+    player->SetUInt32Value(PLAYER_NEXT_LEVEL_XP,1000);
+    ASSERT_TRUE(player->IsAlive());
+    // Actual GiveXP loop, not a manual observer call.
+    player->GiveXPWithSource(100,nullptr,1.0f,false,XPSOURCE_QUEST,12345,true);
+    ASSERT_EQ(veto->calls,1u);
+    ASSERT_EQ(probe->attempts.size(),2u);
+    auto const& before=probe->attempts[0];
+    auto const& after=probe->attempts[1];
+    EXPECT_NE(before.attempt,0u);
+    EXPECT_EQ(before.attempt,after.attempt);
+    EXPECT_EQ(before.phase,0u);
+    EXPECT_EQ(after.phase,2u);
+    for(auto const& entry:probe->attempts)
+    {
+        EXPECT_EQ(entry.player,player);
+        EXPECT_EQ(entry.source,static_cast<uint32>(XPSOURCE_QUEST));
+        EXPECT_EQ(entry.oldLevel,59u);
+        EXPECT_EQ(entry.requestedLevel,60u);
+        EXPECT_EQ(entry.observedLevel,59u);
+        EXPECT_EQ(entry.cap,60u);
+        EXPECT_EQ(entry.questId,12345u);
+        EXPECT_TRUE(entry.selfIssued);
+    }
+    EXPECT_EQ(probe->xpCalls,0u);
+    EXPECT_EQ(player->GetLevel(),59u);
+    EXPECT_EQ(player->GetUInt32Value(PLAYER_XP),999u);
+    // Generic GiveLevel invokes the same veto but never emits XP evidence.
+    player->GiveLevel(60);
+    EXPECT_EQ(veto->calls,2u);
+    EXPECT_EQ(probe->attempts.size(),2u);
+    EXPECT_EQ(probe->xpCalls,0u);
+    EXPECT_EQ(player->GetLevel(),59u);
+}
+
+TEST_F(NaxxChallengeBoonHookTest, NativeZeroXpAndCapDoNotEmitMilestoneAttempt)
+{
+    auto* player=CreateTestPlayer(6);
+    auto* probe=new BoonObservationProbe();
+    auto* veto=new MilestoneVetoProbe();
+    ON_CALL(*GetWorldMock(), getIntConfig(CONFIG_MAX_PLAYER_LEVEL)).WillByDefault(Return(59));
+    player->SetUInt32Value(UNIT_FIELD_LEVEL,59);
+    player->SetUInt32Value(PLAYER_XP,900);
+    player->SetUInt32Value(PLAYER_NEXT_LEVEL_XP,1000);
+    ASSERT_TRUE(player->IsAlive());
+    player->GiveXPWithSource(0,nullptr,1.0f,false,XPSOURCE_QUEST,12345,false);
+    player->GiveXPWithSource(100,nullptr,1.0f,false,XPSOURCE_QUEST,12345,false);
+    EXPECT_EQ(veto->calls,0u);
+    EXPECT_TRUE(probe->attempts.empty());
+    EXPECT_EQ(probe->xpCalls,0u);
+    EXPECT_EQ(player->GetLevel(),59u);
+    EXPECT_EQ(player->GetUInt32Value(PLAYER_XP),900u);
+}
+#endif
 }
