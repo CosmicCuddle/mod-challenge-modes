@@ -12,6 +12,7 @@ on:
       - 'tests/challenge_private_release_bridge_fixture.cpp'
       - 'tests/challenge_private_release_bridge_test.mjs'
       - 'development/stage-06/private-release-bridge.mjs'
+      - 'development/stage-06/private-release-record.mjs'
       - 'src/ChallengeRunSnapshot.h'
       - 'tests/challenge_shrine_selection_test.cpp'
       - 'src/ChallengeBuilderCatalogue.h'
@@ -106,7 +107,8 @@ jobs:
           /tmp/challenge_release_bridge base > /tmp/challenge-bridge-base.json
           /tmp/challenge_release_bridge candidate > /tmp/challenge-bridge-candidate.json
           /tmp/challenge_release_bridge image > /tmp/challenge-bridge-native.bin
-          node tests/challenge_private_release_bridge_test.mjs /tmp/challenge-bridge-base.json /tmp/challenge-bridge-candidate.json /tmp/challenge-bridge-native.bin
+          /tmp/challenge_release_bridge base-image > /tmp/challenge-bridge-base-native.bin
+          node tests/challenge_private_release_bridge_test.mjs /tmp/challenge-bridge-base.json /tmp/challenge-bridge-candidate.json /tmp/challenge-bridge-native.bin /tmp/challenge-bridge-base-native.bin
       - name: Verify carried snapshot and pricing rules
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_run_snapshot_test.cpp -o /tmp/challenge_snapshot_test

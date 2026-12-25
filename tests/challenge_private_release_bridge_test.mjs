@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {reviewHistory} from "../development/stage-05/catalogue-history-review.mjs";
 import {reviewPrivateReleaseBridge} from "../development/stage-06/private-release-bridge.mjs";
+import {privateRecordDigest,verifyPrivateRecordChain,preparePrivateSuccessorRecord} from "../development/stage-06/private-release-record.mjs";
 const base=JSON.parse(readFileSync(process.argv[2],"utf8"));
 const raw=readFileSync(process.argv[3]), candidate=JSON.parse(raw);
 const image=readFileSync(process.argv[4]);
@@ -49,3 +50,33 @@ reward.writeUInt32LE(124,rewardOffset);
 assert.throws(()=>run(raw,reward),/checkpoint/);
 assert.deepEqual(run(),ok);
 console.log("PASS native and website exact private release bridge, version, combinations, prices, independent image hash and history checks");
+
+const baseRaw=readFileSync(process.argv[2]), baseImage=readFileSync(process.argv[5]);
+// Synthetic independently held initial record and head for tests only.
+// No production genesis or trust creation is implemented.
+const initial={version:42,nativeSha256:sha(baseImage),manifestSha256:sha(baseRaw),
+  canonicalSha256:checkpoint[0].sha256,assets:website.assets,previousSha256:null};
+const head={version:42,sha256:privateRecordDigest(initial)};
+assert.deepEqual(verifyPrivateRecordChain([initial],head),head);
+const prepare=(records=[initial],trusted=head,priorHistory=history)=>
+  preparePrivateSuccessorRecord(records,trusted,priorHistory,raw,assets,checkpoint,website,image,native);
+const proposed=prepare();
+assert.equal(proposed.status,"private-successor-record-prepared-only");
+assert.equal(proposed.record.previousSha256,head.sha256);
+assert.equal(proposed.record.nativeSha256,native.sha256);
+assert.equal(proposed.record.canonicalSha256,website.candidate.sha256);
+assert.equal(proposed.proposedHead.version,43);
+const chain=[initial,proposed.record];
+assert.deepEqual(verifyPrivateRecordChain(chain,proposed.proposedHead),proposed.proposedHead);
+assert.throws(()=>verifyPrivateRecordChain([initial],proposed.proposedHead),/protected head/);
+assert.throws(()=>verifyPrivateRecordChain(chain,head),/protected head/);
+assert.throws(()=>verifyPrivateRecordChain([proposed.record],proposed.proposedHead),/Broken/);
+assert.throws(()=>verifyPrivateRecordChain([initial,{...proposed.record,version:44}],proposed.proposedHead),/Broken/);
+assert.throws(()=>verifyPrivateRecordChain([{...initial,nativeSha256:"1".repeat(64)},proposed.record],proposed.proposedHead),/Broken/);
+assert.throws(()=>verifyPrivateRecordChain([initial,{...proposed.record,assets:{...proposed.record.assets,"index.html":"1".repeat(64)}}],proposed.proposedHead),/protected head/);
+assert.throws(()=>verifyPrivateRecordChain(chain,null),/Independent/);
+const unrelated={...initial,canonicalSha256:"2".repeat(64)};
+assert.throws(()=>prepare([unrelated],{version:42,sha256:privateRecordDigest(unrelated)}),/do not match/);
+assert.equal(privateRecordDigest(Object.fromEntries(Object.entries(initial).reverse())),head.sha256);
+assert.deepEqual(prepare(),proposed);
+console.log("PASS private release record chain, exact protected head, website history binding and rollback/tamper refusal");

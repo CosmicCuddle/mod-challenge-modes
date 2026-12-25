@@ -7,8 +7,8 @@ int main(int argc,char** argv)
 {
     if(argc!=2) return 2;
     std::string_view mode(argv[1]);
-    if(mode!="base" && mode!="candidate" && mode!="image") return 2;
-    auto catalogue=PrivateCatalogue(mode=="base"?42:43,767,"1,512,513",true,
+    if(mode!="base" && mode!="candidate" && mode!="image" && mode!="base-image") return 2;
+    auto catalogue=PrivateCatalogue((mode=="base"||mode=="base-image")?42:43,767,"1,512,513",true,
         "10,11/10/12/8/6/8/8,9");
     if(!catalogue) return 3;
     RuleSnapshot hc{SETTING_HARDCORE,FindRule(SETTING_HARDCORE)->handlerVersion,{}};
@@ -26,7 +26,7 @@ int main(int argc,char** argv)
     }
     auto bytes=PrivateImageBytes(image);
     if(!bytes) return 3;
-    if(mode=="image")
+    if(mode=="image"||mode=="base-image")
     {
         std::cout.write(bytes->data(),static_cast<std::streamsize>(bytes->size()));
         return std::cout?0:1;
