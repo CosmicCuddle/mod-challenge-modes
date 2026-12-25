@@ -50,18 +50,18 @@ int main()
         assert(prices->permittedPrices[i]==Builder::RateBit(rates[i]));
     auto priceCode=Builder::Code::Encode({42,economy,rates},*prices);assert(priceCode);
     auto priceChoice=Builder::Code::Decode(*priceCode,*prices);assert(priceChoice.selection);
-    auto priceSnapshot=WithPrivatePreset(economy,std::nullopt);assert(priceSnapshot);
+    auto priceSnapshot=WithPrivatePricing(*priceChoice.selection,*prices,std::nullopt);assert(priceSnapshot);
     auto priceLines=PrivatePreview(*priceChoice.selection,*priceSnapshot);assert(priceLines);
     for(auto expected:{"  Riding: 2.5x","  Mounts: 2.5x","  Class training: 3x",
         "  Profession training: 2x","  Vendor purchases: 1.5x","  Flights: 2x","  Repairs: 2x"})
         assert(std::find(priceLines->begin(),priceLines->end(),expected)!=priceLines->end());
-    auto mixed=WithPrivatePreset(economy|hc,RunSnapshot::Create({RuleSnapshot{SETTING_HARDCORE,1,{}}}));assert(mixed);
     auto mixedCode=Builder::Code::Encode({42,economy|hc,rates},*prices);assert(mixedCode);
     auto mixedChoice=Builder::Code::Decode(*mixedCode,*prices);assert(mixedChoice.selection);
+    auto mixed=WithPrivatePricing(*mixedChoice.selection,*prices,RunSnapshot::Create({RuleSnapshot{SETTING_HARDCORE,1,{}}}));assert(mixed);
     assert(PrivatePreview(*mixedChoice.selection,*mixed));
-    assert(!WithPrivatePreset(economy|hc,std::nullopt));
-    assert(!WithPrivatePreset(economy,*mixed));
-    assert(!WithPrivatePreset(hc,std::nullopt));
+    assert(!WithPrivatePricing(*mixedChoice.selection,*prices,std::nullopt));
+    assert(!WithPrivatePricing(*priceChoice.selection,*prices,*mixed));
+    assert(!WithPrivatePricing({42,hc,{}},*prices,std::nullopt));
     auto altered=rates;altered[6]=9;
     assert(!Builder::Code::Encode({42,economy,altered},*prices));
     RuleSnapshot otherPrice{SETTING_COST_OF_LIVING,1,{}};
@@ -75,5 +75,28 @@ int main()
     assert(!review.Confirm(offered.request,context,*prices,*other));
     offered=review.Stage(*priceCode,context,*prices,*priceSnapshot);assert(offered.request);
     assert(review.Confirm(offered.request,context,*prices,*priceSnapshot));
-    std::cout<<"PASS private explicit catalogue, bounded complete preview including approved pricing preset, stale/conflict/overflow refusal; no activation\n";
+    constexpr auto customLists="10,11/10/12,13/8/6/8/8,9";
+    auto custom=PrivateCatalogue(42,255|economy,masks,true,customLists);assert(custom);
+    for(auto bad:{"10/10/12/8/6/8","10/10/12/8/6/8/8/8","10,10/10/12/8/6/8/8",
+        "11,10/10/12/8/6/8/8","11/10/12/8/6/8/8","10/10/12/8/6/8/8,21",
+        "10/10/12/8/6/8/8,","10/10/12/8/6/8/08","10/10/12/8/6/8/8, 9",
+        "10/10/12/8/6//8","10/10/12/8/6/8/8,4294967296"})
+        assert(!PrivateCatalogue(42,255|economy,masks,true,bad));
+    assert(!PrivateCatalogue(42,255,"1",false,customLists));
+    auto customRates=rates;customRates[0]=11;customRates[2]=13;customRates[6]=9;
+    auto customCode=Builder::Code::Encode({42,economy,customRates},*custom);assert(customCode);
+    assert(!Builder::Code::Decode(*customCode,*prices).selection);
+    auto customChoice=Builder::Code::Decode(*customCode,*custom);assert(customChoice.selection);
+    auto customSnapshot=WithPrivatePricing(*customChoice.selection,*custom,std::nullopt);assert(customSnapshot);
+    auto customLines=PrivatePreview(*customChoice.selection,*customSnapshot);assert(customLines);
+    for(auto expected:{"  Riding: 2.75x","  Class training: 3.25x","  Repairs: 2.25x"})
+        assert(std::find(customLines->begin(),customLines->end(),expected)!=customLines->end());
+    assert(!WithPrivatePricing(*customChoice.selection,*prices,std::nullopt));
+    auto changedOptions=PrivateCatalogue(42,255|economy,masks,true,"10,11/10/12,13/8/6/8/8,9,10");assert(changedOptions);
+    offered=review.Stage(*customCode,context,*custom,*customSnapshot);assert(offered.request);
+    assert(!review.Confirm(offered.request,context,*changedOptions,*customSnapshot));
+    offered=review.Stage(*customCode,context,*custom,*customSnapshot);assert(offered.request);
+    assert(review.Confirm(offered.request,context,*custom,*customSnapshot));
+    assert(!review.Confirm(offered.request,context,*custom,*customSnapshot));
+    std::cout<<"PASS private explicit catalogue, exact custom rate allowlists, full preview and confirmation; no activation\n";
 }

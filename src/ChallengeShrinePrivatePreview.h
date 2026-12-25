@@ -23,12 +23,50 @@ constexpr bool IsPrivateSelection(std::uint32_t menu,std::uint32_t option)
     return IsPrivateMenu(menu) && (option==PrivateConfirmOption || option==PrivateCancelOption);
 }
 
-// Explicit PRIVATE staff fixture only. Optional approved pricing preset is
+// Seven independent canonical allowlists in registry order. Empty input
+// retains the approved preset only. Each list must retain its preset value.
+// No implicit ranges, floating-point conversion, duplicates or fallback.
+inline std::optional<Builder::RateOptions> PrivateRateOptions(std::string_view text)
+{
+    Builder::RateOptions result{};
+    if(text.empty())
+    {
+        for(std::size_t i=0;i<result.size();++i)
+            result[i]=Builder::RateBit(CostOfLiving::ApprovedPreset.quarters[i]);
+        return result;
+    }
+    if(text.size()>512) return std::nullopt;
+    for(std::size_t i=0;i<result.size();++i)
+    {
+        auto slash=text.find('/');
+        if((slash==text.npos)!=(i+1==result.size())) return std::nullopt;
+        auto group=text.substr(0,slash);
+        std::uint32_t previous=0;
+        for(;;)
+        {
+            auto comma=group.find(',');
+            std::uint32_t value=0;
+            if(!Builder::Code::ParseUnsigned(group.substr(0,comma),value) ||
+                value<=previous || !Builder::RateBit(value)) return std::nullopt;
+            result[i]|=Builder::RateBit(value);
+            previous=value;
+            if(comma==group.npos) break;
+            group.remove_prefix(comma+1);
+        }
+        if(!(result[i]&Builder::RateBit(CostOfLiving::ApprovedPreset.quarters[i])))
+            return std::nullopt;
+        if(slash!=text.npos) text.remove_prefix(slash+1);
+    }
+    return result;
+}
+
+// Explicit PRIVATE staff fixture only. Optional approved pricing choices are
 // review-only, not a real release manifest or approval of public choices.
 // The native caller independently checks every listed combination against
 // current configuration, handler and asset availability.
 inline std::optional<Builder::Catalogue> PrivateCatalogue(std::uint32_t version,
-    RuleMask enabled, std::string_view masks, bool allowPresetPreview=false)
+    RuleMask enabled, std::string_view masks, bool allowPresetPreview=false,
+    std::string_view rateOptions={})
 {
     auto const allowed=LegacyRulesMask | (allowPresetPreview?Bit(SETTING_COST_OF_LIVING):0u);
     if(!version || (enabled & ~allowed) || masks.empty() || masks.size()>1024)
@@ -50,26 +88,32 @@ inline std::optional<Builder::Catalogue> PrivateCatalogue(std::uint32_t version,
     }
     c.published=c.approved; // private decoder input, never public publication
     if(c.published & Bit(SETTING_COST_OF_LIVING))
-        for(std::size_t i=0;i<c.permittedPrices.size();++i)
-            c.permittedPrices[i]=Builder::RateBit(CostOfLiving::ApprovedPreset.quarters[i]);
+    {
+        auto rates=PrivateRateOptions(rateOptions);
+        if(!rates) return std::nullopt;
+        c.permittedPrices=*rates;
+    }
+    else if(!rateOptions.empty()) return std::nullopt;
     return Builder::ValidCatalogue(c) ? std::optional<Builder::Catalogue>(c) : std::nullopt;
 }
 
-// Compose a pricing REVIEW snapshot from the approved preset and the
-// already validated nonpricing server snapshot. Never feed this into the
-// isolated legacy enrollment function or native payment hooks.
-inline std::optional<RunSnapshot> WithPrivatePreset(RuleMask selected,
-    std::optional<RunSnapshot> const& legacy)
+// Compose a pricing REVIEW snapshot from exact allowlisted code choices
+// and the already validated nonpricing server snapshot. Classification
+// stays server-owned. Never use this for enrollment or native payments.
+inline std::optional<RunSnapshot> WithPrivatePricing(Builder::Selection const& choice,
+    Builder::Catalogue const& catalogue, std::optional<RunSnapshot> const& legacy)
 {
     auto const economy=Bit(SETTING_COST_OF_LIVING);
-    auto const remaining=selected & ~economy;
-    if(!(selected & economy) || !Builder::ValidBuilderSelection(selected) ||
+    auto const remaining=choice.selected & ~economy;
+    if(!(choice.selected & economy) || !choice.pricing ||
+        Builder::Inspect(choice,catalogue)!=Builder::Status::Candidate ||
         bool(remaining)!=legacy.has_value() ||
         (legacy && legacy->Selected()!=remaining)) return std::nullopt;
     std::vector<RuleSnapshot> entries;
     if(legacy) entries=legacy->Entries();
     RuleParameters p;
-    p.costOfLiving=CostOfLiving::ApprovedPreset;
+    p.costOfLiving=CostOfLiving::Profile{};
+    p.costOfLiving->quarters=*choice.pricing;
     entries.push_back({SETTING_COST_OF_LIVING,FindRule(SETTING_COST_OF_LIVING)->handlerVersion,std::move(p)});
     auto result=RunSnapshot::Create(std::move(entries));
     if(result && CandidateAchievementCatalogue::HasGenericRewardCollision(*result)) return std::nullopt;
@@ -107,13 +151,15 @@ inline std::optional<std::vector<std::string>> PrivatePreview(Builder::Selection
         if(p.costOfLiving)
         {
             auto const& profile=*p.costOfLiving;
-            // Only the explicitly reviewed automatic-classification preset.
-            // Refuse unknown override sets instead of omitting them.
-            if(profile.quarters!=CostOfLiving::ApprovedPreset.quarters ||
-                profile.classificationRevision || !profile.overrides.empty()) return std::nullopt;
+            // Rendering is not rate authorization; the caller must use
+            // the reviewed catalogue and exact resolved snapshot.
+            if(!profile.Valid() || profile.classificationRevision ||
+                !profile.overrides.empty()) return std::nullopt;
             constexpr std::array<std::string_view,CostOfLiving::CategoryCount> categories{
                 "Riding","Mounts","Class training","Profession training","Vendor purchases","Flights","Repairs"};
-            if(!add("Cost of Living - approved preset, review only; no pricing active.")) return std::nullopt;
+            if(!add(profile.quarters==CostOfLiving::ApprovedPreset.quarters
+                ? "Cost of Living - approved preset, review only; no pricing active."
+                : "Cost of Living - custom settings, review only; no pricing active.")) return std::nullopt;
             for(std::size_t i=0;i<categories.size();++i)
                 if(!add("  "+std::string(categories[i])+": "+QuarterMultiplier(profile.quarters[i])))
                     return std::nullopt;

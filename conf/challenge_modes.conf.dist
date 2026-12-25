@@ -142,6 +142,12 @@ ChallengeModes.DevelopmentShrineVersion = 0
 ChallengeModes.DevelopmentShrineMasks = ""
 
 # Private preview only: permit the approved Cost of Living preset (mask 512)
-# alone or in explicitly listed compatible combinations. No custom rates,
-# no enrollment, no native pricing activation. Never enable on production.
+# alone or in explicitly listed compatible combinations. Empty rate options
+# allow only the preset. No enrollment or native pricing activation.
+# Never enable on production.
 ChallengeModes.DevelopmentShrinePresetPreview = 0
+# Private fixture only: seven slash-separated lists in riding/mount/class/
+# profession/vendor/flight/repair order, each sorted unique integer quarter
+# values 4..20 and retaining its preset value. Empty = preset only.
+# Example syntax (not approved public settings): 10,11/10/12/8/6/8/8
+ChallengeModes.DevelopmentShrineRateOptions = ""
