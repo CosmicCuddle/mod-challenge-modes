@@ -7,6 +7,8 @@ on:
       - 'tests/challenge_hardcore_achievement_title_dbc_loader_test.cpp'
       - 'development/stage-04/generate_hardcore_achievement_title_loader_fixture.py'
       - 'development/stage-04/hardcore_achievement_title_draft.py'
+      - 'development/stage-04/expanded_achievement_title_draft.py'
+      - 'development/stage-04/non-hardcore-achievement-icon-candidates.json'
       - 'development/stage-04/hardcore-achievement-catalogue-proposal.json'
       - '.github/workflows/naxxramas-stage-04-achievement-dbc.yml'
   workflow_dispatch:

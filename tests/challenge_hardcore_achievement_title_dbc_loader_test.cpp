@@ -27,7 +27,7 @@ namespace Acore
 
 // Exact proposed catalogue identities, not allocated or approved for live use.
 struct ExpectedAchievement { uint32 id,map,icon; std::string_view name; };
-static constexpr std::array<ExpectedAchievement,28> Expected{{
+static constexpr std::array<ExpectedAchievement,52> Expected{{
     {6300,4294967295u,3273,"Unbroken: Azeroth"},
     {6301,4294967295u,3274,"Unbroken: Outland"},
     {6302,4294967295u,3275,"Unbroken: Northrend"},
@@ -55,7 +55,31 @@ static constexpr std::array<ExpectedAchievement,28> Expected{{
     {6331,649u,3744,"Hardcore: Trial of the Crusader"},
     {6332,624u,2351,"Hardcore: Vault of Archavon"},
     {6333,631u,4179,"Hardcore: Icecrown Citadel"},
-    {6334,724u,164,"Hardcore: The Ruby Sanctum"}
+    {6334,724u,164,"Hardcore: The Ruby Sanctum"},
+    {6340,4294967295u,121,"Against the Odds: Azeroth"},
+    {6341,4294967295u,121,"Against the Odds: Outland"},
+    {6342,4294967295u,121,"Against the Odds: Northrend"},
+    {6343,4294967295u,335,"Self-Made: Azeroth"},
+    {6344,4294967295u,335,"Self-Made: Outland"},
+    {6345,4294967295u,335,"Self-Made: Northrend"},
+    {6346,4294967295u,2100,"Humble Gear: Azeroth"},
+    {6347,4294967295u,2100,"Humble Gear: Outland"},
+    {6348,4294967295u,2100,"Humble Gear: Northrend"},
+    {6349,4294967295u,1784,"The Long Road: Azeroth"},
+    {6350,4294967295u,1784,"The Long Road: Outland"},
+    {6351,4294967295u,1784,"The Long Road: Northrend"},
+    {6352,4294967295u,2680,"The Endless Road: Azeroth"},
+    {6353,4294967295u,2680,"The Endless Road: Outland"},
+    {6354,4294967295u,2680,"The Endless Road: Northrend"},
+    {6355,4294967295u,3421,"Questbound: Azeroth"},
+    {6356,4294967295u,3421,"Questbound: Outland"},
+    {6357,4294967295u,3421,"Questbound: Northrend"},
+    {6358,4294967295u,1463,"Iron Resolve: Azeroth"},
+    {6359,4294967295u,1463,"Iron Resolve: Outland"},
+    {6360,4294967295u,1463,"Iron Resolve: Northrend"},
+    {6361,4294967295u,2801,"The Price of Progress: Azeroth"},
+    {6362,4294967295u,2801,"The Price of Progress: Outland"},
+    {6363,4294967295u,2801,"The Price of Progress: Northrend"}
 }};
 static constexpr std::array<std::string_view,3> TitleNames{
     "%s the Unbroken","%s the Indomitable","%s the Immortal Soul"};
@@ -111,8 +135,8 @@ static bool inspectAchievements(char const* path)
 {
     DBCFileLoader loader;
     if (!loader.Load(path,Achievementfmt) || loader.GetCols()!=62 ||
-        loader.GetRowSize()!=248 || loader.GetNumRows()!=29) return false;
-    std::array<uint32,28> matches{};
+        loader.GetRowSize()!=248 || loader.GetNumRows()!=53) return false;
+    std::array<uint32,52> matches{};
     uint32 originals=0;
     for (uint32 i=0;i<loader.GetNumRows();++i)
     {
@@ -168,5 +192,5 @@ int main(int argc,char** argv)
 {
     if (argc!=3) return 2;
     if (!inspectAchievements(argv[1]) || !inspectTitles(argv[2])) return 1;
-    std::cout<<"PASS native draft loader: 28 achievements, 3 titles, exact names and bits, independent restored identities, no automatic reward links\n";
+    std::cout<<"PASS native draft loader: 52 achievements, 3 titles, exact names and bits, independent restored identities, no automatic reward links\n";
 }

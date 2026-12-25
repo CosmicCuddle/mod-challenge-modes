@@ -5,7 +5,7 @@ No owner file access, allocation, installation or database writes.
 import struct
 import sys
 from pathlib import Path
-from hardcore_achievement_title_draft import draft_records, load_proposal
+from expanded_achievement_title_draft import load_expanded_records
 from generate_tarnished_loader_fixture import dbc
 
 def encode(rows, fields):
@@ -22,7 +22,7 @@ def encode(rows, fields):
 
 def generate(folder):
     folder.mkdir(exist_ok=False)
-    rows=draft_records(load_proposal(),161)
+    rows=load_expanded_records(161)
     for name,fields in (("Achievement.dbc",62),("CharTitles.dbc",37)):
         existing=[0]*fields
         existing[0]=17
