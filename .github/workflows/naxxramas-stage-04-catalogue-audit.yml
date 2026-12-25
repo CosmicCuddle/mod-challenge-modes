@@ -10,6 +10,8 @@ on:
       - 'development/stage-04/audit_reward_assets.py'
       - 'development/stage-04/test_audit_reward_assets.py'
       - 'development/stage-04/stage_spell_dbc.py'
+      - 'development/stage-04/assemble_challenge_dbc_review.py'
+      - 'development/stage-04/test_assemble_challenge_dbc_review.py'
       - 'development/stage-04/test_stage_spell_dbc.py'
       - 'development/stage-04/audit_tarnished_dependencies.py'
       - 'development/stage-04/test_audit_tarnished_dependencies.py'
@@ -37,4 +39,4 @@ jobs:
           persist-credentials: false
       - name: Verify offline parser and source reconciliation
         working-directory: development/stage-04
-        run: python3 -m unittest -v test_audit_raid_catalogue.py test_audit_reward_assets.py test_stage_spell_dbc.py test_audit_tarnished_dependencies.py test_unbroken_soul_display_proposal.py test_hardcore_achievement_title_draft.py test_stage_achievement_title_dbc.py test_expanded_achievement_title_draft.py
+        run: python3 -m unittest -v test_audit_raid_catalogue.py test_audit_reward_assets.py test_stage_spell_dbc.py test_audit_tarnished_dependencies.py test_unbroken_soul_display_proposal.py test_hardcore_achievement_title_draft.py test_stage_achievement_title_dbc.py test_expanded_achievement_title_draft.py test_assemble_challenge_dbc_review.py
