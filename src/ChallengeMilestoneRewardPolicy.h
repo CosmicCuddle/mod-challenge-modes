@@ -27,6 +27,14 @@ inline constexpr std::array<LevelAsset, 3> LevelAssets{{
     {70, 6301, 179, 144},
     {80, 6302, 180, 145}
 }};
+// Dedicated future titles cannot enter generic isolated claim replay;
+// they have separate Hardcore lifecycle and exclusive ownership rules.
+constexpr bool IsDedicatedCandidateTitle(std::uint32_t id)
+{
+    for (auto const& asset:LevelAssets)
+        if (asset.titleId==id) return true;
+    return false;
+}
 constexpr LevelAsset const* FindLevelAsset(std::uint32_t level)
 {
     for (auto const& asset : LevelAssets)

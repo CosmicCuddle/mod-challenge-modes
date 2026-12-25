@@ -84,6 +84,17 @@ constexpr bool UniqueRaidCandidates()
     return true;
 }
 static_assert(UniqueRaidCandidates());
+
+// Protect the provisional dedicated catalogue from the generic isolated
+// level-reward path. This is not final ID allocation or global award policy.
+constexpr bool IsDedicatedCandidateId(std::uint32_t id)
+{
+    for (auto const& c:Candidates)
+        if (id>=c.first && id-c.first<=2) return true;
+    for (auto const& raid:RaidCandidates)
+        if (id==raid.id) return true;
+    return false;
+}
 static_assert(RaidScreeningId("onyxia-vanilla",0,249)==6315);
 static_assert(RaidScreeningId("onyxia-wotlk",2,249)==6326);
 static_assert(!RaidScreeningId("onyxia-vanilla",2,249));

@@ -8,6 +8,20 @@ using namespace NaxxChallenge;
 using namespace NaxxChallenge::AchievementDifficulty;
 int main()
 {
+    // Exact 52 provisional achievements only, not intervening or adjacent IDs.
+    unsigned dedicated=0;
+    for (std::uint32_t id=6299;id<=6364;++id)
+    {
+        bool const expected=(id>=6300 && id<=6302) ||
+            (id>=6310 && id<=6334) || (id>=6340 && id<=6363);
+        assert(CandidateAchievementCatalogue::IsDedicatedCandidateId(id)==expected);
+        dedicated+=expected;
+    }
+    assert(dedicated==52);
+    assert(!CandidateAchievementCatalogue::IsDedicatedCandidateId(0));
+    assert(!CandidateAchievementCatalogue::IsDedicatedCandidateId(std::numeric_limits<std::uint32_t>::max()));
+    for (std::uint32_t id=177;id<=181;++id)
+        assert(MilestoneRewards::IsDedicatedCandidateTitle(id)==(id>=178 && id<=180));
     for (auto slot : {SETTING_SLOW_XP_GAIN,SETTING_VERY_SLOW_XP_GAIN})
     {
         RuleSnapshot r{slot,1,{}};

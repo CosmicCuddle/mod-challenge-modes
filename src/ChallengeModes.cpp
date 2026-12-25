@@ -8,6 +8,7 @@
 #include "ChallengeXPPolicy.h"
 #include "ChallengeLevelLifecycleObservation.h"
 #include "ChallengeMilestoneRewardPolicy.h"
+#include "ChallengeCandidateAchievementCatalogue.h"
 #include "ReputationMgr.h"
 #include "ChallengeUnbrokenSoulPolicy.h" // Isolated calculations only; no native effect registration.
 #include "Map.h"
@@ -158,6 +159,7 @@ ChallengeSnapshotCache const* GetSnapshotCache(Player const* player)
 bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
 {
     return achievement &&
+        !NaxxChallenge::CandidateAchievementCatalogue::IsDedicatedCandidateId(achievement->ID) &&
         !(achievement->flags & (ACHIEVEMENT_FLAG_COUNTER | ACHIEVEMENT_FLAG_REALM_FIRST_REACH |
             ACHIEVEMENT_FLAG_REALM_FIRST_KILL)) &&
         !sAchievementMgr->GetAchievementReward(achievement);
@@ -200,6 +202,23 @@ bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
     return PassesLoadedTitleCollisionScreen(evidence);
 }
 
+// A dedicated milestone needs authenticated event evidence, not merely
+// a stored level. Hold an isolated snapshot that tries to mix these paths;
+// do not rewrite its frozen configuration or historical claims.
+bool HasGenericRewardCollision(NaxxChallenge::RunSnapshot const& snapshot)
+{
+    for (auto const& entry : snapshot.Entries())
+    {
+        for (auto const& [level, id] : entry.parameters.achievements)
+            if (NaxxChallenge::CandidateAchievementCatalogue::IsDedicatedCandidateId(id))
+                return true;
+        for (auto const& [level, id] : entry.parameters.titles)
+            if (NaxxChallenge::MilestoneRewards::IsDedicatedCandidateTitle(id))
+                return true;
+    }
+    return false;
+}
+
 // Only the rules whose runtime paths are implemented for the isolated test.
 // This is not a player-facing eligibility rule or a published catalogue.
 bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
@@ -209,6 +228,11 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
         Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN) | Bit(SETTING_QUEST_XP_ONLY) | Bit(SETTING_IRON_MAN);
     if (run.snapshot.Selected() & ~supported)
         return false;
+    if (HasGenericRewardCollision(run.snapshot))
+    {
+        LOG_ERROR("mod-challenge-modes", "Isolated challenge snapshot uses a provisional dedicated reward ID in generic milestone configuration; hold for review");
+        return false;
+    }
     bool const ironMan = (run.snapshot.Selected() & Bit(SETTING_IRON_MAN)) != 0;
     // Isolated fixture only: hold overlapping death/equipment selections until approved.
     if (ironMan && (run.snapshot.Selected() & (Bit(SETTING_HARDCORE) | Bit(SETTING_SEMI_HARDCORE) | Bit(SETTING_ITEM_QUALITY_LEVEL))))
@@ -266,6 +290,8 @@ bool ReconcileDevelopmentEntitlements(Player* player, NaxxChallenge::StoredRun c
 {
     using namespace NaxxChallenge;
     auto const guid = player->GetGUID().GetCounter();
+    if (HasGenericRewardCollision(run.snapshot))
+        return false;
     bool hasEntitlements = false;
     for (auto const& entry : run.snapshot.Entries())
         hasEntitlements |= !entry.parameters.titles.empty() || !entry.parameters.talents.empty() ||
@@ -314,6 +340,8 @@ bool ReconcileDevelopmentEntitlements(Player* player, NaxxChallenge::StoredRun c
 bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
+    if (HasGenericRewardCollision(run.snapshot))
+        return false;
     bool hasTitles = false;
     for (auto const& entry : run.snapshot.Entries())
         hasTitles |= !entry.parameters.titles.empty();
@@ -357,6 +385,8 @@ bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const&
 bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
+    if (HasGenericRewardCollision(run.snapshot))
+        return false;
     bool hasAchievements = false;
     for (auto const& entry : run.snapshot.Entries())
         hasAchievements |= !entry.parameters.achievements.empty();
