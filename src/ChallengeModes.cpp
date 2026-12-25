@@ -2643,7 +2643,7 @@ class ChallengeEarnedXPObservationScript final : public PlayerScript
 public:
     ChallengeEarnedXPObservationScript() : PlayerScript("ChallengeEarnedXPObservationScript",
         {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP, PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
-            PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION}) {}
+            PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION, PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT}) {}
 
     void OnPlayerObservedPrimaryReputation(Player const* player, ReputationRewardContext const& context,
         uint32 faction, bool incremental, float amount) override
@@ -2708,6 +2708,32 @@ public:
                 uint32(source),inventory,percent,(*quotes)[0],(*quotes)[1],(*quotes)[2]);
         else
             LOG_INFO("mod-challenge-modes", "Isolated boon durability shadow: invalid native fraction (not applied)");
+    }
+
+    // Paired, process-local, staff-only trace. No cache mutation, SQL or grant.
+    // A missing phase or lifecycle change must not be inferred as entitlement.
+    void OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
+        uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase) override
+    {
+        if (!player || !attempt || phase > 3 || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentXPAttemptDiagnostic", false) ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld() || player->GetLevel() != observedLevel ||
+            !NaxxChallenge::MilestoneRewards::IsExpansionLevel(requestedLevel))
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run)
+            return;
+        for (auto const& [slot, state] : cache->loaded.run->lifecycle)
+            LOG_INFO("mod-challenge-modes", "Isolated XP attempt diagnostic: attempt={} phase={} source={} old={} requested={} observed={} cap={} rule={} lifecycle={} alive={} (not entitlement)",
+                attempt, uint32(phase), uint32(source), uint32(oldLevel), requestedLevel, uint32(observedLevel),
+                effectiveCap, static_cast<uint32>(slot), static_cast<uint32>(state.status), player->IsAlive());
     }
 
     void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,

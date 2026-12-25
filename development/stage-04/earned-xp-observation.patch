@@ -15,7 +15,12 @@ diff --git a/src/server/game/Entities/Player/Player.h b/src/server/game/Entities
 diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
 --- a/src/server/game/Entities/Player/Player.cpp
 +++ b/src/server/game/Entities/Player/Player.cpp
-@@ -2412,8 +2412,13 @@
+@@ -101,3 +101,4 @@
++#include <atomic>
+ #include <cmath>
+ #include <limits>
+ #include <queue>
+@@ -2412,8 +2413,13 @@
      SendDirectMessage(&data);
  }
  
@@ -31,7 +36,7 @@ diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entiti
      if (xp < 1)
          return;
  
-@@ -2476,8 +2481,11 @@
+@@ -2476,8 +2482,25 @@
  
      while (nextLvlXP && newXP >= nextLvlXP && level < maxLevel)
      {
@@ -41,11 +46,25 @@ diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entiti
 +        uint32 const requestedLevel = uint32(level) + 1;
 +        uint32 const requiredXP = nextLvlXP;
 +        uint64 const availableXP = newXP;
++#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
++        // Process-local diagnostic correlation only, never an entitlement ID.
++        static std::atomic<uint64> nextLevelAttempt{0};
++        uint64 const diagnosticAttempt = (requestedLevel == 60 || requestedLevel == 70 || requestedLevel == 80)
++            ? nextLevelAttempt.fetch_add(1, std::memory_order_relaxed) + 1 : 0;
++        if (diagnosticAttempt)
++            sScriptMgr->OnPlayerObservedXPLevelAttempt(this, diagnosticAttempt, source, previousLevel,
++                requestedLevel, GetLevel(), maxLevel, 0); // Before existing level veto and callbacks.
++#endif
 +        GiveLevel(level + 1);
          if (GetLevel() <= previousLevel)
          {
++#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
++            if (diagnosticAttempt)
++                sScriptMgr->OnPlayerObservedXPLevelAttempt(this, diagnosticAttempt, source, previousLevel,
++                    requestedLevel, GetLevel(), maxLevel, 2); // No increase; no XP spent for the step.
++#endif
              // A level-up veto must not spin or consume repeated level costs.
-@@ -2484,9 +2492,13 @@
+@@ -2484,9 +2507,19 @@
              newXP = std::min<uint64>(newXP, nextLvlXP - 1);
              break;
          }
@@ -56,13 +75,19 @@ diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entiti
 +        level = GetLevel();
 +        // Accepted exact step only; generic GiveLevel, vetoes and unexpected
 +        // multi-level changes do not emit a successful XP step observation.
-+        if (uint32(previousLevel) + 1 == requestedLevel && level == requestedLevel && level <= maxLevel)
++        bool const exactStep = uint32(previousLevel) + 1 == requestedLevel && level == requestedLevel && level <= maxLevel;
++#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
++        if (diagnosticAttempt)
++            sScriptMgr->OnPlayerObservedXPLevelAttempt(this, diagnosticAttempt, source, previousLevel,
++                requestedLevel, level, maxLevel, exactStep ? 1 : 3); // Exact step or unexpected increase.
++#endif
++        if (exactStep)
 +            sScriptMgr->OnPlayerObservedXPLevelStep(this, source, previousLevel, level, maxLevel, requiredXP, availableXP);
 +        nextLvlXP = GetUInt32Value(PLAYER_NEXT_LEVEL_XP);
      }
  
      if (maxLevel < realmCap && GetLevel() >= maxLevel)
-@@ -6210,8 +6222,8 @@
+@@ -6210,8 +6243,8 @@
                  }
  
                  sScriptMgr->OnPlayerGiveXP(this, XP, nullptr, PlayerXPSource::XPSOURCE_EXPLORE);
@@ -73,7 +98,7 @@ diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entiti
              }
              LOG_DEBUG("entities.player", "Player {} discovered a new area: {}", GetGUID().ToString(), areaId);
          }
-@@ -6630,8 +6642,8 @@
+@@ -6630,8 +6663,8 @@
              {
                  uint32 xp = static_cast<uint32>(honor * (3 + GetLevel() * 0.30f) * sWorld->getRate(RATE_XP_BATTLEGROUND_BONUS));
                  sScriptMgr->OnPlayerGiveXP(this, xp, nullptr, PlayerXPSource::XPSOURCE_BATTLEGROUND);
@@ -112,7 +137,7 @@ diff --git a/src/server/game/Entities/Player/KillRewarder.cpp b/src/server/game/
 diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
 --- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
 +++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
-@@ -260,8 +260,9 @@
+@@ -260,8 +260,10 @@
      PLAYERHOOK_CAN_USE_REPAIR_FUNDING,
      PLAYERHOOK_FINAL_REPAIR_PRICE,
      PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION,
@@ -120,11 +145,12 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server
 -    PLAYERHOOK_END
 +    PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
 +    PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
++    PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT,
 +    PLAYERHOOK_END
  };
  
  class PlayerScript : public ScriptObject
-@@ -308,7 +309,12 @@
+@@ -308,7 +310,15 @@
      virtual void OnPlayerCreatureKillCredit(Player* /*player*/, Creature* /*killed*/) { }
  
      // Called when a player's level changes (right after the level is applied)
@@ -135,13 +161,16 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server
 +    virtual void OnPlayerObservedXPLevelStep(Player const* /*player*/, uint8 /*source*/,
 +        uint8 /*oldLevel*/, uint8 /*newLevel*/, uint32 /*effectiveCap*/,
 +        uint32 /*requiredXP*/, uint64 /*availableXP*/) { }
++    // Diagnostic pair: phase 0 before, 1 exact step, 2 no increase, 3 unexpected.
++    virtual void OnPlayerObservedXPLevelAttempt(Player const* /*player*/, uint64 /*attempt*/, uint8 /*source*/,
++        uint8 /*oldLevel*/, uint32 /*requestedLevel*/, uint8 /*observedLevel*/, uint32 /*effectiveCap*/, uint8 /*phase*/) { }
  
      // Called when a player's free talent points change (right before the change is applied)
      virtual void OnPlayerFreeTalentPointsChanged(Player* /*player*/, uint32 /*points*/) { }
 diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
 --- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
 +++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
-@@ -102,10 +102,17 @@
+@@ -102,10 +102,24 @@
      CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_CREATURE_KILL_CREDIT, script->OnPlayerCreatureKillCredit(player, killed));
  }
  
@@ -160,13 +189,20 @@ diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/serv
 +    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
 +        script->OnPlayerObservedXPLevelStep(player, source, oldLevel, newLevel, effectiveCap, requiredXP, availableXP));
 +}
++
++void ScriptMgr::OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
++    uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase)
++{
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT,
++        script->OnPlayerObservedXPLevelAttempt(player, attempt, source, oldLevel, requestedLevel, observedLevel, effectiveCap, phase));
++}
  
  void ScriptMgr::OnPlayerFreeTalentPointsChanged(Player* player, uint32 points)
  {
 diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
 --- a/src/server/game/Scripting/ScriptMgr.h
 +++ b/src/server/game/Scripting/ScriptMgr.h
-@@ -315,7 +315,9 @@
+@@ -315,7 +315,11 @@
      void OnPlayerCreatureKilledByPet(Player* petOwner, Creature* killed);
      void OnPlayerKilledByCreature(Creature* killer, Player* killed);
      void OnPlayerCreatureKillCredit(Player* player, Creature* killed);
@@ -174,6 +210,8 @@ diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/S
 +    void OnPlayerLevelChanged(Player* player, uint8 oldLevel);
 +    void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
 +        uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP);
++    void OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
++        uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase);
      void OnPlayerFreeTalentPointsChanged(Player* player, uint32 newPoints);
      void OnPlayerTalentsReset(Player* player, bool noCost);
      bool OnPlayerCanLearnTalent(Player* player, TalentEntry const* talent, uint32 rank);

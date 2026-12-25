@@ -131,3 +131,12 @@ in the Python fixture: a binary raid digest was decoded as UTF-8. Commit
 to HEX(evidence_digest), preserving every byte of the comparison. No native
 SQL, storage data, or gameplay fix was needed for that failure. Re-run
 the exact corrected code before marking the integration test passed.
+
+
+## 25 December 2026 — paired milestone attempt observation
+
+Reuse existing earned-XP seam, not a competing collector. Previous observer runs after GiveLevel's ordinary callbacks, including Challenge Modes completion. The disposable core patch now emits an additional read-only diagnostic before GiveLevel and after the attempted step (phase 0 before; 1 exact accepted step after local XP deduction; 2 no increase; 3 unexpected increase). A process-local atomic sequence correlates phases across threads, is neither durable nor authenticated, and is not a claim key. Only level 60/70/80 attempts are traced under NAXX_CHALLENGE_LEVEL_OBSERVATION=1. The existing post-step hook, XP arithmetic and veto remain intact. No native repository edit.
+
+Existing staff-only observer registers the new hook and requires explicit ChallengeModes.DevelopmentXPAttemptDiagnostic=true (default false), development enrollment, ready schema, staff live socket and nonrandom account. It logs each snapshot rule's current lifecycle, phase, level, source and cap without character/account identity or persistent storage. A missing or unmatched phase, nested callback, logout or lifecycle change cannot authorize a reward. No automatic translation of this trace into trusted Transition inputs, and no new XP eligibility rules. Trace may help test equal-level completion before/after; no approved native collector or writer.
+
+Pinned workflow IP b7403970e618c8e1807e3b2dd54fcf8c6a88ed5a differs from previously inventoried 40b101f750152edbd8d21a5a7ff19a7454baeb3a. Its OnPlayerLimitXPLevel applies bot cap or normal 60/70 effective progression cap, skipping excluded accounts and disabled IP; hasPassedProgression also respects realm progressionLimit and paid effective progression. This is not independently authenticated permission; no hardcoded tier fallback, IP mutation or new bot restriction. Playerbots candidate 346243e842e1d32147af2050cfd624ea7c0bfdc6 remains workflow pin. Need current live provenance, source audit, native compile and actual disposable before/after traces, including veto, equal cap, nested and interrupted events, before granting. Previous isolated independent IP permission workflow 51674816107 passed. No changes to core, IP or PB repositories or live realm.
