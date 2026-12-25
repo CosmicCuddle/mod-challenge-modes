@@ -5,6 +5,12 @@ using namespace NaxxChallenge;
 using namespace NaxxChallenge::ShrineSelection;
 int main()
 {
+    static_assert(PrivateMenuId(0)==0 && PrivateMenuId(PrivateMenuSequenceMax+1)==0);
+    static_assert(IsPrivateSelection(PrivateMenuId(1),PrivateConfirmOption));
+    static_assert(IsPrivateSelection(PrivateMenuId(PrivateMenuSequenceMax),PrivateCancelOption));
+    static_assert(!IsPrivateSelection(0xD6000001u,PrivateConfirmOption));
+    static_assert(!IsPrivateSelection(PrivateMenuId(1),0));
+    static_assert(PrivateMenuId(1)!=PrivateMenuId(2));
     auto const hc=Bit(SETTING_HARDCORE),slow=Bit(SETTING_SLOW_XP_GAIN);
     auto c=PrivateCatalogue(42,255,std::to_string(hc)+","+std::to_string(hc|slow)); assert(c);
     assert(c->reviewedSelections[hc] && c->reviewedSelections[hc|slow] && !c->reviewedSelections[slow]);

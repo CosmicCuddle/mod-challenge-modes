@@ -33,6 +33,8 @@
 #include "ItemTemplate.h"
 #include <limits>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include "DBCStructure.h"
 
 // Playerbots is optional for the module, but the Naxxramas integration
@@ -875,6 +877,94 @@ std::optional<NaxxChallenge::Builder::Catalogue> CapturePrivateShrineCatalogue()
             return std::nullopt;
     return catalogue;
 }
+
+// One private review per Player lifetime. Session pointer and map are
+// checked independently of the value-only menu identity. No writer epoch.
+constexpr char PrivateShrineKey[]="naxx_challenge_private_shrine";
+struct PrivateShrineCache final : DataMap::Base
+{
+    NaxxChallenge::ShrineSelection::Session review;
+    std::uint64_t request=0;
+    NaxxChallenge::ShrineSelection::Context context{};
+    WorldSession const* session=nullptr;
+    uint32 map=0,instance=0;
+    std::chrono::steady_clock::time_point expires{};
+    void Clear() { review.Clear(); request=0; context={}; session=nullptr; }
+};
+void ClearPrivateShrine(Player* player)
+{
+    if(auto* cache=player?player->CustomData.Get<PrivateShrineCache>(PrivateShrineKey):nullptr)
+        cache->Clear();
+}
+uint32 NextPrivateShrineMenu()
+{
+    // Never recycle a private menu ID during this process, including relog.
+    static std::atomic<uint32> sequence{0};
+    auto old=sequence.load();
+    while(old<NaxxChallenge::ShrineSelection::PrivateMenuSequenceMax)
+        if(sequence.compare_exchange_weak(old,old+1))
+            return NaxxChallenge::ShrineSelection::PrivateMenuId(old+1);
+    return 0;
+}
+bool CanReviewPrivateShrine(Player* player,GameObject* go)
+{
+    return player && go && go->IsInWorld() && player->PlayerTalkClass &&
+        CanUseDevelopmentEnrollment(player) && !LegacyEnrollmentAvailable() &&
+        player->IsWithinDistInMap(go,INTERACTION_DISTANCE) &&
+        player->PlayerTalkClass->GetGossipMenu().GetSenderGUID()==go->GetGUID() &&
+        sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview",false);
+}
+
+class ChallengePrivateShrineConfirmationScript final : public PlayerScript
+{
+public:
+    ChallengePrivateShrineConfirmationScript() : PlayerScript("ChallengePrivateShrineConfirmationScript",
+        {PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION}) {}
+    bool OnPlayerCanContinueGossipSelection(Player* player,ObjectGuid const& sender,uint32 menuId,
+        uint32 option,bool extra) override
+    {
+        using namespace NaxxChallenge;
+        using namespace ShrineSelection;
+        auto* cache=player?player->CustomData.Get<PrivateShrineCache>(PrivateShrineKey):nullptr;
+        // Reserved stale options never fall through on a character that
+        // has used this private fixture. Unrelated menu namespaces untouched.
+        if(!cache || !IsPrivateSelection(menuId,option)) return true;
+        if(!cache->request || cache->context.menu!=menuId) return false;
+        auto const context=cache->context;
+        auto const request=cache->request;
+        auto* talk=player->PlayerTalkClass;
+        bool const currentMenu=talk && talk->GetGossipMenu().GetMenuId()==menuId &&
+            talk->GetGossipMenu().GetSenderGUID()==sender;
+        auto const* item=currentMenu?talk->GetGossipMenu().GetItem(option):nullptr;
+        auto* go=player->IsInWorld() && sender.IsGameObject()?player->GetMap()->GetGameObject(sender):nullptr;
+        bool const valid=option==PrivateConfirmOption && !extra && item && !item->IsCoded && !item->BoxMoney &&
+            cache->session==player->GetSession() && cache->map==player->GetMapId() &&
+            cache->instance==player->GetInstanceId() && sender.GetRawValue()==context.npc &&
+            player->GetGUID().GetCounter()==context.guid && player->GetSession() &&
+            player->GetSession()->GetAccountId()==context.account &&
+            std::chrono::steady_clock::now()<cache->expires && CanReviewPrivateShrine(player,go);
+        std::optional<RunSnapshot> confirmed;
+        if(valid && EmptyLegacySelection(player) && CanReviewPrivateShrine(player,go))
+        {
+            auto const* preview=cache->review.Preview(request,context);
+            auto catalogue=CapturePrivateShrineCatalogue();
+            if(preview && catalogue)
+                if(auto snapshot=CaptureDevelopmentSelection(preview->snapshot.Selected()))
+                    confirmed=cache->review.Confirm(request,context,*catalogue,*snapshot);
+        }
+        cache->Clear();
+        if(currentMenu)
+        {
+            talk->SendCloseGossip();
+            talk->ClearMenus();
+        }
+        if(confirmed)
+            ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview confirmed. No challenge was activated or saved.");
+        else if(currentMenu)
+            ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview closed. No challenge was activated.");
+        return false;
+    }
+};
 
 void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask selected)
 {
@@ -2406,6 +2496,7 @@ public:
 
     bool OnGossipHello(Player* player, GameObject* go) override
     {
+        ClearPrivateShrine(player);
         if (!LegacyEnrollmentAvailable())
         {
             if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
@@ -2452,6 +2543,7 @@ public:
     {
         if (!player)
             return false;
+        ClearPrivateShrine(player);
         if (!LegacyEnrollmentAvailable())
         {
             auto* draft = player->CustomData.Get<SnapshotDraft>(SnapshotDraftKey);
@@ -2502,39 +2594,55 @@ public:
             return false;
         if (!player) return true;
         using namespace NaxxChallenge;
-        auto const validContext=[&]()
-        {
-            return go && go->IsInWorld() && CanUseDevelopmentEnrollment(player) &&
-                !LegacyEnrollmentAvailable() && player->IsWithinDistInMap(go, INTERACTION_DISTANCE) &&
-                player->PlayerTalkClass->GetGossipMenu().GetSenderGUID()==go->GetGUID();
-        };
-        if (!validContext() || !EmptyLegacySelection(player) || !validContext())
+        using namespace ShrineSelection;
+        ClearPrivateShrine(player);
+        if (!CanReviewPrivateShrine(player,go) || !EmptyLegacySelection(player) || !CanReviewPrivateShrine(player,go))
         {
             CloseGossipMenuFor(player);
             return true;
         }
-        // Core supplies a terminated packet string. Bound the scan and do
-        // not store or log untrusted input. Actual client paste limit TBD.
         std::size_t length=0;
         if (code)
             while (length<=Builder::Code::MaxLength && code[length]) ++length;
         auto catalogue=CapturePrivateShrineCatalogue();
-        std::optional<std::vector<std::string>> preview;
         if (code && length && length<=Builder::Code::MaxLength && catalogue)
         {
             auto decoded=Builder::Code::Decode(std::string_view(code,length),*catalogue);
             if (decoded.selection)
                 if (auto snapshot=CaptureDevelopmentSelection(decoded.selection->selected))
-                    preview=ShrineSelection::PrivatePreview(*decoded.selection,*snapshot);
+                    if (auto lines=PrivatePreview(*decoded.selection,*snapshot))
+                    {
+                        auto const menuId=NextPrivateShrineMenu();
+                        auto* cache=player->CustomData.GetDefault<PrivateShrineCache>(PrivateShrineKey);
+                        // The process-unique menu value is a private context
+                        // discriminator, NOT a durable attachment/writer epoch.
+                        Context context{player->GetGUID().GetCounter(),player->GetSession()->GetAccountId(),
+                            menuId,go->GetGUID().GetRawValue(),menuId};
+                        auto staged=cache->review.Stage(std::string_view(code,length),context,*catalogue,*snapshot);
+                        if(staged.status==Status::Preview)
+                        {
+                            cache->request=staged.request;
+                            cache->context=context;
+                            cache->session=player->GetSession();
+                            cache->map=player->GetMapId();cache->instance=player->GetInstanceId();
+                            cache->expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+                            for(auto const& line:*lines)
+                                ChatHandler(player->GetSession()).SendSysMessage(line);
+                            auto* talk=player->PlayerTalkClass;
+                            talk->ClearMenus();
+                            auto& menu=talk->GetGossipMenu();
+                            menu.SetMenuId(menuId);
+                            menu.AddMenuItem(static_cast<int32>(PrivateConfirmOption),GOSSIP_ICON_CHAT,
+                                "Confirm review only - no challenge activated",0,0,"",0,false);
+                            menu.AddMenuItem(static_cast<int32>(PrivateCancelOption),GOSSIP_ICON_CHAT,
+                                "Cancel review",0,0,"",0,false);
+                            talk->SendGossipMenu(12669,go->GetGUID());
+                            return true;
+                        }
+                    }
         }
-        // No pending native confirmation, no selected-mask mutation, no
-        // call to the old isolated enrollment function, no write.
         CloseGossipMenuFor(player);
-        if (!preview)
-            ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview refused. Check the code and current test catalogue.");
-        else
-            for (auto const& line:*preview)
-                ChatHandler(player->GetSession()).SendSysMessage(line);
+        ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview refused. Check the code and current test catalogue.");
         return true;
     }
 
@@ -2911,6 +3019,7 @@ void AddSC_mod_challenge_modes()
 #if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
     new ChallengeRecoveryPreviewScript();
 #endif
+    new ChallengePrivateShrineConfirmationScript();
     new gobject_challenge_modes();
     new ChallengeMode_Hardcore();
     new ChallengeMode_SemiHardcore();

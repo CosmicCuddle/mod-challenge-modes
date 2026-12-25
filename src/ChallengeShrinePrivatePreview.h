@@ -4,6 +4,25 @@
 
 namespace NaxxChallenge::ShrineSelection
 {
+// Isolated menu namespace distinct from recovery D6. Must be collision
+// checked against installed custom menus before real release.
+inline constexpr std::uint32_t PrivateMenuPrefix=0xD7000000u;
+inline constexpr std::uint32_t PrivateMenuSequenceMax=0x00FFFFFFu;
+inline constexpr std::uint32_t PrivateConfirmOption=0x53480000u;
+inline constexpr std::uint32_t PrivateCancelOption=0x53480001u;
+constexpr std::uint32_t PrivateMenuId(std::uint32_t sequence)
+{
+    return sequence && sequence<=PrivateMenuSequenceMax ? PrivateMenuPrefix|sequence : 0;
+}
+constexpr bool IsPrivateMenu(std::uint32_t menu)
+{
+    return (menu&0xFF000000u)==PrivateMenuPrefix && (menu&PrivateMenuSequenceMax);
+}
+constexpr bool IsPrivateSelection(std::uint32_t menu,std::uint32_t option)
+{
+    return IsPrivateMenu(menu) && (option==PrivateConfirmOption || option==PrivateCancelOption);
+}
+
 // Explicit PRIVATE staff fixture only. No pricing, real release manifest,
 // implied approval of public choices, or eligibility from this allowlist.
 // The native caller independently checks every listed combination against
