@@ -859,6 +859,19 @@ std::optional<NaxxChallenge::RunSnapshot> CaptureDevelopmentSelection(NaxxChalle
 }
 
 // Stage 6 read-only staff fixture, never a publication or enrollment source.
+// Separate from CaptureDevelopmentSelection: pricing is intentionally
+// unavailable to the existing enrollment path.
+std::optional<NaxxChallenge::RunSnapshot> CapturePrivateShrineSelection(NaxxChallenge::RuleMask selected)
+{
+    using namespace NaxxChallenge;
+    auto const economy=Bit(SETTING_COST_OF_LIVING);
+    if(!(selected & economy)) return CaptureDevelopmentSelection(selected);
+    if(!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePresetPreview",false) ||
+        !Builder::ValidBuilderSelection(selected)) return std::nullopt;
+    auto const remaining=selected & ~economy;
+    return ShrineSelection::WithPrivatePreset(selected,
+        remaining?CaptureDevelopmentSelection(remaining):std::nullopt);
+}
 std::optional<NaxxChallenge::Builder::Catalogue> CapturePrivateShrineCatalogue()
 {
     using namespace NaxxChallenge;
@@ -868,12 +881,14 @@ std::optional<NaxxChallenge::Builder::Catalogue> CapturePrivateShrineCatalogue()
     for(auto const& rule:Rules)
         if(IsLegacyRule(rule.slot) && sChallengeModes->challengeEnabled(rule.slot))
             enabled|=Bit(rule.slot);
+    bool const preset=sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePresetPreview",false);
+    if(preset) enabled|=Bit(SETTING_COST_OF_LIVING);
     auto catalogue=ShrineSelection::PrivateCatalogue(
         sConfigMgr->GetOption<uint32>("ChallengeModes.DevelopmentShrineVersion",0),enabled,
-        sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineMasks",""));
+        sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineMasks",""),preset);
     if (!catalogue) return std::nullopt;
     for(std::size_t i=0;i<catalogue->reviewedSelections.size();++i)
-        if(catalogue->reviewedSelections[i] && !CaptureDevelopmentSelection(static_cast<RuleMask>(i)))
+        if(catalogue->reviewedSelections[i] && !CapturePrivateShrineSelection(static_cast<RuleMask>(i)))
             return std::nullopt;
     return catalogue;
 }
@@ -949,7 +964,7 @@ public:
             auto const* preview=cache->review.Preview(request,context);
             auto catalogue=CapturePrivateShrineCatalogue();
             if(preview && catalogue)
-                if(auto snapshot=CaptureDevelopmentSelection(preview->snapshot.Selected()))
+                if(auto snapshot=CapturePrivateShrineSelection(preview->snapshot.Selected()))
                     confirmed=cache->review.Confirm(request,context,*catalogue,*snapshot);
         }
         cache->Clear();
@@ -2609,7 +2624,7 @@ public:
         {
             auto decoded=Builder::Code::Decode(std::string_view(code,length),*catalogue);
             if (decoded.selection)
-                if (auto snapshot=CaptureDevelopmentSelection(decoded.selection->selected))
+                if (auto snapshot=CapturePrivateShrineSelection(decoded.selection->selected))
                     if (auto lines=PrivatePreview(*decoded.selection,*snapshot))
                     {
                         auto const menuId=NextPrivateShrineMenu();

@@ -40,5 +40,40 @@ int main()
     for(unsigned i=2;i<90;++i) a.parameters.items[static_cast<std::uint8_t>(i)]=123;
     auto longPreview=RunSnapshot::Create({a,b});assert(longPreview);
     assert(!PrivatePreview(*decoded.selection,*longPreview));
-    std::cout<<"PASS private explicit catalogue, bounded complete preview, stale/conflict/overflow refusal; no activation\n";
+    auto const economy=Bit(SETTING_COST_OF_LIVING);
+    auto rates=CostOfLiving::ApprovedPreset.quarters;
+    auto masks=std::to_string(economy)+","+std::to_string(economy|hc);
+    assert(!PrivateCatalogue(42,255|economy,masks));
+    assert(!PrivateCatalogue(42,255,masks,true));
+    auto prices=PrivateCatalogue(42,255|economy,masks,true);assert(prices);
+    for(std::size_t i=0;i<rates.size();++i)
+        assert(prices->permittedPrices[i]==Builder::RateBit(rates[i]));
+    auto priceCode=Builder::Code::Encode({42,economy,rates},*prices);assert(priceCode);
+    auto priceChoice=Builder::Code::Decode(*priceCode,*prices);assert(priceChoice.selection);
+    auto priceSnapshot=WithPrivatePreset(economy,std::nullopt);assert(priceSnapshot);
+    auto priceLines=PrivatePreview(*priceChoice.selection,*priceSnapshot);assert(priceLines);
+    for(auto expected:{"  Riding: 2.5x","  Mounts: 2.5x","  Class training: 3x",
+        "  Profession training: 2x","  Vendor purchases: 1.5x","  Flights: 2x","  Repairs: 2x"})
+        assert(std::find(priceLines->begin(),priceLines->end(),expected)!=priceLines->end());
+    auto mixed=WithPrivatePreset(economy|hc,RunSnapshot::Create({RuleSnapshot{SETTING_HARDCORE,1,{}}}));assert(mixed);
+    auto mixedCode=Builder::Code::Encode({42,economy|hc,rates},*prices);assert(mixedCode);
+    auto mixedChoice=Builder::Code::Decode(*mixedCode,*prices);assert(mixedChoice.selection);
+    assert(PrivatePreview(*mixedChoice.selection,*mixed));
+    assert(!WithPrivatePreset(economy|hc,std::nullopt));
+    assert(!WithPrivatePreset(economy,*mixed));
+    assert(!WithPrivatePreset(hc,std::nullopt));
+    auto altered=rates;altered[6]=9;
+    assert(!Builder::Code::Encode({42,economy,altered},*prices));
+    RuleSnapshot otherPrice{SETTING_COST_OF_LIVING,1,{}};
+    otherPrice.parameters.costOfLiving=CostOfLiving::ApprovedPreset;
+    otherPrice.parameters.costOfLiving->quarters=altered;
+    auto other=RunSnapshot::Create({otherPrice});assert(other);
+    assert(!PrivatePreview(*priceChoice.selection,*other));
+    Session review;
+    Context context{1,2,3,4,5};
+    auto offered=review.Stage(*priceCode,context,*prices,*priceSnapshot);assert(offered.request);
+    assert(!review.Confirm(offered.request,context,*prices,*other));
+    offered=review.Stage(*priceCode,context,*prices,*priceSnapshot);assert(offered.request);
+    assert(review.Confirm(offered.request,context,*prices,*priceSnapshot));
+    std::cout<<"PASS private explicit catalogue, bounded complete preview including approved pricing preset, stale/conflict/overflow refusal; no activation\n";
 }

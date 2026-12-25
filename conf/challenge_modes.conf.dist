@@ -133,9 +133,15 @@ IronMan.AchievementReward = ""
 
 # Private staff-only Stage 6 preview, never a public catalogue or enrollment.
 # Requires existing isolated development snapshot mode and staff eligibility.
-# Explicit nonpricing legacy rule-mask allowlist (canonical comma-separated
-# unsigned masks), version > 0. Empty/default values refuse all codes.
+# Explicit rule-mask allowlist (canonical comma-separated unsigned masks),
+# version > 0. Empty/default values refuse all codes. Pricing remains disabled
+# unless the separate preset-preview switch below is enabled.
 # Do not enable on production. No public approval implied by these settings.
 ChallengeModes.DevelopmentShrinePreview = 0
 ChallengeModes.DevelopmentShrineVersion = 0
 ChallengeModes.DevelopmentShrineMasks = ""
+
+# Private preview only: permit the approved Cost of Living preset (mask 512)
+# alone or in explicitly listed compatible combinations. No custom rates,
+# no enrollment, no native pricing activation. Never enable on production.
+ChallengeModes.DevelopmentShrinePresetPreview = 0
