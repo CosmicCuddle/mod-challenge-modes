@@ -18,6 +18,39 @@ int main()
         dedicated+=expected;
     }
     assert(dedicated==52);
+    {
+        using namespace CandidateAchievementCatalogue;
+        auto rule=RuleSnapshot{SETTING_HARDCORE,FindRule(SETTING_HARDCORE)->handlerVersion,{}};
+        rule.parameters.achievements[60]=17;
+        rule.parameters.titles[60]=17;
+        rule.parameters.items[60]=6300;
+        rule.parameters.talents[60]=178;
+        auto snapshot=RunSnapshot::Create({rule}); assert(snapshot);
+        assert(!HasGenericRewardCollision(*snapshot));
+        for (std::uint32_t id=6299;id<=6364;++id)
+        {
+            rule.parameters.achievements[60]=id;
+            auto s=RunSnapshot::Create({rule}); assert(s);
+            assert(HasGenericRewardCollision(*s)==IsDedicatedCandidateId(id));
+            assert(ConfiguredDedicatedCollision("Hardcore.AchievementReward",id)==IsDedicatedCandidateId(id));
+            assert(!ConfiguredDedicatedCollision("Hardcore.ItemRewards",id));
+            assert(!ConfiguredDedicatedCollision("Hardcore.TalentRewards",id));
+        }
+        rule.parameters.achievements[60]=17;
+        for (std::uint32_t id=177;id<=181;++id)
+        {
+            rule.parameters.titles[60]=id;
+            auto s=RunSnapshot::Create({rule}); assert(s);
+            assert(HasGenericRewardCollision(*s)==MilestoneRewards::IsDedicatedCandidateTitle(id));
+            assert(ConfiguredDedicatedCollision("Hardcore.TitleRewards",id)==MilestoneRewards::IsDedicatedCandidateTitle(id));
+            assert(!ConfiguredDedicatedCollision("Hardcore.AchievementReward",id));
+        }
+        rule.parameters.titles[60]=17;
+        auto other=RuleSnapshot{SETTING_SLOW_XP_GAIN,FindRule(SETTING_SLOW_XP_GAIN)->handlerVersion,{}};
+        other.parameters.achievements[70]=6350;
+        auto mixed=RunSnapshot::Create({rule,other}); assert(mixed);
+        assert(HasGenericRewardCollision(*mixed));
+    }
     assert(!CandidateAchievementCatalogue::IsDedicatedCandidateId(0));
     assert(!CandidateAchievementCatalogue::IsDedicatedCandidateId(std::numeric_limits<std::uint32_t>::max()));
     for (std::uint32_t id=177;id<=181;++id)

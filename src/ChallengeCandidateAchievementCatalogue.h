@@ -95,6 +95,26 @@ constexpr bool IsDedicatedCandidateId(std::uint32_t id)
         if (id==raid.id) return true;
     return false;
 }
+// Read-only screening of effective legacy config, using the typed reward
+// namespace rather than treating unrelated item/talent numbers as collisions.
+constexpr bool ConfiguredDedicatedCollision(std::string_view key,std::uint32_t id)
+{
+    if (key.ends_with(".AchievementReward")) return IsDedicatedCandidateId(id);
+    if (key.ends_with(".TitleRewards")) return MilestoneRewards::IsDedicatedCandidateTitle(id);
+    return false;
+}
+
+inline bool HasGenericRewardCollision(RunSnapshot const& snapshot)
+{
+    for (auto const& entry:snapshot.Entries())
+    {
+        for (auto const& [level,id]:entry.parameters.achievements)
+            if (IsDedicatedCandidateId(id)) return true;
+        for (auto const& [level,id]:entry.parameters.titles)
+            if (MilestoneRewards::IsDedicatedCandidateTitle(id)) return true;
+    }
+    return false;
+}
 static_assert(RaidScreeningId("onyxia-vanilla",0,249)==6315);
 static_assert(RaidScreeningId("onyxia-wotlk",2,249)==6326);
 static_assert(!RaidScreeningId("onyxia-vanilla",2,249));

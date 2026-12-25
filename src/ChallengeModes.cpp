@@ -202,22 +202,7 @@ bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
     return PassesLoadedTitleCollisionScreen(evidence);
 }
 
-// A dedicated milestone needs authenticated event evidence, not merely
-// a stored level. Hold an isolated snapshot that tries to mix these paths;
-// do not rewrite its frozen configuration or historical claims.
-bool HasGenericRewardCollision(NaxxChallenge::RunSnapshot const& snapshot)
-{
-    for (auto const& entry : snapshot.Entries())
-    {
-        for (auto const& [level, id] : entry.parameters.achievements)
-            if (NaxxChallenge::CandidateAchievementCatalogue::IsDedicatedCandidateId(id))
-                return true;
-        for (auto const& [level, id] : entry.parameters.titles)
-            if (NaxxChallenge::MilestoneRewards::IsDedicatedCandidateTitle(id))
-                return true;
-    }
-    return false;
-}
+using NaxxChallenge::CandidateAchievementCatalogue::HasGenericRewardCollision;
 
 // Only the rules whose runtime paths are implemented for the isolated test.
 // This is not a player-facing eligibility rule or a published catalogue.
@@ -1778,6 +1763,15 @@ private:
             LoadStringToMap(sChallengeModes->verySlowXpGainAchievementReward, sConfigMgr->GetOption<std::string>("VerySlowXpGain.AchievementReward", ""));
             LoadStringToMap(sChallengeModes->questXpOnlyAchievementReward, sConfigMgr->GetOption<std::string>("QuestXpOnly.AchievementReward", ""));
             LoadStringToMap(sChallengeModes->ironManAchievementReward, sConfigMgr->GetOption<std::string>("IronMan.AchievementReward", ""));
+
+            // Check the actual effective maps after all existing parsing,
+            // including reload. Legacy rewards remain untouched. A match is
+            // a release blocker for dedicated ownership, not a grant veto.
+            for (auto const& [key, rewards] : sChallengeModes->rewardConfigMap)
+                for (auto const& [level, id] : *rewards)
+                    if (NaxxChallenge::CandidateAchievementCatalogue::ConfiguredDedicatedCollision(key,id))
+                        LOG_ERROR("mod-challenge-modes", "Dedicated reward candidate collision in legacy config {}: level={} id={}; review before allocating dedicated rewards; legacy mapping unchanged",
+                            key, uint32(level), id);
         }
     }
 };
