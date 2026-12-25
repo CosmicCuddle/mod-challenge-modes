@@ -41,7 +41,7 @@ def expanded_records(hardcore, non_hardcore, first_order):
             raise ValueError("duplicate or invalid identity")
         icon = entry.get("icon")
         texture = entry.get("texture")
-        if type(icon) != int or not 0 < icon <= 0xffffffff or not isinstance(texture, str) or not texture.startswith("Interface\\\\Icons\\\\") or "\0" in texture:
+        if type(icon) != int or not 0 < icon <= 0xffffffff or not isinstance(texture, str) or not texture.startswith("Interface\\Icons\\") or "\0" in texture:
             raise ValueError("invalid candidate icon metadata")
         used.add(entry["id"])
         words, texts = achievement_row(entry, first_order + 28 + i, raid=False, category=81, points=0)
