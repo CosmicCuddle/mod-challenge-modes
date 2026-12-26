@@ -1137,8 +1137,8 @@ void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask select
     bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
     auto durable = LoadRun(guid);
     auto durableMarker = HasSnapshotMarker(guid);
-    if (!acknowledged || !durableMarker || !*durableMarker || durable.state != LoadState::Loaded || !durable.run ||
-        durable.run->activatedAt != now || durable.run->snapshot.Selected() != selected ||
+    if (!acknowledged || !durableMarker || !*durableMarker ||
+        !MatchesInitialStoredRun(*snapshot,now,durable) ||
         !SupportedDevelopmentSnapshot(*durable.run))
     {
         if (durable.state != LoadState::Absent || acknowledged || !durableMarker || *durableMarker)

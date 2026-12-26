@@ -2,6 +2,7 @@
 #define NAXXRAMAS_CHALLENGE_RUN_STORAGE_H
 
 #include "ChallengeRunSnapshot.h"
+#include "ChallengeStoredRun.h"
 #include "ChallengeHardcoreRecoveryPolicy.h"
 #include "ChallengeLevelEvidenceRead.h"
 #include "DatabaseEnv.h"
@@ -179,34 +180,6 @@ inline bool AppendNewRun(CharacterDatabaseTransaction const& tx, std::uint32_t g
         return std::nullopt;
     return CharacterDatabase.AsyncCommitTransaction(std::move(tx));
 }
-
-// A sentinel row distinguishes confirmed absence from a query error.
-// Confirmed absence alone does not establish enrollment eligibility.
-enum class LoadState { Unavailable, Absent, Invalid, Loaded };
-enum class RuleStatus { Active, Failed, Completed };
-
-struct StoredRuleState
-{
-    RuleStatus status;
-    std::uint64_t endedAt;
-    std::optional<std::uint8_t> deathLevel = std::nullopt;
-};
-
-struct StoredRun
-{
-    RunSnapshot snapshot;
-    std::uint64_t activatedAt;
-    std::map<ChallengeModeSettings, StoredRuleState> lifecycle;
-    // Read-only diagnostic state until the verified delivery path is wired.
-    HardcoreRecovery::State recoveryState = HardcoreRecovery::State::NotFailed;
-    std::optional<HardcoreRecovery::RecoveryReceipt> recoveryReceipt = std::nullopt;
-};
-
-struct LoadResult
-{
-    LoadState state = LoadState::Unavailable;
-    std::optional<StoredRun> run;
-};
 
 // Pinned native MySQL adapter aborts on missing table/column errors.
 // Check the optional fixture schema BEFORE naming any table in a data query.

@@ -1,4 +1,5 @@
 #include "ChallengeRunSnapshot.h"
+#include "ChallengeStoredRun.h"
 #include "ChallengeXPPolicy.h"
 #include <limits>
 #include <iostream>
@@ -169,6 +170,53 @@ int main()
     auto pos=RunSnapshot::Create({{SETTING_HARDCORE,1,positiveZero}});
     auto neg=RunSnapshot::Create({{SETTING_HARDCORE,1,negativeZero}});
     CHECK(pos && neg && !SameRecoveryPreviewSnapshot(*pos,*neg));
+    // Initial domain readback: exact original snapshot and untouched
+    // lifecycle required, even when all selected rule bits still match.
+    StoredRun initial{*snapshot,100,{{SETTING_HARDCORE,{RuleStatus::Active,0}},
+        {SETTING_SLOW_XP_GAIN,{RuleStatus::Active,0}}}};
+    LoadResult loaded{LoadState::Loaded,initial};
+    CHECK(MatchesInitialStoredRun(*snapshot,100,loaded));
+    CHECK(!MatchesInitialStoredRun(*snapshot,0,loaded));
+    CHECK(!MatchesInitialStoredRun(*snapshot,101,loaded));
+    for(auto state:{LoadState::Unavailable,LoadState::Absent,LoadState::Invalid})
+        CHECK(!MatchesInitialStoredRun(*snapshot,100,{state,initial}));
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,{}}));
+    auto altered=initial;
+    altered.activatedAt=101;
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    for(auto status:{RuleStatus::Completed,RuleStatus::Failed})
+    {
+        altered=initial;
+        altered.lifecycle.at(SETTING_HARDCORE).status=status;
+        CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    }
+    altered=initial;altered.lifecycle.at(SETTING_HARDCORE).endedAt=100;
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    altered=initial;altered.lifecycle.at(SETTING_HARDCORE).deathLevel=11;
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    altered=initial;altered.lifecycle.erase(SETTING_HARDCORE);
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    altered=initial;altered.lifecycle.emplace(SETTING_IRON_MAN,StoredRuleState{RuleStatus::Active,0});
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    altered=initial;altered.lifecycle.erase(SETTING_HARDCORE);
+    altered.lifecycle.emplace(SETTING_IRON_MAN,StoredRuleState{RuleStatus::Active,0});
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    altered=initial;altered.recoveryState=HardcoreRecovery::State::Recovered;
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    altered=initial;altered.recoveryReceipt=HardcoreRecovery::RecoveryReceipt{};
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    auto sameMask=parameters;sameMask.items[60]=5678;
+    altered=initial;
+    auto otherSnapshot=RunSnapshot::Create({hardcore,{SETTING_SLOW_XP_GAIN,1,sameMask}});
+    CHECK(otherSnapshot && otherSnapshot->Selected()==snapshot->Selected());
+    altered.snapshot=*otherSnapshot;
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    sameMask=parameters;sameMask.xpMultiplier=.25f;
+    otherSnapshot=RunSnapshot::Create({hardcore,{SETTING_SLOW_XP_GAIN,1,sameMask}});
+    CHECK(otherSnapshot);
+    altered.snapshot=*otherSnapshot;
+    CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    std::cout << "PASS: exact initial stored run readback and lifecycle refusal\n";
     std::cout << "PASS: exact recovery preview snapshot and unsupported pricing refusal\n";
     std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";
 }
