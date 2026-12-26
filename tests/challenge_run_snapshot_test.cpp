@@ -216,6 +216,53 @@ int main()
     CHECK(otherSnapshot);
     altered.snapshot=*otherSnapshot;
     CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    // Death readback permits only the original active HC rule to fail.
+    // Both approved level boundaries retain their existing recovery semantics.
+    auto deathBefore=initial;
+    deathBefore.lifecycle.at(SETTING_SLOW_XP_GAIN)={RuleStatus::Completed,110};
+    for(auto level:{1u,10u,11u,60u,80u})
+    {
+        HardcoreRecovery::DeathEvidence death{static_cast<std::uint8_t>(level),120};
+        auto deathAfter=deathBefore;
+        deathAfter.lifecycle.at(SETTING_HARDCORE)={RuleStatus::Failed,120,death.level};
+        deathAfter.recoveryState=level<=10?HardcoreRecovery::State::PermanentDeath:HardcoreRecovery::State::EligibleGhost;
+        LoadResult readback{LoadState::Loaded,deathAfter};
+        CHECK(MatchesHardcoreDeathTransition(deathBefore,death,readback));
+        for(auto state:{LoadState::Absent,LoadState::Invalid,LoadState::Unavailable})
+            CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{state,deathAfter}));
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,{}}));
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,{0,120},readback));
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,{death.level,0},readback));
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,{death.level,99},readback));
+        CHECK(!MatchesHardcoreDeathTransition(deathAfter,death,readback));
+        auto wrong=deathAfter;
+        wrong.snapshot=*otherSnapshot;
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.activatedAt=101;
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.lifecycle.at(SETTING_HARDCORE).endedAt=121;
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.lifecycle.at(SETTING_HARDCORE).deathLevel=2;
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.lifecycle.at(SETTING_SLOW_XP_GAIN)={RuleStatus::Active,0};
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.lifecycle.at(SETTING_SLOW_XP_GAIN).endedAt=111;
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.lifecycle.erase(SETTING_SLOW_XP_GAIN);
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.lifecycle.emplace(SETTING_IRON_MAN,StoredRuleState{RuleStatus::Active,0});
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.recoveryState=HardcoreRecovery::State::Recovered;
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+        wrong=deathAfter;wrong.recoveryReceipt=HardcoreRecovery::RecoveryReceipt{};
+        CHECK(!MatchesHardcoreDeathTransition(deathBefore,death,{LoadState::Loaded,wrong}));
+    }
+    // A death during the activation second is not automatically invalid.
+    auto immediate=initial;
+    immediate.lifecycle.at(SETTING_HARDCORE)={RuleStatus::Failed,100,1};
+    immediate.recoveryState=HardcoreRecovery::State::PermanentDeath;
+    CHECK(MatchesHardcoreDeathTransition(initial,{1,100},{LoadState::Loaded,immediate}));
+    std::cout << "PASS: exact Hardcore death readback, unrelated lifecycle preservation and recovery boundary\n";
     std::cout << "PASS: exact initial stored run readback and lifecycle refusal\n";
     std::cout << "PASS: exact recovery preview snapshot and unsupported pricing refusal\n";
     std::cout << "PASS: registry, snapshot ownership, invalid inputs, final XP composition and anti-bypass ceiling\n";

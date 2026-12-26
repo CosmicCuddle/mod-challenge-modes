@@ -14,6 +14,7 @@ struct StoredRuleState
     RuleStatus status;
     std::uint64_t endedAt;
     std::optional<std::uint8_t> deathLevel = std::nullopt;
+    bool operator==(StoredRuleState const&) const = default;
 };
 
 struct StoredRun
@@ -52,4 +53,40 @@ inline bool MatchesInitialStoredRun(RunSnapshot const& requested,std::uint64_t a
     }
     return true;
 }
+// Exact isolated Hardcore death domain transition. Only the selected
+// Hardcore lifecycle may change. This is not proof of original writer
+// ownership, a transaction receipt, or unchanged external entitlements.
+inline bool MatchesHardcoreDeathTransition(StoredRun const& before,
+    HardcoreRecovery::DeathEvidence death,LoadResult const& loaded)
+{
+    if(!before.activatedAt || !death.level || !death.diedAt ||
+        death.diedAt<before.activatedAt || !before.snapshot.Find(SETTING_HARDCORE) ||
+        before.recoveryState!=HardcoreRecovery::State::NotFailed || before.recoveryReceipt ||
+        loaded.state!=LoadState::Loaded || !loaded.run)
+        return false;
+    auto const& after=*loaded.run;
+    auto const expected=HardcoreRecovery::Evaluate(HardcoreRecovery::RuleLifecycle::Failed,
+        death.diedAt,death,std::nullopt);
+    if(after.activatedAt!=before.activatedAt ||
+        !SameFrozenRunSnapshot(before.snapshot,after.snapshot) ||
+        before.lifecycle.size()!=before.snapshot.Entries().size() ||
+        after.lifecycle.size()!=before.lifecycle.size() ||
+        after.recoveryState!=expected || after.recoveryReceipt)
+        return false;
+    for(auto const& entry:before.snapshot.Entries())
+    {
+        auto const original=before.lifecycle.find(entry.slot);
+        auto const current=after.lifecycle.find(entry.slot);
+        if(original==before.lifecycle.end() || current==after.lifecycle.end()) return false;
+        if(entry.slot==SETTING_HARDCORE)
+        {
+            if(original->second!=StoredRuleState{RuleStatus::Active,0,std::nullopt} ||
+                current->second!=StoredRuleState{RuleStatus::Failed,death.diedAt,death.level})
+                return false;
+        }
+        else if(original->second!=current->second) return false;
+    }
+    return true;
+}
+
 }

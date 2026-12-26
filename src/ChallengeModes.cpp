@@ -685,13 +685,7 @@ bool RecordSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
         "WHERE guid={} AND rule_id='hardcore' AND status='active'", now, guid);
     bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
     auto durable = LoadRun(guid);
-    if (durable.state != LoadState::Loaded || !durable.run ||
-        durable.run->activatedAt != run.activatedAt ||
-        durable.run->snapshot.Selected() != run.snapshot.Selected())
-        return false;
-    auto const found = durable.run->lifecycle.find(SETTING_HARDCORE);
-    if (found == durable.run->lifecycle.end() || found->second.status != RuleStatus::Failed ||
-        found->second.deathLevel != level || found->second.endedAt != now)
+    if (!MatchesHardcoreDeathTransition(run,{static_cast<std::uint8_t>(level),now},durable))
         return false;
     if (!acknowledged)
         LOG_WARN("mod-challenge-modes", "Hardcore death reconciled after ambiguous commit for {}", guid);
