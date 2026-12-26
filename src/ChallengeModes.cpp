@@ -2788,6 +2788,7 @@ struct RecoveryPreviewContext
     uint32 map, instance;
     uint64 activatedAt;
     DeathEvidence death;
+    NaxxChallenge::StoredRun originalRun;
     std::chrono::steady_clock::time_point expires;
 };
 
@@ -2832,23 +2833,10 @@ std::optional<DeathEvidence> ReadPreviewDeath(Player* player, uint64& activatedA
     // Match durable state and the exact loaded run; do not mutate the cache
     // or infer facts from the ghost's current level.
     auto durable = LoadRun(guid);
-    if (durable.state != LoadState::Loaded || !durable.run || !MayOffer(durable.run->recoveryState) ||
-        durable.run->activatedAt != run.activatedAt ||
+    if (durable.state != LoadState::Loaded || !durable.run ||
         !SupportedDevelopmentSnapshot(*durable.run) ||
-        !SameRecoveryPreviewSnapshot(run.snapshot, durable.run->snapshot) ||
-        durable.run->lifecycle.size() != run.lifecycle.size())
+        !SameRecoveryOfferRun(run,*durable.run))
         return {};
-    // A change to any compatible challenge's lifecycle invalidates the
-    // preview. Do not approve a stale offer or mutate the cached run.
-    for (auto const& [slot, state] : run.lifecycle)
-    {
-        auto const found = durable.run->lifecycle.find(slot);
-        if (found == durable.run->lifecycle.end() ||
-            found->second.status != state.status ||
-            found->second.endedAt != state.endedAt ||
-            found->second.deathLevel != state.deathLevel)
-            return {};
-    }
     auto current = durable.run->lifecycle.find(SETTING_HARDCORE);
     if (current == durable.run->lifecycle.end() ||
         current->second.deathLevel != hc->second.deathLevel ||
@@ -2892,7 +2880,8 @@ public:
             return true;
         uint64 activatedAt = 0;
         auto death = ReadPreviewDeath(player, activatedAt);
-        if (!death)
+        auto const* runCache=GetSnapshotCache(player);
+        if (!death || !runCache || !runCache->loaded.run)
             return true; // Existing Hardcore resurrection veto still applies.
         auto* preview = player->CustomData.GetDefault<RecoveryPreviewCache>(RecoveryPreviewKey);
         if (!preview->dialog.Open())
@@ -2901,7 +2890,7 @@ public:
             return true;
         }
         preview->context = RecoveryPreviewContext{healer->GetGUID(),player->GetSession(),
-            player->GetMapId(),player->GetInstanceId(),activatedAt,*death,
+            player->GetMapId(),player->GetInstanceId(),activatedAt,*death,*runCache->loaded.run,
             std::chrono::steady_clock::now()+std::chrono::seconds(30)};
         ShowRecoveryPreview(player,*preview);
         return false;
@@ -2934,7 +2923,10 @@ public:
             if (valid && option == ProceedOption && !extra)
             {
                 auto death = ReadPreviewDeath(player,activatedAt);
-                valid = death && *death == context.death && activatedAt == context.activatedAt;
+                auto const* runCache=GetSnapshotCache(player);
+                valid = death && *death == context.death && activatedAt == context.activatedAt &&
+                    runCache && runCache->loaded.run &&
+                    NaxxChallenge::SameRecoveryOfferRun(context.originalRun,*runCache->loaded.run);
             }
         }
         auto const result = preview->dialog.Select(menuId,option,valid,extra);

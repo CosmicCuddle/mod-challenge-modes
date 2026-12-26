@@ -2,6 +2,7 @@
 #define NAXXRAMAS_CHALLENGE_HARDCORE_RECOVERY_DIALOG_H
 
 #include <cstdint>
+#include <atomic>
 
 namespace NaxxChallenge::HardcoreRecovery
 {
@@ -51,11 +52,18 @@ public:
 private:
     bool Advance(DialogStage stage)
     {
-        if (_sequence >= MaxMenuSequence)
-            return false; // Never recycle a menu ID on this attachment.
-        ++_sequence;
-        _stage = stage;
-        return true;
+        // Allocate across Player lifetimes, not just one CustomData cache.
+        // Saturate instead of wrapping into a stale packet's menu ID.
+        static std::atomic<std::uint32_t> next{0};
+        auto previous=next.load();
+        while(previous<MaxMenuSequence)
+            if(next.compare_exchange_weak(previous,previous+1))
+            {
+                _sequence=previous+1;
+                _stage=stage;
+                return true;
+            }
+        return false;
     }
     std::uint32_t _sequence = 0;
     DialogStage _stage = DialogStage::Closed;

@@ -89,4 +89,16 @@ inline bool MatchesHardcoreDeathTransition(StoredRun const& before,
     return true;
 }
 
+// Exact read-only recovery offer image. Pricing remains outside the old
+// isolated recovery preview scope. No receipt or resurrection authority.
+inline bool SameRecoveryOfferRun(StoredRun const& original,StoredRun const& current)
+{
+    return original.activatedAt && original.activatedAt==current.activatedAt &&
+        HardcoreRecovery::MayOffer(original.recoveryState) &&
+        HardcoreRecovery::MayOffer(current.recoveryState) &&
+        !original.recoveryReceipt && !current.recoveryReceipt &&
+        SameRecoveryPreviewSnapshot(original.snapshot,current.snapshot) &&
+        original.lifecycle==current.lifecycle;
+}
+
 }

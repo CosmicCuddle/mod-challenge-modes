@@ -101,6 +101,20 @@ int main()
         assert(superseded.Select(oldFinal,ProceedOption,true,false)==DialogResult::Ignored);
         assert(superseded.Stage()==DialogStage::Overview);
     }
+    // A new Player/cache after relog cannot reuse an old offer ID.
+    std::uint32_t retiredMenu=0;
+    {
+        PreviewDialog oldAttachment;
+        assert(oldAttachment.Open());
+        retiredMenu=oldAttachment.MenuId();
+        assert(oldAttachment.Select(retiredMenu,ProceedOption,true,false)==DialogResult::ShowFinal);
+        retiredMenu=oldAttachment.MenuId();
+    }
+    PreviewDialog newAttachment;
+    assert(newAttachment.Open());
+    assert(newAttachment.MenuId()!=retiredMenu);
+    assert(newAttachment.Select(retiredMenu,ProceedOption,true,false)==DialogResult::Ignored);
+    assert(newAttachment.Stage()==DialogStage::Overview);
     PreviewDialog preview;
     assert(!preview.MenuId());
     assert(preview.Select(MenuPrefix | 1, ProceedOption, true, false) == DialogResult::Ignored);
