@@ -10,6 +10,7 @@
 #include "ChallengeMilestoneRewardPolicy.h"
 #include "ChallengeCandidateAchievementCatalogue.h"
 #include "ChallengeShrinePrivatePreview.h"
+#include "ChallengeSharedLoadAdmission.h"
 #include "CryptoHash.h"
 #include "GossipDef.h"
 #include "GameObject.h"
@@ -134,11 +135,13 @@ bool LegacyEnrollmentAvailable()
 std::optional<bool> HasSnapshotMarker(uint32 guid)
 {
     auto result = CharacterDatabase.Query(
-        "SELECT COUNT(*) FROM character_settings WHERE guid={} AND source='{}'",
-        guid, SnapshotMarkerSource);
-    if (!result)
+        "SELECT COUNT(*),COALESCE(SUM(CASE WHEN BINARY data=BINARY '1' THEN 1 ELSE 0 END),0) "
+        "FROM character_settings WHERE guid={} AND source='{}'", guid, SnapshotMarkerSource);
+    if (!result || result->GetRowCount()!=1 || result->Fetch()[0].IsNull() ||
+        result->Fetch()[1].IsNull())
         return std::nullopt;
-    return result->Fetch()[0].Get<uint64>() != 0;
+    return NaxxChallenge::SharedLoadAdmission::DecodeMarker(
+        result->Fetch()[0].Get<uint64>(),result->Fetch()[1].Get<uint64>());
 }
 constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
 
@@ -1097,53 +1100,13 @@ public:
     }
 };
 
-void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask selected)
+void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask /*selected*/)
 {
-    using namespace NaxxChallenge;
-    if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
-        return;
-    auto snapshot = CaptureDevelopmentSelection(selected);
-    if (!snapshot)
-        return;
+    // Convergence-only branch: the original isolated implementation is
+    // retained in draft PR4. Do not start a managed run via its old writer.
+    if(player && player->GetSession())
+        ChatHandler(player->GetSession()).SendSysMessage("Protected challenge enrollment is unavailable in this shared-core integration candidate.");
 
-    if (CheckIsolatedEntryState(player,selected)!=ShrineSelection::EntryCheck::Pass)
-        return;
-    auto const guid = player->GetGUID().GetCounter();
-    auto const now = static_cast<std::uint64_t>(GameTime::GetGameTime().count());
-    auto tx = CharacterDatabase.BeginTransaction();
-    if (!AppendNewRun(tx, guid, now, *snapshot))
-        return;
-
-    // Include the initial mirror in the same transaction. No live cache
-    // mutation before acknowledged commit, and never replace a non-empty run.
-    PlayerSettingVector mirror(HARDCORE_DEAD + 1);
-    for (auto const& rule : Rules)
-        if (IsLegacyRule(rule.slot))
-            mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
-    mirror[HARDCORE_DEAD].value = 0;
-    tx->Append(PlayerSettingsStore::PrepareReplaceStatement(guid, "mod-challenge-modes", mirror));
-    tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
-        guid, SnapshotMarkerSource);
-
-    // Rare staff-only isolated action; synchronous receipt avoids a gameplay
-    // interval between confirmation and enforcement. Production latency and
-    // map/session execution model require later integration review.
-    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
-    auto durable = LoadRun(guid);
-    auto durableMarker = HasSnapshotMarker(guid);
-    if (!acknowledged || !durableMarker || !*durableMarker ||
-        !MatchesInitialStoredRun(*snapshot,now,durable) ||
-        !SupportedDevelopmentSnapshot(*durable.run))
-    {
-        if (durable.state != LoadState::Absent || acknowledged || !durableMarker || *durableMarker)
-            player->GetSession()->KickPlayer("Challenge enrollment requires durable-state reconciliation");
-        return;
-    }
-
-    MirrorSnapshot(player, *durable.run);
-    player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(durable)));
-    player->CustomData.Erase(SnapshotDraftKey);
-    ChatHandler(player->GetSession()).PSendSysMessage("Development challenge selection confirmed.");
 }
 
 }
@@ -1407,80 +1370,48 @@ class ChallengeSnapshotLoginScript final : public PlayerScript
 public:
     ChallengeSnapshotLoginScript() : PlayerScript("ChallengeSnapshotLoginScript") {}
 
-    bool OnPlayerCanLoadPersistentState(Player* player, uint32 savedHealth, uint32 savedFlags) override
+    bool OnPlayerCanLoadPersistentState(Player* player, uint32 /*savedHealth*/, uint32 /*savedFlags*/) override
     {
-        auto const guid = player->GetGUID().GetCounter();
-        auto marker = HasSnapshotMarker(guid);
-        // Partial/unknown schema is unsafe even for unmarked characters.
-        if (!marker || snapshotSchemaState == SnapshotSchemaState::Unsafe ||
-            snapshotSchemaState == SnapshotSchemaState::Unchecked ||
-            (snapshotSchemaState == SnapshotSchemaState::Absent && *marker))
+        using namespace NaxxChallenge;
+        using namespace SharedLoadAdmission;
+        if(!player) return false;
+        auto const guid=player->GetGUID().GetCounter();
+        auto const marker=HasSnapshotMarker(guid);
+        Schema schema=Schema::Unsafe;
+        switch(snapshotSchemaState)
         {
-            LOG_ERROR("mod-challenge-modes", "Challenge persistence unavailable for character {}", guid);
-            return false;
+            case SnapshotSchemaState::Unchecked: schema=Schema::Unchecked; break;
+            case SnapshotSchemaState::Absent: schema=Schema::Absent; break;
+            case SnapshotSchemaState::Ready: schema=Schema::Ready; break;
+            case SnapshotSchemaState::Unsafe: schema=Schema::Unsafe; break;
         }
-        if (snapshotSchemaState == SnapshotSchemaState::Absent)
+        Run run=Run::Unavailable;
+        Fence fence=Fence::Unknown;
+        if(schema==Schema::Ready && marker)
+        {
+            auto const loaded=LoadRun(guid);
+            if(loaded.state==LoadState::Absent) run=Run::Absent;
+            else if(loaded.state==LoadState::Loaded && loaded.run) run=Run::Present;
+            auto const payment=ReadPaymentFence(guid);
+            if(payment==PaymentFenceState::Clear) fence=Fence::Clear;
+            else if(payment==PaymentFenceState::Pending) fence=Fence::Pending;
+        }
+        // No cache hydration, marker commissioning, payment or reward writes.
+        // This isolated convergence branch intentionally holds ALL managed
+        // runs, even valid ones, until a real protected admission exists.
+        auto const decision=Inspect(schema,marker,run,fence);
+        if(decision==Decision::Ordinary)
             return true;
-
-        // Read and validate before any automatic map/login resurrection.
-        auto result = NaxxChallenge::LoadRun(guid);
-        if (result.state == NaxxChallenge::LoadState::Absent && !*marker)
-            return true;
-        if (result.state != NaxxChallenge::LoadState::Loaded || !result.run ||
-            !SupportedDevelopmentSnapshot(*result.run))
-        {
-            LOG_ERROR("mod-challenge-modes", "Development snapshot cannot be enforced for character {}", guid);
-            return false;
-        }
-
-        auto const hc = result.run->lifecycle.find(SETTING_HARDCORE);
-        if (hc != result.run->lifecycle.end())
-        {
-            bool const savedDead = !savedHealth || (savedFlags & PLAYER_FLAGS_GHOST);
-            if ((hc->second.status == NaxxChallenge::RuleStatus::Active && savedDead) ||
-                (hc->second.status == NaxxChallenge::RuleStatus::Failed && !savedDead))
-            {
-                LOG_ERROR("mod-challenge-modes", "Hardcore saved death-state mismatch for {}; manual reconciliation required", guid);
-                return false; // Never infer a missing death level or fabricate a corpse.
-            }
-        }
-
-        // Commission a marker only for an existing validated snapshot.
-        if (!*marker)
-        {
-            auto tx = CharacterDatabase.BeginTransaction();
-            tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
-                guid, SnapshotMarkerSource);
-            if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
-                return false;
-        }
-        auto* cache = new ChallengeSnapshotCache(std::move(result));
-        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
-        player->CustomData.Set(SnapshotCacheKey, cache);
-        return true;
+        LOG_ERROR("mod-challenge-modes","Shared-core challenge load held for character {}; protected admission not established",guid);
+        return false;
     }
 
     void OnPlayerLoadFromDB(Player* player) override
     {
-        // Identity and snapshot were checked before map recovery. Reconcile
-        // captured rewards only at the original pre-inventory load point.
-        auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
-        if (!cache || !cache->loaded.run)
-            return;
-        if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
-            !ReconcileDevelopmentCompletion(player, cache->loaded, true))
-        {
+        // Defensive refusal if any managed cache unexpectedly reached this
+        // callback. Never perform the old pre-inventory reward writes.
+        if(GetSnapshotCache(player))
             player->RejectLoadFromDB();
-            return;
-        }
-        auto points = ReadDevelopmentTalentClaims(player, *cache->loaded.run);
-        if (!points)
-        {
-            player->RejectLoadFromDB();
-            return;
-        }
-        cache->claimedTalents = *points;
-        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
     }
 
     bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* trainer, uint32 trainerType,
