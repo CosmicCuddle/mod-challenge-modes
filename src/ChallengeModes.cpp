@@ -131,14 +131,25 @@ bool LegacyEnrollmentAvailable()
 
 // A separate source survives ordinary compatibility-mirror updates. Presence
 // is a fence, not a reward or an authoritative copy of the selection.
+// Only one exact marker is valid; malformed or duplicate evidence is unknown.
 std::optional<bool> HasSnapshotMarker(uint32 guid)
 {
-    auto result = CharacterDatabase.Query(
-        "SELECT COUNT(*) FROM character_settings WHERE guid={} AND source='{}'",
-        guid, SnapshotMarkerSource);
-    if (!result)
+    if (!guid)
         return std::nullopt;
-    return result->Fetch()[0].Get<uint64>() != 0;
+    auto result = CharacterDatabase.Query(
+        "SELECT COUNT(*),COALESCE(SUM(BINARY source=BINARY '{}' AND BINARY data=BINARY '1'),0) "
+        "FROM character_settings WHERE guid={} AND LOWER(source)='{}'",
+        SnapshotMarkerSource, guid, SnapshotMarkerSource);
+    if (!result || result->GetRowCount() != 1 || result->GetFieldCount() != 2 ||
+        result->Fetch()[0].IsNull() || result->Fetch()[1].IsNull())
+        return std::nullopt;
+    auto const count = result->Fetch()[0].Get<uint64>();
+    auto const exact = result->Fetch()[1].Get<uint64>();
+    if (count == 0 && exact == 0)
+        return false;
+    if (count == 1 && exact == 1)
+        return true;
+    return std::nullopt;
 }
 constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
 
@@ -1445,42 +1456,34 @@ public:
             }
         }
 
-        // Commission a marker only for an existing validated snapshot.
+        // No marker creation during load. A protected migration/enrollment
+        // must establish the exact durable marker before admission.
         if (!*marker)
         {
-            auto tx = CharacterDatabase.BeginTransaction();
-            tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
-                guid, SnapshotMarkerSource);
-            if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
-                return false;
+            LOG_ERROR("mod-challenge-modes", "Challenge snapshot marker requires protected reconciliation for {}", guid);
+            return false;
         }
-        auto* cache = new ChallengeSnapshotCache(std::move(result));
-        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
-        player->CustomData.Set(SnapshotCacheKey, cache);
-        return true;
+
+        // Temporary convergence hold: the shared writer has not yet exposed
+        // a native verified admission/reconciliation result. A valid read is
+        // not permission to hydrate an attached run and execute its later
+        // reward/mirror callbacks. Refuse before map recovery or resurrection.
+        // Restore local cache hydration only with that actual owner boundary;
+        // never infer authority from an empty journal or a configuration flag.
+        LOG_ERROR("mod-challenge-modes", "Challenge snapshot requires protected owner admission for {}", guid);
+        return false;
     }
 
     void OnPlayerLoadFromDB(Player* player) override
     {
-        // Identity and snapshot were checked before map recovery. Reconcile
-        // captured rewards only at the original pre-inventory load point.
-        auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
-        if (!cache || !cache->loaded.run)
-            return;
-        if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
-            !ReconcileDevelopmentCompletion(player, cache->loaded, true))
-        {
+        // The early read-only admission hook currently holds enrolled runs
+        // until native owner integration is available. If an unexpected cache
+        // reaches this callback, fail closed, rather than issuing the former
+        // direct entitlement/completion writes on an unverified owner.
+        // Existing reconciliation helpers are retained for protected routing.
+        auto const* cache = GetSnapshotCache(player);
+        if (cache && cache->loaded.run)
             player->RejectLoadFromDB();
-            return;
-        }
-        auto points = ReadDevelopmentTalentClaims(player, *cache->loaded.run);
-        if (!points)
-        {
-            player->RejectLoadFromDB();
-            return;
-        }
-        cache->claimedTalents = *points;
-        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
     }
 
     bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* trainer, uint32 trainerType,
