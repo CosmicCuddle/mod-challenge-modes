@@ -1,0 +1,135 @@
+diff --git a/src/server/game/Entities/Player/Player.h b/src/server/game/Entities/Player/Player.h
+--- a/src/server/game/Entities/Player/Player.h
++++ b/src/server/game/Entities/Player/Player.h
+@@ -2135,7 +2135,9 @@
+     void RepopAtGraveyard();
+ 
+     void SendDurabilityLoss();
+-    void DurabilityLossAll(double percent, bool inventory);
++    void DurabilityLossAll(double percent, bool inventory);
++    // Isolated source observation; does not change durability calculation.
++    void DurabilityLossAllWithSource(double percent, bool inventory, uint8 source);
+     void DurabilityLoss(Item* item, double percent);
+     void DurabilityPointsLossAll(int32 points, bool inventory);
+     void DurabilityPointsLoss(Item* item, int32 points);
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -868,7 +868,7 @@
+         {
+             LOG_DEBUG("entities.player", "Player::EnvironmentalDamage: Player '{}' ({}) fall to death, losing {} durability",
+                 GetName(), GetGUID().ToString(), sWorld->getRate(RATE_DURABILITY_LOSS_ON_DEATH) / 100.0f);
+-            DurabilityLossAll(sWorld->getRate(RATE_DURABILITY_LOSS_ON_DEATH) / 100.0f, false);
++            DurabilityLossAllWithSource(sWorld->getRate(RATE_DURABILITY_LOSS_ON_DEATH) / 100.0f, false, 2); // Environmental fall death.
+             // durability lost message
+             SendDurabilityLoss();
+         }
+@@ -4899,8 +4899,14 @@
+     SendDirectMessage(WorldPackets::Misc::DurabilityDamageDeath().Write());
+ }
+ 
+-void Player::DurabilityLossAll(double percent, bool inventory)
+-{
++void Player::DurabilityLossAll(double percent, bool inventory)
++{
++    DurabilityLossAllWithSource(percent, inventory, 0); // Other callers are unclassified.
++}
++
++void Player::DurabilityLossAllWithSource(double percent, bool inventory, uint8 source)
++{
++    sScriptMgr->OnPlayerObservedDurabilityLoss(this, source, percent, inventory);
+     for (uint8 i = EQUIPMENT_SLOT_START; i < EQUIPMENT_SLOT_END; i++)
+         if (Item* pItem = GetItemByPos(INVENTORY_SLOT_BAG_0, i))
+             DurabilityLoss(pItem, percent);
+diff --git a/src/server/game/Entities/Unit/Unit.cpp b/src/server/game/Entities/Unit/Unit.cpp
+--- a/src/server/game/Entities/Unit/Unit.cpp
++++ b/src/server/game/Entities/Unit/Unit.cpp
+@@ -13856,7 +13856,7 @@
+         if ((durabilityLoss && !player && !plrVictim->InBattleground()) || (player && sWorld->getBoolConfig(CONFIG_DURABILITY_LOSS_IN_PVP)))
+         {
+             LOG_DEBUG("entities.unit", "We are dead, losing {} percent durability", sWorld->getRate(RATE_DURABILITY_LOSS_ON_DEATH) / 100.0f);
+-            plrVictim->DurabilityLossAll(sWorld->getRate(RATE_DURABILITY_LOSS_ON_DEATH) / 100.0f, false);
++            plrVictim->DurabilityLossAllWithSource(sWorld->getRate(RATE_DURABILITY_LOSS_ON_DEATH) / 100.0f, false, 1); // Native death loss.
+             // durability lost message
+             plrVictim->SendDurabilityLoss();
+         }
+diff --git a/src/server/game/Handlers/NPCHandler.cpp b/src/server/game/Handlers/NPCHandler.cpp
+--- a/src/server/game/Handlers/NPCHandler.cpp
++++ b/src/server/game/Handlers/NPCHandler.cpp
+@@ -275,7 +275,7 @@
+ 
+     float durabilityLossOnSpiritResurrect = sWorld->getRate(RATE_DURABILITY_LOSS_ON_SPIRIT_RESURRECT) / 100.0f;
+     if (durabilityLossOnSpiritResurrect)
+-        _player->DurabilityLossAll(durabilityLossOnSpiritResurrect, true);
++        _player->DurabilityLossAllWithSource(durabilityLossOnSpiritResurrect, true, 3); // Spirit Healer, not certified recovery identity.
+ 
+     // get corpse nearest graveyard
+     GraveyardStruct const* corpseGrave = nullptr;
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+@@ -261,9 +261,10 @@
+     PLAYERHOOK_FINAL_REPAIR_PRICE,
+     PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION,
+     PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
+     PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
+     PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT,
++    PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
+     PLAYERHOOK_END
+ };
+ 
+ class PlayerScript : public ScriptObject
+@@ -315,10 +316,14 @@
+     // Observation after a successful native XP loop step; not a save receipt.
+     virtual void OnPlayerObservedXPLevelStep(Player const* /*player*/, uint8 /*source*/,
+         uint8 /*oldLevel*/, uint8 /*newLevel*/, uint32 /*effectiveCap*/,
+         uint32 /*requiredXP*/, uint64 /*availableXP*/) { }
+     // Diagnostic phases: 0 before, 1 exact step, 2 no increase, 3 unexpected, 4 XP return.
+     virtual void OnPlayerObservedXPLevelAttempt(Player const* /*player*/, uint64 /*attempt*/, uint8 /*source*/,
+         uint8 /*oldLevel*/, uint32 /*requestedLevel*/, uint8 /*observedLevel*/, uint32 /*effectiveCap*/, uint8 /*phase*/, uint32 /*questId*/, bool /*selfIssuedQuest*/) { }
++
++    // Non-mutating observation before native percentage durability loss.
++    virtual void OnPlayerObservedDurabilityLoss(Player const* /*player*/, uint8 /*source*/,
++        double /*percent*/, bool /*inventory*/) { }
+ 
+     // Called when a player's free talent points change (right before the change is applied)
+     virtual void OnPlayerFreeTalentPointsChanged(Player* /*player*/, uint32 /*points*/) { }
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -317,9 +317,10 @@
+     void OnPlayerCreatureKillCredit(Player* player, Creature* killed);
+     void OnPlayerLevelChanged(Player* player, uint8 oldLevel);
+     void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
+         uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP);
+     void OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
+         uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase, uint32 questId, bool selfIssuedQuest);
++    void OnPlayerObservedDurabilityLoss(Player const* player, uint8 source, double percent, bool inventory);
+     void OnPlayerFreeTalentPointsChanged(Player* player, uint32 newPoints);
+     void OnPlayerTalentsReset(Player* player, bool noCost);
+     bool OnPlayerCanLearnTalent(Player* player, TalentEntry const* talent, uint32 rank);
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+@@ -111,15 +111,21 @@
+     uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP)
+ {
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
+         script->OnPlayerObservedXPLevelStep(player, source, oldLevel, newLevel, effectiveCap, requiredXP, availableXP));
+ }
+ 
+ void ScriptMgr::OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
+     uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase, uint32 questId, bool selfIssuedQuest)
+ {
+     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT,
+         script->OnPlayerObservedXPLevelAttempt(player, attempt, source, oldLevel, requestedLevel, observedLevel, effectiveCap, phase, questId, selfIssuedQuest));
+ }
++
++void ScriptMgr::OnPlayerObservedDurabilityLoss(Player const* player, uint8 source, double percent, bool inventory)
++{
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
++        script->OnPlayerObservedDurabilityLoss(player, source, percent, inventory));
++}
+ 
+ void ScriptMgr::OnPlayerFreeTalentPointsChanged(Player* player, uint32 points)
+ {

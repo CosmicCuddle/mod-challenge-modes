@@ -1,0 +1,29 @@
+name: Challenge Modes Stage 4 recovery storage
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - 'development/stage-04/character_recovery_schema.sql'
+      - 'development/stage-04/character_milestone_schema.sql'
+      - 'tests/challenge_recovery_schema_mysql_test.py'
+      - 'tests/challenge_milestone_schema_mysql_test.py'
+      - 'src/ChallengeRunStorage.h'
+      - '.github/workflows/naxxramas-stage-04-storage.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test disposable MySQL recovery records
+        env:
+          MYSQL_PWD: root
+        run: |
+          sudo systemctl start mysql.service
+          python3 tests/challenge_milestone_schema_mysql_test.py

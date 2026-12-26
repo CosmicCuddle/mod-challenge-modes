@@ -1,0 +1,87 @@
+diff --git a/src/server/game/Reputation/ReputationMgr.cpp b/src/server/game/Reputation/ReputationMgr.cpp
+--- a/src/server/game/Reputation/ReputationMgr.cpp
++++ b/src/server/game/Reputation/ReputationMgr.cpp
+@@ -403,7 +403,8 @@
+         // Xinef: if we update spillover only, do not update main reputation (rank exceeds creature reward rate)
+         if (!spillOverOnly)
+         {
+-            res = ApplyOneFactionReputation(factionEntry, standing, incremental, repMaxCap);
++            sScriptMgr->OnPlayerObservedPrimaryReputation(_player, context, factionEntry->ID, incremental, standing);
++            res = ApplyOneFactionReputation(factionEntry, standing, incremental, repMaxCap);
+         }
+ 
+         // only this faction gets reported to client, even if it has no own visible standing
+@@ -421,7 +422,9 @@
+ {
+     if (!factionEntry || !sScriptMgr->OnPlayerEvaluateReputationReward(_player, context, factionEntry->ID, factionEntry->ID, incremental, false, stand))
+         return false;
+-    return ApplyOneFactionReputation(factionEntry, stand, incremental, repMaxCap);
++    if (_factions.find(factionEntry->reputationListID) != _factions.end())
++        sScriptMgr->OnPlayerObservedPrimaryReputation(_player, context, factionEntry->ID, incremental, stand);
++    return ApplyOneFactionReputation(factionEntry, stand, incremental, repMaxCap);
+ }
+ 
+ bool ReputationMgr::ApplyOneFactionReputation(FactionEntry const* factionEntry, float stand, bool incremental, Optional<ReputationRank> repMaxCap)
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.h b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.h
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.h
+@@ -262,9 +262,10 @@
+     PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION,
+     PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION,
+     PLAYERHOOK_OBSERVED_XP_LEVEL_STEP,
+     PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT,
+-    PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
+-    PLAYERHOOK_END
++    PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
++    PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION,
++    PLAYERHOOK_END
+ };
+ 
+ class PlayerScript : public ScriptObject
+@@ -377,7 +378,11 @@
+ 
+     // Before primary or derived reputation is applied. Default preserves native behavior.
+     // Amount is a delta for incremental rewards, an absolute target otherwise.
+-    virtual bool OnPlayerEvaluateReputationReward(Player* /*player*/, ReputationRewardContext const& /*context*/, uint32 /*primaryFaction*/, uint32 /*destinationFaction*/, bool /*incremental*/, bool /*spillover*/, float& /*amount*/) { return true; }
++    virtual bool OnPlayerEvaluateReputationReward(Player* /*player*/, ReputationRewardContext const& /*context*/, uint32 /*primaryFaction*/, uint32 /*destinationFaction*/, bool /*incremental*/, bool /*spillover*/, float& /*amount*/) { return true; }
++
++    // Non-mutating observation after contextual evaluation; not final standing.
++    virtual void OnPlayerObservedPrimaryReputation(Player const* /*player*/, ReputationRewardContext const& /*context*/,
++        uint32 /*faction*/, bool /*incremental*/, float /*amount*/) { }
+ 
+     // Called when a player learned new spell
+     virtual void OnPlayerLearnSpell(Player* /*player*/, uint32 /*spellID*/) {}
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -333,7 +333,8 @@
+     bool OnPlayerReputationChange(Player* player, uint32 factionID, int32& standing, bool incremental);
+     void OnPlayerReputationRankChange(Player* player, uint32 factionID, ReputationRank newRank, ReputationRank oldRank, bool increased);
+     void OnPlayerGiveReputation(Player* player, int32 factionID, float& amount, ReputationSource repSource);
+-    bool OnPlayerEvaluateReputationReward(Player* player, ReputationRewardContext const& context, uint32 primaryFaction, uint32 destinationFaction, bool incremental, bool spillover, float& amount);
++    bool OnPlayerEvaluateReputationReward(Player* player, ReputationRewardContext const& context, uint32 primaryFaction, uint32 destinationFaction, bool incremental, bool spillover, float& amount);
++    void OnPlayerObservedPrimaryReputation(Player const* player, ReputationRewardContext const& context, uint32 faction, bool incremental, float amount);
+     void OnPlayerLearnSpell(Player* player, uint32 spellID);
+     void OnPlayerForgotSpell(Player* player, uint32 spellID);
+     void OnPlayerDuelRequest(Player* target, Player* challenger);
+diff --git a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/PlayerScript.cpp
+@@ -205,8 +205,15 @@
+ 
+ bool ScriptMgr::OnPlayerEvaluateReputationReward(Player* player, ReputationRewardContext const& context, uint32 primaryFaction, uint32 destinationFaction, bool incremental, bool spillover, float& amount)
+ {
+-    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_ON_EVALUATE_REPUTATION_REWARD, !script->OnPlayerEvaluateReputationReward(player, context, primaryFaction, destinationFaction, incremental, spillover, amount));
+-}
++    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_ON_EVALUATE_REPUTATION_REWARD, !script->OnPlayerEvaluateReputationReward(player, context, primaryFaction, destinationFaction, incremental, spillover, amount));
++}
++
++void ScriptMgr::OnPlayerObservedPrimaryReputation(Player const* player, ReputationRewardContext const& context,
++    uint32 faction, bool incremental, float amount)
++{
++    CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION,
++        script->OnPlayerObservedPrimaryReputation(player, context, faction, incremental, amount));
++}
+ 
+ void ScriptMgr::OnPlayerLearnSpell(Player* player, uint32 spellID)
+ {

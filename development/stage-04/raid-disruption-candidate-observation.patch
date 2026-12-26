@@ -1,0 +1,121 @@
+diff --git a/src/server/game/Scripting/ScriptDefines/UnitScript.h b/src/server/game/Scripting/ScriptDefines/UnitScript.h
+--- a/src/server/game/Scripting/ScriptDefines/UnitScript.h
++++ b/src/server/game/Scripting/ScriptDefines/UnitScript.h
+@@ -47,8 +47,9 @@
+     UNITHOOK_ON_RAID_HEALTH_DELTA,
+     UNITHOOK_ON_RAID_PRE_REWARD_KILL,
+     UNITHOOK_ON_RAID_OWNED_PET_HEALTH_DELTA,
+-    UNITHOOK_ON_RAID_AURA_EFFECT_CANDIDATE,
+-    UNITHOOK_END
++    UNITHOOK_ON_RAID_AURA_EFFECT_CANDIDATE,
++    UNITHOOK_ON_RAID_DISRUPTION_CANDIDATE,
++    UNITHOOK_END
+ };
+ 
+ enum ReputationRank : uint8;
+@@ -125,7 +126,10 @@
+     virtual void OnRaidOwnedPetHealthDelta(Unit const* /*pet*/, Player const* /*owner*/, Unit const* /*target*/, int32 /*healthDelta*/) { }
+ 
+     // Default handler returned; not proof that an effect changed gameplay.
+-    virtual void OnRaidAuraEffectCandidate(Unit const* /*caster*/, Unit const* /*target*/, uint32 /*spellId*/, uint32 /*effectIndex*/, uint32 /*auraType*/) { }
++    virtual void OnRaidAuraEffectCandidate(Unit const* /*caster*/, Unit const* /*target*/, uint32 /*spellId*/, uint32 /*effectIndex*/, uint32 /*auraType*/) { }
++
++    // Observed dispel reduction or stopped cast; not encounter participation proof.
++    virtual void OnRaidDisruptionCandidate(Unit const* /*actor*/, Unit const* /*target*/, uint32 /*actionSpell*/, uint32 /*affectedSpell*/, bool /*interrupt*/, uint32 /*before*/, uint32 /*after*/) { }
+ };
+ 
+ #endif
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -594,7 +594,8 @@
+     void OnRaidHealthDelta(Unit const* actor, Unit const* target, int32 healthDelta);
+     void OnRaidPreRewardKill(Unit const* killer, Unit const* victim);
+     void OnRaidOwnedPetHealthDelta(Unit const* pet, Player const* owner, Unit const* target, int32 healthDelta);
+-    void OnRaidAuraEffectCandidate(Unit const* caster, Unit const* target, uint32 spellId, uint32 effectIndex, uint32 auraType);
++    void OnRaidAuraEffectCandidate(Unit const* caster, Unit const* target, uint32 spellId, uint32 effectIndex, uint32 auraType);
++    void OnRaidDisruptionCandidate(Unit const* actor, Unit const* target, uint32 actionSpell, uint32 affectedSpell, bool interrupt, uint32 before, uint32 after);
+     void ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo);
+     void ModifyMeleeDamage(Unit* target, Unit* attacker, uint32& damage);
+     void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo);
+diff --git a/src/server/game/Scripting/ScriptDefines/UnitScript.cpp b/src/server/game/Scripting/ScriptDefines/UnitScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/UnitScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/UnitScript.cpp
+@@ -44,10 +44,15 @@
+     CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_OWNED_PET_HEALTH_DELTA, script->OnRaidOwnedPetHealthDelta(pet, owner, target, healthDelta));
+ }
+ 
+-void ScriptMgr::OnRaidAuraEffectCandidate(Unit const* caster, Unit const* target, uint32 spellId, uint32 effectIndex, uint32 auraType)
+-{
+-    CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_AURA_EFFECT_CANDIDATE, script->OnRaidAuraEffectCandidate(caster, target, spellId, effectIndex, auraType));
+-}
++void ScriptMgr::OnRaidAuraEffectCandidate(Unit const* caster, Unit const* target, uint32 spellId, uint32 effectIndex, uint32 auraType)
++{
++    CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_AURA_EFFECT_CANDIDATE, script->OnRaidAuraEffectCandidate(caster, target, spellId, effectIndex, auraType));
++}
++
++void ScriptMgr::OnRaidDisruptionCandidate(Unit const* actor, Unit const* target, uint32 actionSpell, uint32 affectedSpell, bool interrupt, uint32 before, uint32 after)
++{
++    CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_RAID_DISRUPTION_CANDIDATE, script->OnRaidDisruptionCandidate(actor, target, actionSpell, affectedSpell, interrupt, before, after));
++}
+ 
+ void ScriptMgr::ModifyPeriodicDamageAurasTick(Unit* target, Unit* attacker, uint32& damage, SpellInfo const* spellInfo)
+ {
+diff --git a/src/server/game/Spells/SpellEffects.cpp b/src/server/game/Spells/SpellEffects.cpp
+--- a/src/server/game/Spells/SpellEffects.cpp
++++ b/src/server/game/Spells/SpellEffects.cpp
+@@ -2823,7 +2823,29 @@
+         // Send dispelled spell info
+         dataSuccess << uint32(itr->first->GetId());              // Spell Id
+         dataSuccess << uint8(0);                        // 0 - dispelled !=0 cleansed
+-        unitTarget->RemoveAurasDueToSpellByDispel(itr->first->GetId(), m_spellInfo->Id, itr->first->GetCasterGUID(), unitCaster, itr->second);
++        // Snapshot the selected live aura, not the predicted successful roll.
++        uint32 const observedSpell = itr->first->GetId();
++        ObjectGuid const observedCaster = itr->first->GetCasterGUID();
++        Aura const* observedAura = unitTarget->GetAura(observedSpell, observedCaster);
++        bool const observeDispel = unitCaster->IsPlayer() && unitCaster->IsInWorld() && unitTarget->IsInWorld() &&
++            unitCaster->FindMap() && unitCaster->FindMap() == unitTarget->FindMap() && unitCaster->FindMap()->IsRaid() &&
++            observedAura == itr->first && observedAura->GetApplicationOfTarget(unitTarget->GetGUID());
++        bool const observedCharges = observeDispel && observedAura->GetSpellInfo()->HasAttribute(SPELL_ATTR7_DISPEL_REMOVES_CHARGES);
++        uint32 const observedBefore = observeDispel ? (observedCharges ? observedAura->GetCharges() : observedAura->GetStackAmount()) : 0;
++        unitTarget->RemoveAurasDueToSpellByDispel(itr->first->GetId(), m_spellInfo->Id, itr->first->GetCasterGUID(), unitCaster, itr->second);
++        // Do not dereference the preimage after removal; re-query the target.
++        // Replacement with a different application is ambiguous and refused.
++        if (observeDispel && observedBefore)
++        {
++            Aura const* remaining = unitTarget->GetAura(observedSpell, observedCaster);
++            if (!remaining || remaining == observedAura)
++            {
++                uint32 const observedAfter = remaining ? (observedCharges ? remaining->GetCharges() : remaining->GetStackAmount()) : 0;
++                if (observedAfter < observedBefore && unitCaster->IsInWorld() && unitTarget->IsInWorld() &&
++                    unitCaster->FindMap() && unitCaster->FindMap() == unitTarget->FindMap() && unitCaster->FindMap()->IsRaid())
++                    sScriptMgr->OnRaidDisruptionCandidate(unitCaster, unitTarget, m_spellInfo->Id, observedSpell, false, observedBefore, observedAfter);
++            }
++        }
+     }
+     unitCaster->SendMessageToSet(&dataSuccess, true);
+ 
+@@ -3972,7 +3994,22 @@
+                     unitTarget->ProhibitSpellSchool(curSpellInfo->GetSchoolMask(), duration/*spellInfo->GetDuration()*/);
+                 }
+                 ExecuteLogEffectInterruptCast(effIndex, unitTarget, curSpellInfo->Id);
+-                unitTarget->InterruptSpell(CurrentSpellTypes(i), false);
++                // Capture the original active cast just before the native call.
++                Unit const* observedActor = m_caster->ToUnit();
++                bool const observeInterrupt = observedActor && observedActor->IsPlayer() &&
++                    observedActor->IsInWorld() && unitTarget->IsInWorld() && unitTarget->IsCreature() &&
++                    observedActor->FindMap() && observedActor->FindMap() == unitTarget->FindMap() && observedActor->FindMap()->IsRaid() &&
++                    unitTarget->GetCurrentSpell(CurrentSpellTypes(i)) == spell && spell->getState() != SPELL_STATE_FINISHED;
++                uint32 const observedInterruptedSpell = curSpellInfo->Id;
++                unitTarget->InterruptSpell(CurrentSpellTypes(i), false);
++                if (observeInterrupt)
++                {
++                    Spell const* remaining = unitTarget->GetCurrentSpell(CurrentSpellTypes(i));
++                    if ((!remaining || (remaining == spell && remaining->getState() == SPELL_STATE_FINISHED)) &&
++                        observedActor->IsInWorld() && unitTarget->IsInWorld() &&
++                        observedActor->FindMap() && observedActor->FindMap() == unitTarget->FindMap() && observedActor->FindMap()->IsRaid())
++                        sScriptMgr->OnRaidDisruptionCandidate(observedActor, unitTarget, m_spellInfo->Id, observedInterruptedSpell, true, 1, 0);
++                }
+             }
+         }
+     }

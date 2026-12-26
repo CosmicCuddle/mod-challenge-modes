@@ -1,0 +1,29 @@
+name: Challenge Modes Stage 4 achievement and title collision checks
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - 'development/stage-04/hardcore-achievement-title-character-readonly-export.sql'
+      - 'development/stage-04/hardcore-full-catalogue-character-readonly-export.sql'
+      - 'development/stage-04/hardcore-full-catalogue-reference-readonly-export.sql'
+      - 'development/stage-04/hardcore-achievement-catalogue-proposal.json'
+      - 'tests/challenge_achievement_title_collision_mysql_test.py'
+      - '.github/workflows/naxxramas-stage-04-title-collision.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collision:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test on disposable hosted MySQL
+        env:
+          MYSQL_PWD: root
+        run: |
+          sudo systemctl start mysql.service
+          python3 tests/challenge_achievement_title_collision_mysql_test.py

@@ -4,6 +4,9 @@
 
 // From SC
 void AddSC_mod_challenge_modes();
+#if defined(NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC == 1
+void AddSC_NaxxChallengeRaidLifetimeDiagnostic();
+#endif
 
 // Add all
 // cf. the naming convention https://github.com/azerothcore/azerothcore-wotlk/blob/master/doc/changelog/master.md#how-to-upgrade-4
@@ -11,4 +14,7 @@ void AddSC_mod_challenge_modes();
 void Addmod_challenge_modesScripts()
 {
     AddSC_mod_challenge_modes();
+#if defined(NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC) && NAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC == 1
+    AddSC_NaxxChallengeRaidLifetimeDiagnostic();
+#endif
 }

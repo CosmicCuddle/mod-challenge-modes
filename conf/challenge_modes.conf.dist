@@ -130,3 +130,39 @@ IronMan.ItemRewardAmount = 1
 IronMan.DisableLevel = 0
 IronMan.XPMultiplier = 1
 IronMan.AchievementReward = ""
+
+# Private staff-only Stage 6 preview, never a public catalogue or enrollment.
+# Requires existing isolated development snapshot mode and staff eligibility.
+# Explicit rule-mask allowlist (canonical comma-separated unsigned masks),
+# version > 0. Empty/default values refuse all codes. Pricing remains disabled
+# unless the separate preset-preview switch below is enabled.
+# Do not enable on production. No public approval implied by these settings.
+ChallengeModes.DevelopmentShrinePreview = 0
+ChallengeModes.DevelopmentShrineVersion = 0
+ChallengeModes.DevelopmentShrineMasks = ""
+
+# Private preview only: permit the approved Cost of Living preset (mask 512)
+# alone or in explicitly listed compatible combinations. Empty rate options
+# allow only the preset. No enrollment or native pricing activation.
+# Never enable on production.
+ChallengeModes.DevelopmentShrinePresetPreview = 0
+# Private fixture only: seven slash-separated lists in riding/mount/class/
+# profession/vendor/flight/repair order, each sorted unique integer quarter
+# values 4..20 and retaining its preset value. Empty = preset only.
+# Example syntax (not approved public settings): 10,11/10/12/8/6/8/8
+ChallengeModes.DevelopmentShrineRateOptions = ""
+
+# Independent private review checkpoint, persisted in protected operator config.
+# Both fields mandatory when the private Shrine preview is enabled. They bind
+# NXC-PRIVATE-IMAGE-1 bytes, not the public manifest JSON digest. No auto-write,
+# auto-approval, or fallback after restart. Keep config under operator control.
+# Zero/empty defaults refuse all private previews until independently reviewed.
+ChallengeModes.DevelopmentShrineCheckpointVersion = 0
+ChallengeModes.DevelopmentShrineCheckpointSHA256 = ""
+
+# Isolated startup-only catalogue log export for private operator review.
+# Requires DevelopmentSnapshotRead, valid isolated schema, ChallengeModes.Enable,
+# player settings and explicit test catalogue. DevelopmentShrinePreview MUST
+# be disabled. Never enable on production; output contains private reward config.
+# The exported fingerprint is NOT approval; no checkpoint is written.
+ChallengeModes.DevelopmentShrineExport = 0
