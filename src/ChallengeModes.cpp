@@ -1033,7 +1033,9 @@ NaxxChallenge::ShrineSelection::EntryCheck CheckIsolatedEntryState(
     auto const marker=HasSnapshotMarker(guid);
     // Preserve the original short circuit; do not interpret a failed read
     // or an existing run/marker as fresh enrollment eligibility.
-    return CheckEntryHistory(marker,marker && !*marker && LoadRun(guid).state==LoadState::Absent);
+    return CheckEntryHistory(marker,marker && !*marker &&
+        LoadRun(guid).state==LoadState::Absent &&
+        ReadPaymentFence(guid)==PaymentFenceState::Clear);
 }
 
 char const* PrivateEntryRefusal(NaxxChallenge::ShrineSelection::EntryCheck check)
@@ -1045,7 +1047,7 @@ char const* PrivateEntryRefusal(NaxxChallenge::ShrineSelection::EntryCheck check
         case EntryCheck::UnknownItem: return "Private Shrine review refused: equipped item data unavailable.";
         case EntryCheck::NotSelfCrafted: return "Private Shrine review refused: equipped item does not meet the self-crafted rule.";
         case EntryCheck::Quality: return "Private Shrine review refused: equipped item exceeds the allowed quality.";
-        case EntryCheck::PriorStateUnclear: return "Private Shrine review refused: previous challenge state is not verified empty.";
+        case EntryCheck::PriorStateUnclear: return "Private Shrine review refused: previous challenge or payment state is not verified clear.";
         case EntryCheck::Pass: break;
     }
     return "Private Shrine review refused.";
@@ -1108,53 +1110,15 @@ public:
     }
 };
 
-void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask selected)
+void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask /*selected*/)
 {
-    using namespace NaxxChallenge;
-    if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
-        return;
-    auto snapshot = CaptureDevelopmentSelection(selected);
-    if (!snapshot)
-        return;
-
-    if (CheckIsolatedEntryState(player,selected)!=ShrineSelection::EntryCheck::Pass)
-        return;
-    auto const guid = player->GetGUID().GetCounter();
-    auto const now = static_cast<std::uint64_t>(GameTime::GetGameTime().count());
-    auto tx = CharacterDatabase.BeginTransaction();
-    if (!AppendNewRun(tx, guid, now, *snapshot))
-        return;
-
-    // Include the initial mirror in the same transaction. No live cache
-    // mutation before acknowledged commit, and never replace a non-empty run.
-    PlayerSettingVector mirror(HARDCORE_DEAD + 1);
-    for (auto const& rule : Rules)
-        if (IsLegacyRule(rule.slot))
-            mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
-    mirror[HARDCORE_DEAD].value = 0;
-    tx->Append(PlayerSettingsStore::PrepareReplaceStatement(guid, "mod-challenge-modes", mirror));
-    tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
-        guid, SnapshotMarkerSource);
-
-    // Rare staff-only isolated action; synchronous receipt avoids a gameplay
-    // interval between confirmation and enforcement. Production latency and
-    // map/session execution model require later integration review.
-    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
-    auto durable = LoadRun(guid);
-    auto durableMarker = HasSnapshotMarker(guid);
-    if (!acknowledged || !durableMarker || !*durableMarker ||
-        !MatchesInitialStoredRun(*snapshot,now,durable) ||
-        !SupportedDevelopmentSnapshot(*durable.run))
-    {
-        if (durable.state != LoadState::Absent || acknowledged || !durableMarker || *durableMarker)
-            player->GetSession()->KickPlayer("Challenge enrollment requires durable-state reconciliation");
-        return;
-    }
-
-    MirrorSnapshot(player, *durable.run);
-    player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(durable)));
-    player->CustomData.Erase(SnapshotDraftKey);
-    ChatHandler(player->GetSession()).PSendSysMessage("Development challenge selection confirmed.");
+    // Temporary convergence hold. The original isolated implementation
+    // is preserved at b4a008995418c9d6ba437699b74c05f3e2020aef.
+    // Replace this refusal only with actual protected enrollment and
+    // acknowledged owner-bound reconciliation. Never enable the old
+    // independent transaction merely because the native APIs compile.
+    if (player && player->GetSession())
+        ChatHandler(player->GetSession()).SendSysMessage("Protected challenge enrollment is unavailable during shared-core integration.");
 }
 
 }
@@ -1436,7 +1400,14 @@ public:
         // Read and validate before any automatic map/login resurrection.
         auto result = NaxxChallenge::LoadRun(guid);
         if (result.state == NaxxChallenge::LoadState::Absent && !*marker)
-            return true;
+        {
+            // An absent run does not make an outstanding local payment
+            // safe to ignore. This read is a refusal gate, not ownership.
+            if (NaxxChallenge::ReadPaymentFence(guid) == NaxxChallenge::PaymentFenceState::Clear)
+                return true;
+            LOG_ERROR("mod-challenge-modes", "Challenge payment state requires protected reconciliation for {}", guid);
+            return false;
+        }
         if (result.state != NaxxChallenge::LoadState::Loaded || !result.run ||
             !SupportedDevelopmentSnapshot(*result.run))
         {
@@ -2624,8 +2595,8 @@ public:
                         std::string((draft->selected & bit) ? "Remove " : "Add ") + std::string(rule.id),
                         0, rule.slot);
             }
-            if (CaptureDevelopmentSelection(draft->selected))
-                AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Confirm isolated test selection", 0, 100);
+            // Manual selections remain drafts. Do not advertise activation
+            // until the protected enrollment adapter is implemented.
             if (CapturePrivateShrineCatalogue())
                 AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Preview website selection code (staff test only)", 0, 101,
                     "Paste the private NXC1 selection code. No challenge will be activated.", 0, true);
