@@ -43,16 +43,25 @@ inline PaymentFenceState ReadPaymentFence(uint32 guid)
 {
     if (!guid)
         return PaymentFenceState::Unknown;
-    // COUNT yields a row even when no matching attempt exists. Never treat
-    // an empty/failed query as an absent journal entry.
+    // Inspect both representations in one read, including inconsistent
+    // keys belonging to, or pointing at, this character. A missing
+    // generated key must not hide an unresolved original attempt.
+    // This is only a local refusal gate, not an owner or terminal proof.
     auto result = CharacterDatabase.Query(
-        "SELECT COUNT(*) FROM naxx_challenge_payment_attempt WHERE open_guid={}", guid);
-    if (!result || result->Fetch()[0].IsNull())
+        "SELECT COUNT(*),COALESCE(SUM(CASE WHEN guid={} AND open_guid={} AND resolution=0 THEN 1 ELSE 0 END),0) "
+        "FROM naxx_challenge_payment_attempt WHERE open_guid={} OR "
+        "(guid={} AND (resolution=0 OR resolution IS NULL OR open_guid IS NOT NULL))",
+        guid, guid, guid, guid);
+    if (!result || result->GetRowCount()!=1 || result->GetFieldCount()!=2 ||
+        result->Fetch()[0].IsNull() || result->Fetch()[1].IsNull())
         return PaymentFenceState::Unknown;
     auto const count = result->Fetch()[0].Get<uint64>();
-    if (count > 1)
-        return PaymentFenceState::Unknown;
-    return count ? PaymentFenceState::Pending : PaymentFenceState::Clear;
+    auto const exact = result->Fetch()[1].Get<uint64>();
+    if (!count && !exact)
+        return PaymentFenceState::Clear;
+    if (count==1 && exact==1)
+        return PaymentFenceState::Pending;
+    return PaymentFenceState::Unknown;
 }
 
 inline bool AppendPaymentPreparation(CharacterDatabaseTransaction const& tx, PaymentPreparation const& record)
