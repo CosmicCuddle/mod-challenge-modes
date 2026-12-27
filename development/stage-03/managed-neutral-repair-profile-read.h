@@ -1,29 +1,30 @@
 // CosmicCuddle — first protected repair, read-only candidate.
-// For review against shared Core 536fb7f. Not registered or activated.
+// For review against shared Core 44c7fb5. Not registered or activated.
 // A successful profile read is NOT a writer token, quote or payment authority.
 #pragma once
 
 #include "ChallengeRunStorage.h"
 #include "ManagedRepairProfileEvidence.h"
 #include "ManagedNeutralRepairRead.h"
+#include "Player.h"
+#include "WorldSession.h"
 
 namespace NaxxChallenge::ManagedNeutralRepair
 {
 using Acore::ManagedRepairProfileEvidence::Image;
 using Acore::ManagedRepairProfileEvidence::Status;
 
-// The existing shared owner path must independently establish these facts.
-// Neither configuration, an empty query result, nor this function establishes
-// them. No production caller currently supplies them.
+// Independent schema and complete-history evidence is still required.
+// Neither the native owner observation, configuration, an empty query result,
+// nor this function establishes it. No production caller supplies it yet.
 struct ReadPrerequisites
 {
-    bool exactOwnerContext = false;
     bool stableReviewedSchema = false;
     bool completeOriginalRunAndSoulHistory = false;
 };
 
-inline Image Read(std::uint32_t guid, std::uint32_t account,
-    StoredRun const& expected, ReadPrerequisites const& proof)
+inline Image Read(Player const* player, StoredRun const& expected,
+    ReadPrerequisites const& proof)
 {
     auto refused = [] { Image image; image.status = Status::Refused; return image; };
     auto const* entry = expected.snapshot.Find(SETTING_COST_OF_LIVING);
@@ -32,12 +33,23 @@ inline Image Read(std::uint32_t guid, std::uint32_t account,
     // Narrow first integration fixture: CoL alone, no present or historic HC.
     // Do not treat an HC run, even a failed one, as having neutral benefits.
     // Other approved combinations remain required for final release.
-    if (!guid || !account || !proof.exactOwnerContext || !proof.stableReviewedSchema ||
+    if (!player || !player->GetGUID().IsPlayer() || !proof.stableReviewedSchema ||
         !proof.completeOriginalRunAndSoulHistory ||
         expected.snapshot.Selected() != Bit(SETTING_COST_OF_LIVING) ||
         !MatchesInitialStoredRun(expected.snapshot, expected.activatedAt,
             LoadResult{LoadState::Loaded, expected}) ||
         !entry->parameters.costOfLiving || !entry->parameters.costOfLiving->Valid())
+        return refused();
+
+    // Derive identity from the actual attached Player/session, not caller
+    // supplied numbers or an asserted owner flag. The core verifies the
+    // current callback, generation and exact retained reservation if any.
+    auto const* session = player->GetSession();
+    if (!session || !session->HasManagedRepairProfileOwner(player))
+        return refused();
+    auto const guid = player->GetGUID().GetCounter();
+    auto const account = session->GetAccountId();
+    if (!guid || !account)
         return refused();
 
     auto const& profile = *entry->parameters.costOfLiving;
@@ -58,9 +70,12 @@ inline Image Read(std::uint32_t guid, std::uint32_t account,
 
     // The fixed core reader alone owns its reviewed read-observation
     // accounting and metadata preflight. No public raw SQL exemption.
-    // A match verifies the expected durable image, not the independent
-    // owner or complete-history prerequisites above.
-    if (!Reader::Matches(durable))
+    // A match verifies the expected durable image, not complete history.
+    // Recheck the same owner after the synchronous fixed observation; no
+    // result authorizes mutation or replaces the writer's effect-time check.
+    if (!Reader::Matches(durable) || player->GetSession() != session ||
+        player->GetGUID().GetCounter() != guid || session->GetAccountId() != account ||
+        !session->HasManagedRepairProfileOwner(player))
         return refused();
 
     Image image;

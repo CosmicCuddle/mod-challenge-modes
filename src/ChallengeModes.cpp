@@ -1435,13 +1435,21 @@ public:
             return false;
         }
 
-        // Temporary convergence hold: the shared writer has not yet exposed
-        // a native verified admission/reconciliation result. A valid read is
-        // not permission to hydrate an attached run and execute its later
-        // reward/mirror callbacks. Refuse before map recovery or resurrection.
-        // Restore local cache hydration only with that actual owner boundary;
-        // never infer authority from an empty journal or a configuration flag.
-        LOG_ERROR("mod-challenge-modes", "Challenge snapshot requires protected owner admission for {}", guid);
+        // The native predicate observes the exact consumed managed holder
+        // during LoadFromDB; an ordinary or direct login cannot supply it.
+        // It is not permission to execute later reward/mirror callbacks.
+        auto const* session = player->GetSession();
+        if (!session || !session->HasManagedPersistentAdmissionOwner(player))
+        {
+            LOG_ERROR("mod-challenge-modes", "Challenge snapshot requires protected owner admission for {}", guid);
+            return false;
+        }
+
+        // Even a matched native owner does not yet attest producer coverage,
+        // stable schema or protected reward reconciliation. Keep this temporary
+        // development hold until those boundaries exist. No cache hydration,
+        // automatic resurrection, marker or reward write is authorized here.
+        LOG_ERROR("mod-challenge-modes", "Challenge snapshot requires protected reconciliation before admission for {}", guid);
         return false;
     }
 
