@@ -4,6 +4,8 @@
 
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
+#include "ChallengeRewardOperationPlan.h"
+#include <bit>
 #include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
 #include "ChallengeLevelLifecycleObservation.h"
@@ -153,6 +155,19 @@ std::optional<bool> HasSnapshotMarker(uint32 guid)
 }
 constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
 
+// Exact event retained by the existing cache, not a durable receipt.
+// No Player or WorldSession pointer is retained across callbacks.
+struct PendingSnapshotHardcoreDeath
+{
+    enum class Phase { Captured, Pending, Reconciled, Held, Verified };
+    uint32 guid, account;
+    NaxxChallenge::StoredRun original;
+    NaxxChallenge::HardcoreRecovery::DeathEvidence event;
+    Phase phase = Phase::Captured;
+    uint64 operation = 0;
+    std::optional<NaxxChallenge::RewardOperationPlan::Ledger> originalClaims;
+};
+
 struct ChallengeSnapshotCache final : DataMap::Base
 {
     explicit ChallengeSnapshotCache(NaxxChallenge::LoadResult result)
@@ -160,6 +175,7 @@ struct ChallengeSnapshotCache final : DataMap::Base
     NaxxChallenge::LoadResult loaded;
     uint32 claimedTalents = 0;
     bool semiDeathHandled = false;
+    std::optional<PendingSnapshotHardcoreDeath> hardcoreDeath;
 #if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
     // Existing cache lifetime bounds the observation; never persisted.
     mutable NaxxChallenge::LevelLifecycleObservation::Trace levelLifecycleTrace;
@@ -274,11 +290,19 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
     return true;
 }
 
+bool HasUnsettledSnapshotHardcoreDeath(ChallengeSnapshotCache const& cache)
+{
+    return cache.hardcoreDeath &&
+        cache.hardcoreDeath->phase != PendingSnapshotHardcoreDeath::Phase::Verified;
+}
+
 NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* player, ChallengeModeSettings slot)
 {
     auto const* cache = GetSnapshotCache(player);
     if (!cache || !cache->loaded.run)
         return nullptr;
+    if (slot == SETTING_HARDCORE && HasUnsettledSnapshotHardcoreDeath(*cache))
+        return nullptr; // Stop further Hardcore credit from the captured death.
     auto const& run = *cache->loaded.run;
     auto const state = run.lifecycle.find(slot);
     if (state == run.lifecycle.end() || state->second.status != NaxxChallenge::RuleStatus::Active)
@@ -666,40 +690,177 @@ bool SnapshotHardcoreLocked(Player const* player)
         it->second.status != NaxxChallenge::RuleStatus::Completed;
 }
 
-bool RecordSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
+// The native death hook captures facts only. It is not assumed to run in
+// the world-manager owner callback or to have durable writer authority.
+enum class DeathCapture { NotApplicable, Captured, AlreadyCaptured, Refused };
+
+DeathCapture CaptureSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
 {
     using namespace NaxxChallenge;
-    auto const& run = *cache.loaded.run;
-    auto const it = run.lifecycle.find(SETTING_HARDCORE);
-    if (it == run.lifecycle.end() || it->second.status != RuleStatus::Active)
-        return true;
-
-    auto const guid = player->GetGUID().GetCounter();
-    auto const level = player->GetLevel();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (!level || now < run.activatedAt)
-        return false;
-    auto tx = CharacterDatabase.BeginTransaction();
-    // The unique death row and failed status commit together. No duplicate
-    // event may change the original death level or grant more HC rewards.
-    tx->Append("INSERT INTO naxx_challenge_hardcore_death (guid,rule_id,death_level,died_at) "
-        "VALUES ({},(SELECT rule_id FROM naxx_challenge_rule WHERE guid={} "
-        "AND rule_id='hardcore' AND status='active'),{},{})",
-        guid, guid, static_cast<unsigned>(level), now);
-    tx->Append("UPDATE naxx_challenge_rule SET status='failed',ended_at={} "
-        "WHERE guid={} AND rule_id='hardcore' AND status='active'", now, guid);
-    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
-    auto durable = LoadRun(guid);
-    if (!MatchesHardcoreDeathTransition(run,{static_cast<std::uint8_t>(level),now},durable))
-        return false;
-    // Preserve the original death hold on uncertain acknowledgement; an
-    // exact domain read alone cannot release the future shared writer.
-    if (!acknowledged)
-        return false;
-    cache.loaded = std::move(durable);
-    MirrorSnapshot(player, *cache.loaded.run);
-    return true;
+    if (!player || !cache.loaded.run) return DeathCapture::Refused;
+    auto const& run=*cache.loaded.run;
+    auto const it=run.lifecycle.find(SETTING_HARDCORE);
+    if(cache.hardcoreDeath) return DeathCapture::AlreadyCaptured;
+    if(it==run.lifecycle.end() || it->second.status!=RuleStatus::Active)
+        return DeathCapture::NotApplicable;
+    auto const* session=player->GetSession();
+    auto const guid=player->GetGUID().GetCounter();
+    auto const level=player->GetLevel();
+    auto const now=GameTime::GetGameTime().count();
+    if(!session || session->GetPlayer()!=player || !guid || !session->GetAccountId() ||
+        player->IsAlive() || !level || level>255 || now<=0 ||
+        static_cast<uint64>(now)<run.activatedAt || !run.snapshot.Find(SETTING_HARDCORE) ||
+        it->second!=StoredRuleState{RuleStatus::Active,0,std::nullopt} ||
+        run.recoveryState!=HardcoreRecovery::State::NotFailed || run.recoveryReceipt)
+        return DeathCapture::Refused;
+    cache.hardcoreDeath.emplace(PendingSnapshotHardcoreDeath{
+        guid,session->GetAccountId(),run,{static_cast<std::uint8_t>(level),static_cast<uint64>(now)},
+        PendingSnapshotHardcoreDeath::Phase::Captured,0,std::nullopt});
+    return DeathCapture::Captured;
 }
+
+#if defined(COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION == 1
+// Whole generic claim image, including item claims. Dedicated reward history,
+// stable schema and original event ordering require independent core proof.
+std::optional<NaxxChallenge::RewardOperationPlan::Ledger>
+ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
+{
+    namespace RP=NaxxChallenge::RewardOperationPlan;
+    using namespace NaxxChallenge;
+    auto result=CharacterDatabase.Query(
+        "SELECT q.guid,q.rule_id,q.level,q.reward_kind,q.claimed_at,m.reward_value "
+        "FROM (SELECT {} AS guid) requested LEFT JOIN naxx_challenge_reward_claim q ON q.guid=requested.guid "
+        "LEFT JOIN naxx_challenge_milestone m ON m.guid=q.guid AND m.rule_id=q.rule_id "
+        "AND m.level=q.level AND m.reward_kind=q.reward_kind",pending.guid);
+    if(!result || result->GetFieldCount()!=6) return std::nullopt;
+    RP::Ledger ledger;
+    do
+    {
+        auto const* f=result->Fetch();
+        if(f[0].IsNull())
+        {
+            if(result->GetRowCount()!=1 || !f[1].IsNull() || !f[2].IsNull() ||
+                !f[3].IsNull() || !f[4].IsNull() || !f[5].IsNull()) return std::nullopt;
+            return ledger;
+        }
+        if(f[0].Get<uint32>()!=pending.guid || f[1].IsNull() || f[2].IsNull() ||
+            f[3].IsNull() || f[4].IsNull() || f[5].IsNull()) return std::nullopt;
+        auto const* rule=FindRule(f[1].Get<std::string>());
+        auto const* entry=rule ? pending.original.snapshot.Find(rule->slot):nullptr;
+        if(!entry) return std::nullopt;
+        auto const level=f[2].Get<uint8>();
+        auto const kindName=f[3].Get<std::string>();
+        std::optional<RP::Kind> kind;
+        if(kindName=="title") kind=RP::Kind::Title;
+        else if(kindName=="talent") kind=RP::Kind::Talent;
+        else if(kindName=="item") kind=RP::Kind::Item;
+        else if(kindName=="achievement") kind=RP::Kind::Achievement;
+        if(!kind || level<2) return std::nullopt;
+        auto const* rewards=RP::Rewards(entry->parameters,*kind);
+        auto const found=rewards->find(level);
+        auto const value=f[5].Get<uint32>();
+        auto const time=f[4].Get<uint64>();
+        auto const life=pending.original.lifecycle.find(rule->slot);
+        if(life==pending.original.lifecycle.end() ||
+            (life->second.status!=RuleStatus::Active && time>life->second.endedAt) ||
+            found==rewards->end() || !value || value!=found->second ||
+            time<pending.original.activatedAt || time>pending.event.diedAt ||
+            (entry->parameters.disableLevel && level>entry->parameters.disableLevel) ||
+            !ledger.emplace(RP::Key{rule->slot,level,*kind},RP::Claim{value,time}).second)
+            return std::nullopt;
+    } while(result->NextRow());
+    return ledger;
+}
+
+// Review candidate only: no caller registered. Only the commissioned
+// original world-owner driver may call this, never a timer or login replay.
+[[maybe_unused]] void AdvanceSnapshotHardcoreDeathOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotHardcoreDeath::Phase;
+    using Result=WorldSession::ManagedChallengeDeathResult;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    auto* cache=player ? player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    auto* session=player ? player->GetSession():nullptr;
+    if(!cache || !cache->loaded.run || !cache->hardcoreDeath || !session ||
+        !session->IsAltProgressionOwnerCallback(player) || session->GetPlayer()!=player)
+        return;
+    auto& pending=*cache->hardcoreDeath;
+    if(pending.phase==Phase::Held || pending.phase==Phase::Verified) return;
+    auto hold=[&] { pending.phase=Phase::Held; };
+    if(player->GetGUID().GetCounter()!=pending.guid || session->GetAccountId()!=pending.account ||
+        player->IsAlive() || player->GetLevel()!=pending.event.level)
+    {
+        hold();
+        return;
+    }
+    if(pending.phase==Phase::Captured)
+    {
+        auto const* entry=pending.original.snapshot.Find(SETTING_HARDCORE);
+        auto const original=LoadRun(pending.guid);
+        auto claims=ReadOriginalDeathClaims(pending);
+        if(!entry || HasGenericRewardCollision(pending.original.snapshot) ||
+            !RewardOperationPlan::SameRun(pending.original,cache->loaded) ||
+            !RewardOperationPlan::SameRun(pending.original,original) || !claims ||
+            !session->IsAltProgressionOwnerCallback(player))
+        {
+            hold();
+            return;
+        }
+        pending.originalClaims=std::move(claims);
+        WorldSession::ManagedChallengeHardcoreDeathRequest request;
+        request.activated=pending.original.activatedAt;
+        request.diedAt=pending.event.diedAt;
+        request.schema=pending.original.snapshot.SchemaVersion();
+        request.handler=entry->handlerVersion;
+        request.xpBits=std::bit_cast<uint32>(entry->parameters.xpMultiplier);
+        request.disableLevel=entry->parameters.disableLevel;
+        request.itemRewardAmount=entry->parameters.itemRewardAmount;
+        request.deathLevel=pending.event.level;
+        pending.phase=Phase::Held;
+        auto const submitted=session->RequestManagedChallengeHardcoreDeath(request);
+        pending.operation=submitted.operation;
+        if(submitted.state==Submission::Pending && submitted.operation)
+            pending.phase=Phase::Pending;
+        return;
+    }
+    auto const result=session->InspectManagedChallengeHardcoreDeath(pending.operation);
+    if(result==Result::Pending) return;
+    if(result!=Result::NeedsReconciliation)
+    {
+        hold(); // Unknown/held is not a receipt. Do not resubmit.
+        return;
+    }
+    if(pending.phase==Phase::Pending)
+    {
+        auto durable=LoadRun(pending.guid);
+        auto claims=ReadOriginalDeathClaims(pending);
+        if(!pending.originalClaims || !claims || *claims!=*pending.originalClaims ||
+            !RewardOperationPlan::SameRun(pending.original,cache->loaded) ||
+            !MatchesHardcoreDeathTransition(pending.original,pending.event,durable) ||
+            !session->IsAltProgressionOwnerCallback(player))
+        {
+            hold();
+            return;
+        }
+        cache->loaded=std::move(durable);
+        // Only the original Hardcore mirror slots change, exactly once.
+        player->UpdatePlayerSetting("mod-challenge-modes",SETTING_HARDCORE,1);
+        player->UpdatePlayerSetting("mod-challenge-modes",HARDCORE_DEAD,1);
+        ApplySnapshotMaintenancePolicy(player,*cache->loaded.run);
+        pending.phase=Phase::Reconciled;
+    }
+    if(pending.phase!=Phase::Reconciled ||
+        !MatchesHardcoreDeathTransition(pending.original,pending.event,cache->loaded))
+    {
+        hold();
+        return;
+    }
+    auto const confirmed=session->ConfirmManagedChallengeHardcoreDeath(pending.operation);
+    if(confirmed==Result::Verified) pending.phase=Phase::Verified;
+    else if(confirmed!=Result::Pending && confirmed!=Result::NeedsReconciliation) hold();
+}
+#endif
 
 // Replay only a captured creature-death penalty. Never delete a replacement
 // item in the same slot or apply a pending loss to a different owner.
@@ -2005,6 +2166,8 @@ void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
     // Never grant legacy live-config rewards to an enrolled snapshot.
     if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
     {
+        if (HasUnsettledSnapshotHardcoreDeath(*cache))
+            return; // Retain mandatory death before reward reconciliation.
         auto const* p = GetActiveSnapshotParameters(player, settingName);
         if (p && ((!p->titles.empty() && p->titles.begin()->first <= player->GetLevel()) ||
             (!p->talents.empty() && p->talents.begin()->first <= player->GetLevel()) ||
@@ -2107,11 +2270,15 @@ public:
         auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
         if (!cache || !cache->loaded.run)
             return;
-        if (!RecordSnapshotHardcoreDeath(player, *cache))
+        auto const captured=CaptureSnapshotHardcoreDeath(player,*cache);
+        if(captured==DeathCapture::Refused)
         {
-            LOG_ERROR("mod-challenge-modes", "Hardcore death persistence requires intervention for character {}", player->GetGUID().GetCounter());
-            player->GetSession()->KickPlayer("Hardcore death requires durable-state reconciliation");
+            LOG_ERROR("mod-challenge-modes", "Hardcore death capture requires intervention for character {}", player->GetGUID().GetCounter());
+            if(player->GetSession())
+                player->GetSession()->KickPlayer("Hardcore death requires durable-state reconciliation");
         }
+        // Capture is not durable completion. Existing enrolled-character
+        // admission/enrollment holds remain until the native driver exists.
     }
 
     bool OnPlayerCanResurrect(Player* player) override
