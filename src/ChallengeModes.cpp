@@ -1559,6 +1559,7 @@ uint32 ChallengeModes::getDisableLevel(ChallengeModeSettings setting) const
             return questXpOnlyDisableLevel;
         case SETTING_IRON_MAN:
             return ironManDisableLevel;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1585,6 +1586,7 @@ float ChallengeModes::getXpBonusForChallenge(ChallengeModeSettings setting) cons
             return questXpOnlyXpBonus;
         case SETTING_IRON_MAN:
             return ironManXpBonus;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1611,6 +1613,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getTitleMapForChallenge
             return &questXpOnlyTitleRewards;
         case SETTING_IRON_MAN:
             return &ironManTitleRewards;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1637,6 +1640,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getTalentMapForChalleng
             return &questXpOnlyTalentRewards;
         case SETTING_IRON_MAN:
             return &ironManTalentRewards;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1663,6 +1667,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getItemMapForChallenge(
             return &questXpOnlyItemRewards;
         case SETTING_IRON_MAN:
             return &ironManItemRewards;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1689,6 +1694,7 @@ uint32 ChallengeModes::getItemRewardAmount(ChallengeModeSettings setting) const
             return questXpOnlyItemRewardAmount;
         case SETTING_IRON_MAN:
             return ironManItemRewardAmount;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1715,6 +1721,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getAchievementMapForCha
             return &questXpOnlyAchievementReward;
         case SETTING_IRON_MAN:
             return &ironManAchievementReward;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
