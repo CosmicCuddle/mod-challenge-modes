@@ -89,6 +89,37 @@ inline bool MatchesHardcoreDeathTransition(StoredRun const& before,
     return true;
 }
 
+// Exact domain postimage of the original completion request. This is NOT
+// an owner token, commit receipt, claim proof or permission to release a lane.
+inline bool MatchesCompletionTransition(StoredRun const& before,RuleMask completing,
+    std::uint64_t endedAt,LoadResult const& loaded)
+{
+    if(!before.activatedAt || !completing || (completing & before.snapshot.Selected())!=completing ||
+        endedAt<before.activatedAt || loaded.state!=LoadState::Loaded || !loaded.run)
+        return false;
+    auto const& after=*loaded.run;
+    if(after.activatedAt!=before.activatedAt || !SameFrozenRunSnapshot(before.snapshot,after.snapshot) ||
+        before.lifecycle.size()!=before.snapshot.Entries().size() ||
+        after.lifecycle.size()!=before.lifecycle.size() ||
+        before.recoveryState!=after.recoveryState || before.recoveryReceipt!=after.recoveryReceipt)
+        return false;
+    for(auto const& entry:before.snapshot.Entries())
+    {
+        auto const original=before.lifecycle.find(entry.slot);
+        auto const current=after.lifecycle.find(entry.slot);
+        if(original==before.lifecycle.end() || current==after.lifecycle.end()) return false;
+        if(completing & Bit(entry.slot))
+        {
+            if(!entry.parameters.disableLevel ||
+                original->second!=StoredRuleState{RuleStatus::Active,0,std::nullopt} ||
+                current->second!=StoredRuleState{RuleStatus::Completed,endedAt,std::nullopt})
+                return false;
+        }
+        else if(original->second!=current->second) return false;
+    }
+    return true;
+}
+
 // Exact read-only recovery offer image. Pricing remains outside the old
 // isolated recovery preview scope. No receipt or resurrection authority.
 inline bool SameRecoveryOfferRun(StoredRun const& original,StoredRun const& current)

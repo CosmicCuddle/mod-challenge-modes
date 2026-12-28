@@ -216,6 +216,36 @@ int main()
     CHECK(otherSnapshot);
     altered.snapshot=*otherSnapshot;
     CHECK(!MatchesInitialStoredRun(*snapshot,100,{LoadState::Loaded,altered}));
+    // Completion readback requires the entire original immutable snapshot,
+    // exact transition and all unrelated lifecycle/recovery data unchanged.
+    auto completionParameters=parameters;
+    completionParameters.disableLevel=60;
+    auto completionSnapshot=RunSnapshot::Create({hardcore,{SETTING_SLOW_XP_GAIN,1,completionParameters}});
+    CHECK(completionSnapshot);
+    auto completionBefore=initial;
+    completionBefore.snapshot=*completionSnapshot;
+    auto completionAfter=completionBefore;
+    completionAfter.lifecycle.at(SETTING_SLOW_XP_GAIN)={RuleStatus::Completed,120};
+    auto const completionMask=Bit(SETTING_SLOW_XP_GAIN);
+    CHECK(MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Loaded,completionAfter}));
+    CHECK(!MatchesCompletionTransition(completionBefore,0,120,{LoadState::Loaded,completionAfter}));
+    CHECK(!MatchesCompletionTransition(completionBefore,Bit(SETTING_IRON_MAN),120,{LoadState::Loaded,completionAfter}));
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,121,{LoadState::Loaded,completionAfter}));
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,99,{LoadState::Loaded,completionAfter}));
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Unavailable,completionAfter}));
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Loaded,{}}));
+    CHECK(!MatchesCompletionTransition(completionAfter,completionMask,120,{LoadState::Loaded,completionAfter}));
+    auto badCompletion=completionAfter;
+    badCompletion.snapshot=*otherSnapshot;
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Loaded,badCompletion}));
+    badCompletion=completionAfter;badCompletion.lifecycle.at(SETTING_HARDCORE)={RuleStatus::Failed,120,10};
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Loaded,badCompletion}));
+    badCompletion=completionAfter;badCompletion.lifecycle.erase(SETTING_HARDCORE);
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Loaded,badCompletion}));
+    badCompletion=completionAfter;badCompletion.recoveryState=HardcoreRecovery::State::Recovered;
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Loaded,badCompletion}));
+    badCompletion=completionAfter;badCompletion.recoveryReceipt=HardcoreRecovery::RecoveryReceipt{};
+    CHECK(!MatchesCompletionTransition(completionBefore,completionMask,120,{LoadState::Loaded,badCompletion}));
     // Death readback permits only the original active HC rule to fail.
     // Both approved level boundaries retain their existing recovery semantics.
     auto deathBefore=initial;

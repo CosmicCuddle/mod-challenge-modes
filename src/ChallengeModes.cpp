@@ -603,19 +603,13 @@ bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& l
 
     bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
     auto durable = LoadRun(guid);
-    if (!durable.run || durable.state != LoadState::Loaded ||
-        durable.run->activatedAt != loaded.run->activatedAt ||
-        durable.run->snapshot.Selected() != loaded.run->snapshot.Selected() ||
+    if (!MatchesCompletionTransition(*loaded.run, completing, now, durable) ||
         !SupportedDevelopmentSnapshot(*durable.run))
         return false;
-    // A lost COMMIT acknowledgement can be reconciled by the durable status.
-    for (auto const& rule : Rules)
-        if ((completing & Bit(rule.slot)) &&
-            durable.run->lifecycle.at(rule.slot).status != RuleStatus::Completed)
-            return false;
-
+    // Domain readback is not original writer acknowledgement. The future
+    // shared operation must reconcile any ambiguous commit on its retained lane.
     if (!acknowledged)
-        LOG_WARN("mod-challenge-modes", "Development completion reconciled after ambiguous commit for {}", guid);
+        return false;
     loaded = std::move(durable);
     return true;
 }
@@ -698,8 +692,10 @@ bool RecordSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
     auto durable = LoadRun(guid);
     if (!MatchesHardcoreDeathTransition(run,{static_cast<std::uint8_t>(level),now},durable))
         return false;
+    // Preserve the original death hold on uncertain acknowledgement; an
+    // exact domain read alone cannot release the future shared writer.
     if (!acknowledged)
-        LOG_WARN("mod-challenge-modes", "Hardcore death reconciled after ambiguous commit for {}", guid);
+        return false;
     cache.loaded = std::move(durable);
     MirrorSnapshot(player, *cache.loaded.run);
     return true;
