@@ -6,6 +6,7 @@
 #include "ChallengeRunStorage.h"
 #include "ChallengeRewardOperationPlan.h"
 #include <bit>
+#include <array>
 #include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
 #include "ChallengeLevelLifecycleObservation.h"
@@ -34,6 +35,9 @@
 #include "WorldSession.h"
 #if defined(COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION == 1
 #include "ManagedChallengeRewardRequest.h"
+#endif
+#if defined(COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION == 1 && defined(COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION == 1
+#include "ManagedChallengeSemiPenaltyRequest.h"
 #endif
 #include "Trainer.h"
 #include "ItemTemplate.h"
@@ -187,6 +191,20 @@ struct PendingSnapshotRewardWork
     std::optional<NaxxChallenge::RewardOperationPlan::Completion> completion;
 };
 
+// Exact creature-death facts, not a durable intent or a native owner token.
+struct PendingSnapshotSemiPenalty
+{
+    struct Worn { uint32 item=0,entry=0,count=0; };
+    enum class Phase { Captured, Pending, Held, Verified };
+    uint32 guid,account;
+    NaxxChallenge::StoredRun original;
+    uint64 diedAt;
+    uint32 deathLevel,money;
+    std::array<Worn,19> worn{};
+    Phase phase=Phase::Captured;
+    uint64 operation=0;
+};
+
 struct ChallengeSnapshotCache final : DataMap::Base
 {
     explicit ChallengeSnapshotCache(NaxxChallenge::LoadResult result)
@@ -194,6 +212,7 @@ struct ChallengeSnapshotCache final : DataMap::Base
     NaxxChallenge::LoadResult loaded;
     uint32 claimedTalents = 0;
     bool semiDeathHandled = false;
+    std::optional<PendingSnapshotSemiPenalty> semiPenalty;
     std::optional<PendingSnapshotHardcoreDeath> hardcoreDeath;
     std::optional<PendingSnapshotRewardWork> rewardWork;
 #if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
@@ -314,6 +333,17 @@ bool HasUnsettledSnapshotHardcoreDeath(ChallengeSnapshotCache const& cache)
 {
     return cache.hardcoreDeath &&
         cache.hardcoreDeath->phase != PendingSnapshotHardcoreDeath::Phase::Verified;
+}
+
+bool HasUnsettledSnapshotSemiPenalty(ChallengeSnapshotCache const& cache)
+{
+    return cache.semiDeathHandled && (!cache.semiPenalty ||
+        cache.semiPenalty->phase!=PendingSnapshotSemiPenalty::Phase::Verified);
+}
+
+bool HasUnsettledSnapshotDeath(ChallengeSnapshotCache const& cache)
+{
+    return HasUnsettledSnapshotHardcoreDeath(cache) || HasUnsettledSnapshotSemiPenalty(cache);
 }
 
 NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* player, ChallengeModeSettings slot)
@@ -775,7 +805,7 @@ ReadOriginalGenericClaims(uint32 guid,NaxxChallenge::StoredRun const& original,u
 // has world-owner authority. A conflicting trigger is held, never substituted.
 bool CaptureSnapshotRewardWork(Player* player,ChallengeSnapshotCache& cache,uint8 oldLevel,bool login)
 {
-    if(!player || !cache.loaded.run || HasUnsettledSnapshotHardcoreDeath(cache)) return false;
+    if(!player || !cache.loaded.run || HasUnsettledSnapshotDeath(cache)) return false;
     auto const* session=player->GetSession();
     auto const now=GameTime::GetGameTime().count();
     if(!session || session->GetPlayer()!=player || !player->GetGUID().IsPlayer() ||
@@ -873,7 +903,7 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
     using Phase=PendingSnapshotRewardWork::Phase;
     using Submission=WorldSession::ManagedChallengeMailSubmission;
     auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
-    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotHardcoreDeath(*cache)) return;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotDeath(*cache)) return;
     auto& work=*cache->rewardWork;
     if(!MatchesRewardWorkOwner(player,work)) return;
     bool const completion=kind==RewardCore::ChallengeRewardBatchKind::Completion;
@@ -923,7 +953,7 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
     using Phase=PendingSnapshotRewardWork::Phase;
     using Result=WorldSession::ManagedChallengeRewardBatchResult;
     auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
-    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotHardcoreDeath(*cache)) return;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotDeath(*cache)) return;
     auto& work=*cache->rewardWork;
     if(!MatchesRewardWorkOwner(player,work) || (work.phase!=Phase::Pending && work.phase!=Phase::Reconciled)) return;
     auto* session=player->GetSession();
@@ -971,89 +1001,121 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
 }
 #endif
 
-// Replay only a captured creature-death penalty. Never delete a replacement
-// item in the same slot or apply a pending loss to a different owner.
-bool ReconcileDevelopmentSemiPenalty(Player* player)
+// Legacy incomplete debt cannot be replayed against a later inventory or
+// money image. Read-only admission check, not terminal receipt verification.
+bool NoUnresolvedSemiPenaltyRows(Player* player)
 {
-    auto const guid = player->GetGUID().GetCounter();
-    auto result = CharacterDatabase.Query(
-        "SELECT p.died_at,i.item_guid FROM (SELECT {} AS guid) requested "
-        "LEFT JOIN naxx_challenge_semi_pending p ON p.guid=requested.guid "
-        "LEFT JOIN naxx_challenge_semi_pending_item i ON i.guid=p.guid", guid);
-    if (!result)
-        return false;
-    if (result->Fetch()[0].IsNull())
-        return result->GetRowCount() == 1 && result->Fetch()[1].IsNull();
-
-    auto const diedAt = result->Fetch()[0].Get<uint64>();
-    if (!diedAt)
-        return false;
-    std::vector<uint8> slots;
-    do
-    {
-        auto const* f = result->Fetch();
-        if (f[0].Get<uint64>() != diedAt)
-            return false;
-        if (f[1].IsNull())
-        {
-            if (result->GetRowCount() != 1)
-                return false;
-            continue;
-        }
-        auto const itemGuid = f[1].Get<uint32>();
-        if (!itemGuid)
-            return false;
-        auto* item = player->GetItemByGuid(ObjectGuid::Create<HighGuid::Item>(itemGuid));
-        if (!item)
-        {
-            // May already have been removed by an interrupted operation.
-            // A surviving item outside loaded inventory needs manual review.
-            auto exists = CharacterDatabase.Query("SELECT COUNT(*) FROM item_instance WHERE guid={}", itemGuid);
-            if (!exists || exists->Fetch()[0].Get<uint64>())
-                return false;
-            continue;
-        }
-        if (item->GetBagSlot() != INVENTORY_SLOT_BAG_0 ||
-            item->GetSlot() >= EQUIPMENT_SLOT_END || !item->IsEquipped())
-            return false;
-        slots.push_back(item->GetSlot());
-    } while (result->NextRow());
-
-    // All targeted GUIDs validated before changing live state.
-    for (auto slot : slots)
-        player->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
-    player->SetMoney(0);
-
-    auto tx = CharacterDatabase.BeginTransaction();
-    player->SaveInventoryAndGoldToDB(tx);
-    tx->Append("DELETE FROM naxx_challenge_semi_pending WHERE guid={} AND died_at={}", guid, diedAt);
-    // Inventory removal, gold loss and pending marker clearance share a
-    // commit. On failure disconnect; do not retry a consumed save queue.
-    return CharacterDatabase.DirectCommitTransactionWithResult(tx);
+    auto const guid=player->GetGUID().GetCounter();
+    auto result=CharacterDatabase.Query(
+        "SELECT (SELECT COUNT(*) FROM naxx_challenge_semi_pending WHERE guid={}),"
+        "(SELECT COUNT(*) FROM naxx_challenge_semi_pending_item WHERE guid={})",guid,guid);
+    return result && result->GetRowCount()==1 && result->GetFieldCount()==2 &&
+        !result->Fetch()[0].IsNull() && !result->Fetch()[1].IsNull() &&
+        result->Fetch()[0].Get<uint64>()==0 && result->Fetch()[1].Get<uint64>()==0;
 }
 
-bool RecordDevelopmentSemiPenalty(Player* player)
+// Called ONLY from the existing creature-kill hook, after the native death
+// state is established. Preserve all 19 slots, including empty ones.
+bool CaptureSnapshotSemiPenalty(Player* player,ChallengeSnapshotCache& cache)
 {
-    auto const guid = player->GetGUID().GetCounter();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (!now)
+    using namespace NaxxChallenge;
+    static_assert(EQUIPMENT_SLOT_END==19);
+    if(cache.semiDeathHandled) return cache.semiPenalty.has_value();
+    cache.semiDeathHandled=true; // Fail closed even if capture cannot finish.
+    if(!player || !cache.loaded.run) return false;
+    auto const& run=*cache.loaded.run;
+    auto const life=run.lifecycle.find(SETTING_SEMI_HARDCORE);
+    auto const* session=player->GetSession();
+    auto const now=GameTime::GetGameTime().count();
+    if(!session || session->GetPlayer()!=player || !player->GetGUID().IsPlayer() ||
+        !player->GetGUID().GetCounter() || !session->GetAccountId() ||
+        player->IsAlive() || !player->GetLevel() || now<=0 ||
+        static_cast<uint64>(now)<run.activatedAt || !run.snapshot.Find(SETTING_SEMI_HARDCORE) ||
+        run.snapshot.Find(SETTING_HARDCORE) || life==run.lifecycle.end() ||
+        life->second!=StoredRuleState{RuleStatus::Active,0,std::nullopt})
         return false;
-    auto tx = CharacterDatabase.BeginTransaction();
-    tx->Append("INSERT INTO naxx_challenge_semi_pending (guid,rule_id,died_at) "
-        "VALUES ({},(SELECT rule_id FROM naxx_challenge_rule WHERE guid={} "
-        "AND rule_id='semi-hardcore' AND status='active'),{})", guid, guid, now);
-    for (uint8 slot = 0; slot < EQUIPMENT_SLOT_END; ++slot)
+    PendingSnapshotSemiPenalty pending{player->GetGUID().GetCounter(),session->GetAccountId(),
+        run,static_cast<uint64>(now),player->GetLevel(),player->GetMoney(),{},
+        PendingSnapshotSemiPenalty::Phase::Captured,0};
+    for(uint8 slot=0;slot<EQUIPMENT_SLOT_END;++slot)
     {
-        auto const* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-        if (item && item->IsEquipped())
-            tx->Append("INSERT INTO naxx_challenge_semi_pending_item (guid,item_guid) VALUES ({},{})",
-                guid, item->GetGUID().GetCounter());
+        auto const* item=player->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
+        if(!item) continue;
+        if(!item->IsEquipped() || item->GetOwnerGUID()!=player->GetGUID() ||
+            item->GetBagSlot()!=INVENTORY_SLOT_BAG_0 || item->GetSlot()!=slot ||
+            !item->GetGUID().GetCounter() || !item->GetEntry() || !item->GetCount())
+            return false;
+        auto const guid=item->GetGUID().GetCounter();
+        for(uint8 previous=0;previous<slot;++previous)
+            if(pending.worn[previous].item==guid) return false;
+        pending.worn[slot]={guid,item->GetEntry(),item->GetCount()};
     }
-    // Do not destroy anything without an acknowledged durable intent.
-    if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
-        return false;
-    return ReconcileDevelopmentSemiPenalty(player);
+    cache.semiPenalty.emplace(std::move(pending));
+    return true;
 }
+
+#if defined(COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION == 1 && defined(COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION == 1
+// Review only: native original event delivery and producer coverage must
+// commission this owner continuation. Never register a timer or login replay.
+[[maybe_unused]] void AdvanceSnapshotSemiPenaltyOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotSemiPenalty::Phase;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    using Result=WorldSession::ManagedChallengeSemiPenaltyResult;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    auto* session=player?player->GetSession():nullptr;
+    if(!cache || !cache->semiPenalty || !cache->loaded.run || !session ||
+        !session->IsAltProgressionOwnerCallback(player) || session->GetPlayer()!=player)
+        return;
+    auto& pending=*cache->semiPenalty;
+    if(pending.phase==Phase::Held || pending.phase==Phase::Verified) return;
+    auto hold=[&]{pending.phase=Phase::Held;};
+    if(player->GetGUID().GetCounter()!=pending.guid || session->GetAccountId()!=pending.account ||
+        player->IsAlive() || player->GetLevel()!=pending.deathLevel ||
+        !RewardOperationPlan::SameRun(pending.original,cache->loaded))
+    {hold();return;}
+    if(pending.phase==Phase::Captured)
+    {
+        auto const* entry=pending.original.snapshot.Find(SETTING_SEMI_HARDCORE);
+        if(!entry || !RewardOperationPlan::SameRun(pending.original,LoadRun(pending.guid)) ||
+            player->GetMoney()!=pending.money || !session->IsAltProgressionOwnerCallback(player))
+        {hold();return;}
+        Acore::CharacterWriteOrdering::ChallengeSemiPenaltyRequest request;
+        request.activated=pending.original.activatedAt;
+        request.diedAt=pending.diedAt;
+        request.schema=pending.original.snapshot.SchemaVersion();
+        request.handler=entry->handlerVersion;
+        request.xpBits=std::bit_cast<uint32>(entry->parameters.xpMultiplier);
+        request.disableLevel=entry->parameters.disableLevel;
+        request.itemRewardAmount=entry->parameters.itemRewardAmount;
+        request.deathLevel=pending.deathLevel;
+        request.money=pending.money;
+        for(uint8 slot=0;slot<EQUIPMENT_SLOT_END;++slot)
+        {
+            auto const& original=pending.worn[slot];
+            auto const* item=player->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
+            if(original.item ?
+                (!item || item->GetGUID().GetCounter()!=original.item ||
+                    item->GetOwnerGUID()!=player->GetGUID() || item->GetEntry()!=original.entry ||
+                    item->GetCount()!=original.count) : item!=nullptr)
+            {hold();return;}
+            request.worn[slot]={original.item,original.entry,original.count};
+        }
+        pending.phase=Phase::Held;
+        auto const submitted=session->RequestManagedChallengeSemiIntent(request);
+        pending.operation=submitted.operation;
+        if(submitted.state==Submission::Pending && submitted.operation) pending.phase=Phase::Pending;
+        return;
+    }
+    // Native driver alone stages and applies the inventory/gold effect on
+    // the original ticket. No SQL, item destruction, gold mutation or
+    // new operation here, including while its fresh release proof runs.
+    auto const result=session->AdvanceManagedChallengeSemiPenalty(pending.operation);
+    if(result==Result::Verified) pending.phase=Phase::Verified;
+    else if(result!=Result::Pending) hold();
+}
+#endif
 
 // No migration or overwrite of historical enabled/malformed/extended rows
 // in the isolated enrollment path.
@@ -2037,7 +2099,7 @@ public:
         if (cache && cache->loaded.run)
         {
             if (cache->loaded.run->snapshot.Find(SETTING_SEMI_HARDCORE) &&
-                !ReconcileDevelopmentSemiPenalty(player))
+                !NoUnresolvedSemiPenaltyRows(player))
             {
                 player->GetSession()->KickPlayer("Semi-Hardcore penalty requires reconciliation");
                 return;
@@ -2269,7 +2331,7 @@ void OnPlayerLevelChanged(Player* player, uint8 oldlevel) override
     // Never grant legacy live-config rewards to an enrolled snapshot.
     if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
     {
-        if (HasUnsettledSnapshotHardcoreDeath(*cache))
+        if (HasUnsettledSnapshotDeath(*cache))
             return; // Retain mandatory death before reward reconciliation.
         auto const* p = GetActiveSnapshotParameters(player, settingName);
         if (p && ((!p->titles.empty() && p->titles.begin()->first <= player->GetLevel()) ||
@@ -2369,7 +2431,8 @@ public:
 
     bool OnPlayerCanResurrect(Player* player) override
     {
-        return !SnapshotHardcoreLocked(player);
+        auto const* cache=GetSnapshotCache(player);
+        return !SnapshotHardcoreLocked(player) && !(cache && HasUnsettledSnapshotSemiPenalty(*cache));
     }
 
 
@@ -2463,8 +2526,7 @@ public:
         {
             if (!GetActiveSnapshotParameters(player, SETTING_SEMI_HARDCORE) || cache->semiDeathHandled)
                 return;
-            cache->semiDeathHandled = true;
-            if (!RecordDevelopmentSemiPenalty(player))
+            if (!CaptureSnapshotSemiPenalty(player,*cache))
             {
                 LOG_ERROR("mod-challenge-modes", "Semi-Hardcore penalty requires reconciliation for {}", player->GetGUID().GetCounter());
                 player->GetSession()->KickPlayer("Semi-Hardcore penalty requires reconciliation");
@@ -2492,7 +2554,15 @@ public:
     void OnPlayerResurrect(Player* player, float /*restore_percent*/, bool& /*applySickness*/) override
     {
         if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
-            cache->semiDeathHandled = false;
+        {
+            // A second death may be captured after verified settlement and
+            // actual resurrection. Never clear unresolved original evidence.
+            if(!HasUnsettledSnapshotSemiPenalty(*cache))
+            {
+                cache->semiPenalty.reset();
+                cache->semiDeathHandled=false;
+            }
+        }
     }
 
     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* victim, uint8 xpSource) override
