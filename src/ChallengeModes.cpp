@@ -179,7 +179,7 @@ struct PendingSnapshotHardcoreDeath
 // commissioned event driver must establish its lifetime and ordering.
 struct PendingSnapshotRewardWork
 {
-    enum class Phase { Captured, Pending, Reconciled, Held, NonItemVerified, NonItemEmpty, CompletionVerified, CompletionEmpty };
+    enum class Phase { Captured, Pending, Reconciled, Held, NonItemVerified, NonItemEmpty, MailPending, MailReady, MailComplete, CompletionVerified, CompletionEmpty };
     uint32 guid, account;
     NaxxChallenge::StoredRun original;
     uint8 observedLevel, oldLevel;
@@ -189,6 +189,15 @@ struct PendingSnapshotRewardWork
     uint64 operation=0;
     std::optional<NaxxChallenge::RewardOperationPlan::NonItemBatch> nonItem;
     std::optional<NaxxChallenge::RewardOperationPlan::Completion> completion;
+    struct MailClaim
+    {
+        NaxxChallenge::RewardOperationPlan::Key key;
+        uint32 entry,count;
+        uint64 earliestClaimAt,latestClaimAt;
+    };
+    std::optional<MailClaim> mail;
+    // Complete ledger after the last verified stage, not a second writer.
+    std::optional<NaxxChallenge::RewardOperationPlan::Ledger> verifiedClaims;
 };
 
 // Exact creature-death facts, not a durable intent or a native owner token.
@@ -506,77 +515,7 @@ NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* p
 
 // Item claims are NOT inserted by the replayable entitlement path. A
 // plain unique insert and its newly created mail/item share one transaction.
-[[maybe_unused]] bool DeliverDevelopmentItemClaims(Player* player, NaxxChallenge::StoredRun const& run)
-{
-    using namespace NaxxChallenge;
-    bool hasItems = false;
-    for (auto const& entry : run.snapshot.Entries())
-        hasItems |= !entry.parameters.items.empty();
-    if (!hasItems)
-        return true;
-
-    auto const guid = player->GetGUID().GetCounter();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (now < run.activatedAt)
-        return false;
-    for (auto const& entry : run.snapshot.Entries())
-    {
-        if (run.lifecycle.at(entry.slot).status != RuleStatus::Active)
-            continue;
-        auto const* rule = FindRule(entry.slot);
-        for (auto const& [level, id] : entry.parameters.items)
-        {
-            if (level > player->GetLevel() ||
-                (entry.parameters.disableLevel && level > entry.parameters.disableLevel))
-                continue;
-            auto eligible = CharacterDatabase.Query(
-                "SELECT COUNT(*) FROM naxx_challenge_milestone m "
-                "JOIN naxx_challenge_rule r ON r.guid=m.guid AND r.rule_id=m.rule_id "
-                "JOIN characters c ON c.guid=m.guid "
-                "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=m.guid AND q.rule_id=m.rule_id "
-                "AND q.level=m.level AND q.reward_kind=m.reward_kind "
-                "WHERE m.guid={} AND m.rule_id='{}' AND m.level={} AND m.reward_kind='item' "
-                "AND m.reward_value={} AND r.status='active' AND c.level>=m.level AND q.guid IS NULL",
-                guid, rule->id, static_cast<unsigned>(level), id);
-            if (!eligible)
-                return false;
-            if (!eligible->Fetch()[0].Get<uint64>())
-                continue;
-
-            auto tx = CharacterDatabase.BeginTransaction();
-            // Scalar subquery returns NULL if eligibility is lost before
-            // commit; the NOT NULL key aborts the transaction instead of
-            // silently inserting zero rows and delivering unclaimed mail.
-            tx->Append("INSERT INTO naxx_challenge_reward_claim "
-                "(guid,rule_id,level,reward_kind,claimed_at) VALUES ({},"
-                "(SELECT m.rule_id FROM naxx_challenge_milestone m "
-                "JOIN naxx_challenge_rule r ON r.guid=m.guid AND r.rule_id=m.rule_id "
-                "JOIN characters c ON c.guid=m.guid WHERE m.guid={} AND m.rule_id='{}' "
-                "AND m.level={} AND m.reward_kind='item' AND m.reward_value={} "
-                "AND r.status='active' AND c.level>=m.level),{},'item',{})",
-                guid, guid, rule->id, static_cast<unsigned>(level), id, static_cast<unsigned>(level), now);
-            auto const* proto = sObjectMgr->GetItemTemplate(id);
-            if (!proto || !entry.parameters.itemRewardAmount ||
-                entry.parameters.itemRewardAmount > proto->GetMaxStackSize())
-                return false;
-            Item* item = Item::CreateItem(id, entry.parameters.itemRewardAmount, player);
-            if (!item)
-                return false;
-            item->SaveToDB(tx);
-            MailDraft draft("Challenge milestone reward", "Your earned challenge reward.");
-            draft.AddItem(item);
-            if (!draft.SendMailToWithCommit(tx, MailReceiver(player), MailSender(34337), MAIL_CHECK_MASK_COPIED))
-                return false; // Caller disconnects and reconciles; never blindly retry.
-        }
-    }
-    return true;
-}
-
-// Complete supported test snapshots only when the character's
-// level is durable. A crash before the normal level save cannot end a run.
-// The login path calls this before loading equipment; the level hook may
-// also reconcile if a level was already saved by another approved path.
-// Completion now uses the typed owner continuation below.
+// Item rewards and completion use retained native owner continuations below.
 constexpr char SnapshotDraftKey[] = "naxx_challenge_draft";
 
 struct SnapshotDraft final : DataMap::Base
@@ -822,7 +761,7 @@ bool CaptureSnapshotRewardWork(Player* player,ChallengeSnapshotCache& cache,uint
     }
     cache.rewardWork.emplace(PendingSnapshotRewardWork{player->GetGUID().GetCounter(),session->GetAccountId(),
         *cache.loaded.run,player->GetLevel(),oldLevel,static_cast<uint64>(now),login,
-        PendingSnapshotRewardWork::Phase::Captured,0,std::nullopt,std::nullopt});
+        PendingSnapshotRewardWork::Phase::Captured,0,std::nullopt,std::nullopt,std::nullopt,std::nullopt});
     return true;
 }
 
@@ -908,7 +847,7 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
     if(!MatchesRewardWorkOwner(player,work)) return;
     bool const completion=kind==RewardCore::ChallengeRewardBatchKind::Completion;
     if((!completion && (kind!=RewardCore::ChallengeRewardBatchKind::NonItem || work.phase!=Phase::Captured)) ||
-        (completion && work.phase!=Phase::NonItemVerified && work.phase!=Phase::NonItemEmpty)) return;
+        (completion && work.phase!=Phase::MailComplete)) return;
     auto hold=[&]{work.phase=Phase::Held;};
     auto const now=GameTime::GetGameTime().count();
     if(now<=0 || static_cast<uint64>(now)<work.triggeredAt ||
@@ -923,6 +862,7 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
     auto const durable=static_cast<uint8>(level);
     if(completion)
     {
+        if(!work.verifiedClaims || *claims!=*work.verifiedClaims) {hold();return;}
         auto plan=RP::BuildCompletion(work.original,*claims,work.observedLevel,durable,now,false);
         if(!plan) {hold();return;}
         if(plan->waitingClaims) return; // Driver has not completed all required mail/claims.
@@ -934,7 +874,7 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
     {
         auto plan=RP::BuildNonItemBatch(work.original,*claims,work.observedLevel,durable,now);
         if(!plan) {hold();return;}
-        if(plan->insert.empty()) {work.phase=Phase::NonItemEmpty;return;}
+        if(plan->insert.empty()) {work.verifiedClaims=plan->before;work.phase=Phase::NonItemEmpty;return;}
         work.nonItem=std::move(plan);
     }
     auto request=BuildNativeRewardRequest(work.original,*claims,work.observedLevel,durable,now,kind);
@@ -978,6 +918,8 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
         else
         {
             if(!RP::MatchesNonItemPostimage(*work.nonItem,durable,*claims)) {hold();return;}
+            // Only used by later stages after the original batch is Verified.
+            work.verifiedClaims=*claims;
             auto points=ReadDevelopmentTalentClaims(player,*cache->loaded.run);
             if(!points || !ApplyDevelopmentTitleClaims(player,*cache->loaded.run) ||
                 !ApplyDevelopmentAchievementClaims(player,*cache->loaded.run)) {hold();return;}
@@ -998,6 +940,118 @@ bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work
     auto const confirmed=session->ConfirmManagedChallengeRewardBatch(work.operation);
     if(confirmed==Result::Verified) work.phase=work.completion?Phase::CompletionVerified:Phase::NonItemVerified;
     else if(confirmed!=Result::Pending && confirmed!=Result::NeedsReconciliation) hold();
+}
+#endif
+
+#if defined(COSMIC_MANAGED_CHALLENGE_MAIL_CREATION_API_VERSION) && COSMIC_MANAGED_CHALLENGE_MAIL_CREATION_API_VERSION == 1 && defined(COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION == 1
+// Review only: called by the future commissioned post-mail-load owner
+// driver, not the map/level/login hooks or an arbitrary timer.
+// A verified native mail result is one-shot; no reissue on any refusal.
+[[maybe_unused]] void AdvanceSnapshotItemClaimsOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotRewardWork::Phase;
+    using Result=WorldSession::ManagedChallengeMailResult;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotDeath(*cache)) return;
+    auto& work=*cache->rewardWork;
+    if(!MatchesRewardWorkOwner(player,work)) return;
+    if(work.phase!=Phase::NonItemVerified && work.phase!=Phase::NonItemEmpty &&
+        work.phase!=Phase::MailReady && work.phase!=Phase::MailPending) return;
+    auto* session=player->GetSession();
+    auto hold=[&]{work.phase=Phase::Held;};
+    if(!work.verifiedClaims) {hold();return;}
+
+    if(work.phase==Phase::MailPending)
+    {
+        if(!work.mail || !work.operation) {hold();return;}
+        auto const result=session->TakeManagedChallengeMailResult(work.operation);
+        if(result==Result::Pending) return;
+        if(result!=Result::Verified) {hold();return;}
+        // The native result attests the exact original item/mail/link and
+        // claim receipt. Check the entire domain separately; a failure here
+        // requires intervention, not another request or inferred rollback.
+        work.phase=Phase::Held;
+        auto const now=GameTime::GetGameTime().count();
+        if(now<=0 || !MatchesRewardWorkOwner(player,work) ||
+            !RP::SameRun(work.original,cache->loaded) ||
+            !RP::SameRun(work.original,LoadRun(work.guid))) return;
+        auto claims=ReadOriginalGenericClaims(work.guid,work.original,static_cast<uint64>(now));
+        if(!claims || !MatchesRewardWorkOwner(player,work)) return;
+        auto const inserted=claims->find(work.mail->key);
+        if(inserted==claims->end() || inserted->second.value!=work.mail->entry ||
+            inserted->second.claimedAt<work.mail->earliestClaimAt ||
+            inserted->second.claimedAt>work.mail->latestClaimAt) return;
+        auto expected=*work.verifiedClaims;
+        if(!expected.emplace(work.mail->key,inserted->second).second || expected!=*claims) return;
+        work.verifiedClaims=std::move(expected);
+        // Only a verified result and full matching domain allow the next
+        // distinct original milestone. Never create the same item again.
+        work.mail.reset();
+        work.operation=0;
+        work.phase=Phase::MailReady;
+        return;
+    }
+
+    if(work.mail) {hold();return;}
+    auto const now=GameTime::GetGameTime().count();
+    if(now<=0 || static_cast<uint64>(now)<work.triggeredAt ||
+        !RP::SameRun(work.original,cache->loaded) ||
+        !RP::SameRun(work.original,LoadRun(work.guid))) {hold();return;}
+    auto persisted=CharacterDatabase.Query("SELECT level FROM characters WHERE guid={} AND account={}",work.guid,work.account);
+    if(!persisted || persisted->GetRowCount()!=1 || persisted->GetFieldCount()!=1 ||
+        persisted->Fetch()[0].IsNull()) {hold();return;}
+    auto const level=persisted->Fetch()[0].Get<uint32>();
+    auto claims=ReadOriginalGenericClaims(work.guid,work.original,static_cast<uint64>(now));
+    if(!level || level>255 || !claims || *claims!=*work.verifiedClaims ||
+        !RP::ValidInput(work.original,*claims,work.observedLevel,static_cast<uint8>(level),now) ||
+        !MatchesRewardWorkOwner(player,work)) {hold();return;}
+
+    // Preserve the original snapshot's rule order and milestone map order.
+    for(auto const& entry:work.original.snapshot.Entries())
+    {
+        if(work.original.lifecycle.at(entry.slot).status!=RuleStatus::Active) continue;
+        for(auto const& [milestone,id]:entry.parameters.items)
+        {
+            RP::Key key{entry.slot,milestone,RP::Kind::Item};
+            if(milestone>work.observedLevel || milestone>level ||
+                (entry.parameters.disableLevel && milestone>entry.parameters.disableLevel) ||
+                claims->contains(key)) continue;
+            auto const* rule=FindRule(entry.slot);
+            auto const* proto=sObjectMgr->GetItemTemplate(id);
+            auto const count=entry.parameters.itemRewardAmount;
+            if(!rule || !proto || !count || count>proto->GetMaxStackSize() ||
+                !MatchesRewardWorkOwner(player,work)) {hold();return;}
+            WorldSession::ManagedChallengeMailRequest request;
+            request.activated=work.original.activatedAt;
+            request.schema=work.original.snapshot.SchemaVersion();
+            request.handler=entry.handlerVersion;
+            request.xpBits=std::bit_cast<uint32>(entry.parameters.xpMultiplier);
+            request.disableLevel=entry.parameters.disableLevel;
+            request.level=milestone;
+            request.rule=std::string(rule->id);
+            request.entry=id;
+            request.count=count;
+            // Core assigns the exact original claim time synchronously
+            // within this call. Retain its possible time interval; the
+            // native positive receipt (not the interval) proves identity.
+            auto const before=GameTime::GetGameTime().count();
+            if(before<=0 || before<now) {hold();return;}
+            work.mail.emplace(PendingSnapshotRewardWork::MailClaim{
+                key,id,count,static_cast<uint64>(before),0});
+            work.phase=Phase::Held;
+            auto const submitted=session->RequestManagedChallengeRewardMail(std::move(request));
+            work.operation=submitted.operation;
+            auto const after=GameTime::GetGameTime().count();
+            if(after<before || !MatchesRewardWorkOwner(player,work)) return;
+            work.mail->latestClaimAt=static_cast<uint64>(after);
+            if(submitted.state==Submission::Pending && submitted.operation)
+                work.phase=Phase::MailPending;
+            return; // At most ONE original item creation per continuation.
+        }
+    }
+    work.phase=Phase::MailComplete;
 }
 #endif
 
