@@ -32,6 +32,9 @@
 #include "GameTime.h"
 #include "World.h"
 #include "WorldSession.h"
+#if defined(COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION == 1
+#include "ManagedChallengeRewardRequest.h"
+#endif
 #include "Trainer.h"
 #include "ItemTemplate.h"
 #include <limits>
@@ -168,6 +171,22 @@ struct PendingSnapshotHardcoreDeath
     std::optional<NaxxChallenge::RewardOperationPlan::Ledger> originalClaims;
 };
 
+// An original trigger is only a retained local observation. The native
+// commissioned event driver must establish its lifetime and ordering.
+struct PendingSnapshotRewardWork
+{
+    enum class Phase { Captured, Pending, Reconciled, Held, NonItemVerified, NonItemEmpty, CompletionVerified, CompletionEmpty };
+    uint32 guid, account;
+    NaxxChallenge::StoredRun original;
+    uint8 observedLevel, oldLevel;
+    uint64 triggeredAt;
+    bool login;
+    Phase phase=Phase::Captured;
+    uint64 operation=0;
+    std::optional<NaxxChallenge::RewardOperationPlan::NonItemBatch> nonItem;
+    std::optional<NaxxChallenge::RewardOperationPlan::Completion> completion;
+};
+
 struct ChallengeSnapshotCache final : DataMap::Base
 {
     explicit ChallengeSnapshotCache(NaxxChallenge::LoadResult result)
@@ -176,6 +195,7 @@ struct ChallengeSnapshotCache final : DataMap::Base
     uint32 claimedTalents = 0;
     bool semiDeathHandled = false;
     std::optional<PendingSnapshotHardcoreDeath> hardcoreDeath;
+    std::optional<PendingSnapshotRewardWork> rewardWork;
 #if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
     // Existing cache lifetime bounds the observation; never persisted.
     mutable NaxxChallenge::LevelLifecycleObservation::Trace levelLifecycleTrace;
@@ -313,58 +333,8 @@ NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* p
 // Title claims are durable entitlements, not a promise that the client has
 // already received a packet. Replaying SetTitle is idempotent and repairs a
 // crash after commit but before the normal character save. Talent claims use the same durable entitlement ledger.
-bool ReconcileDevelopmentEntitlements(Player* player, NaxxChallenge::StoredRun const& run)
-{
-    using namespace NaxxChallenge;
-    auto const guid = player->GetGUID().GetCounter();
-    if (HasGenericRewardCollision(run.snapshot))
-        return false;
-    bool hasEntitlements = false;
-    for (auto const& entry : run.snapshot.Entries())
-        hasEntitlements |= !entry.parameters.titles.empty() || !entry.parameters.talents.empty() ||
-            !entry.parameters.achievements.empty();
-    if (!hasEntitlements)
-        return true;
-
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (now < run.activatedAt)
-        return false;
-    auto tx = CharacterDatabase.BeginTransaction();
-    for (auto const& entry : run.snapshot.Entries())
-    {
-        if (run.lifecycle.at(entry.slot).status != RuleStatus::Active)
-            continue;
-        auto const* rule = FindRule(entry.slot);
-        auto appendClaims = [&](std::string_view kind, MilestoneMap const& milestones)
-        {
-        for (auto const& [level, value] : milestones)
-        {
-            if (level > player->GetLevel() ||
-                (entry.parameters.disableLevel && level > entry.parameters.disableLevel))
-                continue;
-            // Only saved level qualifies. Unique claims make repeated login
-            // and level events harmless. Do not update the existing claim.
-            tx->Append("INSERT INTO naxx_challenge_reward_claim "
-                "(guid,rule_id,level,reward_kind,claimed_at) "
-                "SELECT m.guid,m.rule_id,m.level,m.reward_kind,{} "
-                "FROM naxx_challenge_milestone m JOIN naxx_challenge_rule r "
-                "ON r.guid=m.guid AND r.rule_id=m.rule_id JOIN characters c ON c.guid=m.guid "
-                "WHERE m.guid={} AND m.rule_id='{}' AND m.level={} AND m.reward_kind='{}' "
-                "AND m.reward_value={} AND r.status='active' AND c.level>=m.level "
-                "ON DUPLICATE KEY UPDATE claimed_at=naxx_challenge_reward_claim.claimed_at",
-                now, guid, rule->id, static_cast<unsigned>(level), kind, value);
-        }
-        };
-        appendClaims("title", entry.parameters.titles);
-        appendClaims("talent", entry.parameters.talents);
-        appendClaims("achievement", entry.parameters.achievements);
-    }
-    if (tx->GetSize() && !CharacterDatabase.DirectCommitTransactionWithResult(tx))
-        return false;
-    return true;
-}
-
-bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const& run)
+// Generic claims now use the typed owner continuation below.
+[[maybe_unused]] bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
     if (HasGenericRewardCollision(run.snapshot))
@@ -409,7 +379,7 @@ bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const&
 // Claims record earned entitlements. Replay through the normal achievement
 // manager after its character data is loaded. A denied award remains pending;
 // never force completion or bypass any existing module's restrictions.
-bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun const& run)
+[[maybe_unused]] bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
     if (HasGenericRewardCollision(run.snapshot))
@@ -461,7 +431,7 @@ bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun 
 
 // Read the ledger, not the aggregate legacy bonus count. Repeated reads and
 // talent recalculations cannot increment the stored bonus counter.
-std::optional<uint32> ReadDevelopmentTalentClaims(Player* player, NaxxChallenge::StoredRun const& run)
+[[maybe_unused]] std::optional<uint32> ReadDevelopmentTalentClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
     bool hasTalents = false;
@@ -506,7 +476,7 @@ std::optional<uint32> ReadDevelopmentTalentClaims(Player* player, NaxxChallenge:
 
 // Item claims are NOT inserted by the replayable entitlement path. A
 // plain unique insert and its newly created mail/item share one transaction.
-bool DeliverDevelopmentItemClaims(Player* player, NaxxChallenge::StoredRun const& run)
+[[maybe_unused]] bool DeliverDevelopmentItemClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
     bool hasItems = false;
@@ -576,68 +546,7 @@ bool DeliverDevelopmentItemClaims(Player* player, NaxxChallenge::StoredRun const
 // level is durable. A crash before the normal level save cannot end a run.
 // The login path calls this before loading equipment; the level hook may
 // also reconcile if a level was already saved by another approved path.
-bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& loaded, bool beforeMailLoad = false)
-{
-    using namespace NaxxChallenge;
-    if (loaded.state != LoadState::Loaded || !loaded.run ||
-        !SupportedDevelopmentSnapshot(*loaded.run))
-        return false;
-
-    RuleMask due = 0;
-    auto const guid = player->GetGUID().GetCounter();
-    for (auto const& entry : loaded.run->snapshot.Entries())
-    {
-        if (beforeMailLoad && !entry.parameters.items.empty())
-            continue; // Deliver item milestones only after the mailbox has loaded.
-        auto const threshold = entry.parameters.disableLevel;
-        if (threshold && player->GetLevel() >= threshold &&
-            loaded.run->lifecycle.at(entry.slot).status == RuleStatus::Active)
-            due |= Bit(entry.slot);
-    }
-    if (!due)
-        return true;
-
-    auto const persisted = CharacterDatabase.Query("SELECT level FROM characters WHERE guid={}", guid);
-    if (!persisted)
-        return false;
-    auto const durableLevel = persisted->Fetch()[0].Get<uint32>();
-
-    auto tx = CharacterDatabase.BeginTransaction();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    RuleMask completing = 0;
-    for (auto const& entry : loaded.run->snapshot.Entries())
-    {
-        if (!(due & Bit(entry.slot)) || durableLevel < entry.parameters.disableLevel)
-            continue;
-        auto const* rule = FindRule(entry.slot);
-        if (!rule || now < loaded.run->activatedAt)
-            return false;
-        tx->Append("UPDATE naxx_challenge_rule r JOIN characters c ON c.guid=r.guid "
-            "SET r.status='completed',r.ended_at={} WHERE r.guid={} AND r.rule_id='{}' "
-            "AND r.status='active' AND r.disable_level={} AND c.level>=r.disable_level "
-            "AND NOT EXISTS (SELECT 1 FROM naxx_challenge_milestone m "
-            "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=m.guid AND q.rule_id=m.rule_id "
-            "AND q.level=m.level AND q.reward_kind=m.reward_kind WHERE m.guid=r.guid "
-            "AND m.rule_id=r.rule_id AND m.level<=r.disable_level AND q.guid IS NULL)",
-            now, guid, rule->id, entry.parameters.disableLevel);
-        completing |= Bit(entry.slot);
-    }
-    if (!completing)
-        return true; // Wait for the normal character level save, then reconcile on login.
-
-    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
-    auto durable = LoadRun(guid);
-    if (!MatchesCompletionTransition(*loaded.run, completing, now, durable) ||
-        !SupportedDevelopmentSnapshot(*durable.run))
-        return false;
-    // Domain readback is not original writer acknowledgement. The future
-    // shared operation must reconcile any ambiguous commit on its retained lane.
-    if (!acknowledged)
-        return false;
-    loaded = std::move(durable);
-    return true;
-}
-
+// Completion now uses the typed owner continuation below.
 constexpr char SnapshotDraftKey[] = "naxx_challenge_draft";
 
 struct SnapshotDraft final : DataMap::Base
@@ -719,11 +628,10 @@ DeathCapture CaptureSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache
     return DeathCapture::Captured;
 }
 
-#if defined(COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION == 1
 // Whole generic claim image, including item claims. Dedicated reward history,
 // stable schema and original event ordering require independent core proof.
-std::optional<NaxxChallenge::RewardOperationPlan::Ledger>
-ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
+[[maybe_unused]] std::optional<NaxxChallenge::RewardOperationPlan::Ledger>
+ReadOriginalGenericClaims(uint32 guid,NaxxChallenge::StoredRun const& original,uint64 latestAt)
 {
     namespace RP=NaxxChallenge::RewardOperationPlan;
     using namespace NaxxChallenge;
@@ -731,7 +639,7 @@ ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
         "SELECT q.guid,q.rule_id,q.level,q.reward_kind,q.claimed_at,m.reward_value "
         "FROM (SELECT {} AS guid) requested LEFT JOIN naxx_challenge_reward_claim q ON q.guid=requested.guid "
         "LEFT JOIN naxx_challenge_milestone m ON m.guid=q.guid AND m.rule_id=q.rule_id "
-        "AND m.level=q.level AND m.reward_kind=q.reward_kind",pending.guid);
+        "AND m.level=q.level AND m.reward_kind=q.reward_kind",guid);
     if(!result || result->GetFieldCount()!=6) return std::nullopt;
     RP::Ledger ledger;
     do
@@ -743,10 +651,10 @@ ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
                 !f[3].IsNull() || !f[4].IsNull() || !f[5].IsNull()) return std::nullopt;
             return ledger;
         }
-        if(f[0].Get<uint32>()!=pending.guid || f[1].IsNull() || f[2].IsNull() ||
+        if(f[0].Get<uint32>()!=guid || f[1].IsNull() || f[2].IsNull() ||
             f[3].IsNull() || f[4].IsNull() || f[5].IsNull()) return std::nullopt;
         auto const* rule=FindRule(f[1].Get<std::string>());
-        auto const* entry=rule ? pending.original.snapshot.Find(rule->slot):nullptr;
+        auto const* entry=rule ? original.snapshot.Find(rule->slot):nullptr;
         if(!entry) return std::nullopt;
         auto const level=f[2].Get<uint8>();
         auto const kindName=f[3].Get<std::string>();
@@ -760,11 +668,11 @@ ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
         auto const found=rewards->find(level);
         auto const value=f[5].Get<uint32>();
         auto const time=f[4].Get<uint64>();
-        auto const life=pending.original.lifecycle.find(rule->slot);
-        if(life==pending.original.lifecycle.end() ||
+        auto const life=original.lifecycle.find(rule->slot);
+        if(life==original.lifecycle.end() ||
             (life->second.status!=RuleStatus::Active && time>life->second.endedAt) ||
             found==rewards->end() || !value || value!=found->second ||
-            time<pending.original.activatedAt || time>pending.event.diedAt ||
+            time<original.activatedAt || time>latestAt ||
             (entry->parameters.disableLevel && level>entry->parameters.disableLevel) ||
             !ledger.emplace(RP::Key{rule->slot,level,*kind},RP::Claim{value,time}).second)
             return std::nullopt;
@@ -772,6 +680,7 @@ ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
     return ledger;
 }
 
+#if defined(COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION == 1
 // Review candidate only: no caller registered. Only the commissioned
 // original world-owner driver may call this, never a timer or login replay.
 [[maybe_unused]] void AdvanceSnapshotHardcoreDeathOnOwner(Player* player)
@@ -798,7 +707,7 @@ ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
     {
         auto const* entry=pending.original.snapshot.Find(SETTING_HARDCORE);
         auto const original=LoadRun(pending.guid);
-        auto claims=ReadOriginalDeathClaims(pending);
+        auto claims=ReadOriginalGenericClaims(pending.guid,pending.original,pending.event.diedAt);
         if(!entry || HasGenericRewardCollision(pending.original.snapshot) ||
             !RewardOperationPlan::SameRun(pending.original,cache->loaded) ||
             !RewardOperationPlan::SameRun(pending.original,original) || !claims ||
@@ -834,7 +743,7 @@ ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
     if(pending.phase==Phase::Pending)
     {
         auto durable=LoadRun(pending.guid);
-        auto claims=ReadOriginalDeathClaims(pending);
+        auto claims=ReadOriginalGenericClaims(pending.guid,pending.original,pending.event.diedAt);
         if(!pending.originalClaims || !claims || *claims!=*pending.originalClaims ||
             !RewardOperationPlan::SameRun(pending.original,cache->loaded) ||
             !MatchesHardcoreDeathTransition(pending.original,pending.event,durable) ||
@@ -858,6 +767,206 @@ ReadOriginalDeathClaims(PendingSnapshotHardcoreDeath const& pending)
     }
     auto const confirmed=session->ConfirmManagedChallengeHardcoreDeath(pending.operation);
     if(confirmed==Result::Verified) pending.phase=Phase::Verified;
+    else if(confirmed!=Result::Pending && confirmed!=Result::NeedsReconciliation) hold();
+}
+#endif
+
+// Capture the original login/level trigger without assuming a map callback
+// has world-owner authority. A conflicting trigger is held, never substituted.
+bool CaptureSnapshotRewardWork(Player* player,ChallengeSnapshotCache& cache,uint8 oldLevel,bool login)
+{
+    if(!player || !cache.loaded.run || HasUnsettledSnapshotHardcoreDeath(cache)) return false;
+    auto const* session=player->GetSession();
+    auto const now=GameTime::GetGameTime().count();
+    if(!session || session->GetPlayer()!=player || !player->GetGUID().IsPlayer() ||
+        !player->GetGUID().GetCounter() || !session->GetAccountId() || !player->GetLevel() ||
+        now<=0 || static_cast<uint64>(now)<cache.loaded.run->activatedAt) return false;
+    if(cache.rewardWork)
+    {
+        auto& work=*cache.rewardWork;
+        if(work.guid==player->GetGUID().GetCounter() && work.account==session->GetAccountId() &&
+            work.observedLevel==player->GetLevel() && work.oldLevel==oldLevel && work.login==login)
+            return true; // Multiple rule callbacks may observe the same trigger.
+        work.phase=PendingSnapshotRewardWork::Phase::Held;
+        return false;
+    }
+    cache.rewardWork.emplace(PendingSnapshotRewardWork{player->GetGUID().GetCounter(),session->GetAccountId(),
+        *cache.loaded.run,player->GetLevel(),oldLevel,static_cast<uint64>(now),login,
+        PendingSnapshotRewardWork::Phase::Captured,0,std::nullopt,std::nullopt});
+    return true;
+}
+
+#if defined(COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION == 1
+namespace RewardCore=Acore::CharacterWriteOrdering;
+namespace RP=NaxxChallenge::RewardOperationPlan;
+
+// Actual v1 value ABI. Include EVERY frozen rule/milestone, not just missing
+// claims. Independent core proof covers pricing/recovery/dedicated evidence.
+std::optional<RewardCore::ChallengeRewardRequest> BuildNativeRewardRequest(
+    NaxxChallenge::StoredRun const& run,RP::Ledger const& ledger,uint8 observed,uint8 durable,
+    uint64 requestedAt,RewardCore::ChallengeRewardBatchKind kind)
+{
+    using namespace NaxxChallenge;
+    if(!RP::ValidInput(run,ledger,observed,durable,requestedAt)) return std::nullopt;
+    RewardCore::ChallengeRewardRequest request;
+    request.kind=kind;
+    request.activated=run.activatedAt;
+    request.requestedAt=requestedAt;
+    request.schema=run.snapshot.SchemaVersion();
+    request.observedLevel=observed;
+    request.durableLevel=durable;
+    for(auto const& entry:run.snapshot.Entries())
+    {
+        auto const* def=FindRule(entry.slot);
+        if(!def || entry.handlerVersion!=1) return std::nullopt;
+        auto const& state=run.lifecycle.at(entry.slot);
+        RewardCore::ChallengeRuleLife life;
+        switch(state.status)
+        {
+            case RuleStatus::Active: life=RewardCore::ChallengeRuleLife::Active; break;
+            case RuleStatus::Failed: life=RewardCore::ChallengeRuleLife::Failed; break;
+            case RuleStatus::Completed: life=RewardCore::ChallengeRuleLife::Completed; break;
+            default: return std::nullopt;
+        }
+        request.rules.push_back({std::string(def->id),entry.handlerVersion,
+            std::bit_cast<uint32>(entry.parameters.xpMultiplier),entry.parameters.disableLevel,
+            entry.parameters.itemRewardAmount,life,state.endedAt});
+        for(auto k:RP::Kinds)
+            for(auto const& [level,value]:*RP::Rewards(entry.parameters,k))
+            {
+                if(request.milestones.size()>=1024) return std::nullopt;
+                RewardCore::ChallengeMilestoneKind nativeKind;
+                switch(k)
+                {
+                    case RP::Kind::Title: nativeKind=RewardCore::ChallengeMilestoneKind::Title; break;
+                    case RP::Kind::Talent: nativeKind=RewardCore::ChallengeMilestoneKind::Talent; break;
+                    case RP::Kind::Item: nativeKind=RewardCore::ChallengeMilestoneKind::Item; break;
+                    case RP::Kind::Achievement: nativeKind=RewardCore::ChallengeMilestoneKind::Achievement; break;
+                    default: return std::nullopt;
+                }
+                auto const claim=ledger.find(RP::Key{entry.slot,level,k});
+                request.milestones.push_back({std::string(def->id),level,nativeKind,value,
+                    claim==ledger.end()?0:claim->second.claimedAt});
+            }
+    }
+    std::sort(request.rules.begin(),request.rules.end(),[](auto const& a,auto const& b){return a.id<b.id;});
+    std::sort(request.milestones.begin(),request.milestones.end(),[](auto const& a,auto const& b){
+        return std::tie(a.rule,a.level,a.kind)<std::tie(b.rule,b.level,b.kind);
+    });
+    return request;
+}
+
+bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work)
+{
+    auto* session=player?player->GetSession():nullptr;
+    return session && session->GetPlayer()==player && session->IsAltProgressionOwnerCallback(player) &&
+        player->GetGUID().GetCounter()==work.guid && session->GetAccountId()==work.account &&
+        player->GetLevel()==work.observedLevel;
+}
+
+// Unregistered owner-driver entry. No new work while the original request is
+// held. Completion may only be requested after the nonitem stage is terminal;
+// the future driver must complete mail and independently prove all coverage.
+[[maybe_unused]] void BeginSnapshotRewardBatchOnOwner(Player* player,RewardCore::ChallengeRewardBatchKind kind)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotRewardWork::Phase;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotHardcoreDeath(*cache)) return;
+    auto& work=*cache->rewardWork;
+    if(!MatchesRewardWorkOwner(player,work)) return;
+    bool const completion=kind==RewardCore::ChallengeRewardBatchKind::Completion;
+    if((!completion && (kind!=RewardCore::ChallengeRewardBatchKind::NonItem || work.phase!=Phase::Captured)) ||
+        (completion && work.phase!=Phase::NonItemVerified && work.phase!=Phase::NonItemEmpty)) return;
+    auto hold=[&]{work.phase=Phase::Held;};
+    auto const now=GameTime::GetGameTime().count();
+    if(now<=0 || static_cast<uint64>(now)<work.triggeredAt ||
+        !RP::SameRun(work.original,cache->loaded) ||
+        !RP::SameRun(work.original,LoadRun(work.guid))) {hold();return;}
+    auto persisted=CharacterDatabase.Query("SELECT level FROM characters WHERE guid={} AND account={}",work.guid,work.account);
+    if(!persisted || persisted->GetRowCount()!=1 || persisted->GetFieldCount()!=1 ||
+        persisted->Fetch()[0].IsNull()) {hold();return;}
+    auto const level=persisted->Fetch()[0].Get<uint32>();
+    auto claims=ReadOriginalGenericClaims(work.guid,work.original,static_cast<uint64>(now));
+    if(!level || level>255 || !claims || !MatchesRewardWorkOwner(player,work)) {hold();return;}
+    auto const durable=static_cast<uint8>(level);
+    if(completion)
+    {
+        auto plan=RP::BuildCompletion(work.original,*claims,work.observedLevel,durable,now,false);
+        if(!plan) {hold();return;}
+        if(plan->waitingClaims) return; // Driver has not completed all required mail/claims.
+        if(!plan->due) {work.phase=Phase::CompletionEmpty;return;}
+        work.completion=std::move(plan);
+        work.nonItem.reset();
+    }
+    else
+    {
+        auto plan=RP::BuildNonItemBatch(work.original,*claims,work.observedLevel,durable,now);
+        if(!plan) {hold();return;}
+        if(plan->insert.empty()) {work.phase=Phase::NonItemEmpty;return;}
+        work.nonItem=std::move(plan);
+    }
+    auto request=BuildNativeRewardRequest(work.original,*claims,work.observedLevel,durable,now,kind);
+    if(!request) {hold();return;}
+    work.phase=Phase::Held; // Even a refusal cannot silently replay this trigger.
+    auto const submitted=player->GetSession()->RequestManagedChallengeRewardBatch(*request);
+    work.operation=submitted.operation;
+    if(submitted.state==Submission::Pending && submitted.operation) work.phase=Phase::Pending;
+}
+
+// No SQL/hook work after the one-shot reconciliation. A repeated Confirm
+// must only use the original retained local evidence, never stale the gate.
+[[maybe_unused]] void AdvanceSnapshotRewardBatchOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotRewardWork::Phase;
+    using Result=WorldSession::ManagedChallengeRewardBatchResult;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotHardcoreDeath(*cache)) return;
+    auto& work=*cache->rewardWork;
+    if(!MatchesRewardWorkOwner(player,work) || (work.phase!=Phase::Pending && work.phase!=Phase::Reconciled)) return;
+    auto* session=player->GetSession();
+    auto hold=[&]{work.phase=Phase::Held;};
+    if(!work.operation || work.nonItem.has_value()==work.completion.has_value()) {hold();return;}
+    auto const result=session->InspectManagedChallengeRewardBatch(work.operation);
+    if(result==Result::Pending) return;
+    if(result!=Result::NeedsReconciliation) {hold();return;}
+    if(work.phase==Phase::Pending)
+    {
+        auto durable=LoadRun(work.guid);
+        auto const requestedAt=work.completion?work.completion->endedAt:work.nonItem->requestedAt;
+        auto claims=ReadOriginalGenericClaims(work.guid,work.original,requestedAt);
+        if(!claims || !RP::SameRun(work.original,cache->loaded) ||
+            !MatchesRewardWorkOwner(player,work)) {hold();return;}
+        if(work.completion)
+        {
+            if(!RP::MatchesCompletionPostimage(*work.completion,durable,*claims)) {hold();return;}
+            cache->loaded=std::move(durable);
+            MirrorSnapshot(player,*cache->loaded.run);
+        }
+        else
+        {
+            if(!RP::MatchesNonItemPostimage(*work.nonItem,durable,*claims)) {hold();return;}
+            auto points=ReadDevelopmentTalentClaims(player,*cache->loaded.run);
+            if(!points || !ApplyDevelopmentTitleClaims(player,*cache->loaded.run) ||
+                !ApplyDevelopmentAchievementClaims(player,*cache->loaded.run)) {hold();return;}
+            if(cache->claimedTalents!=*points)
+            {
+                cache->claimedTalents=*points;
+                player->InitTalentForLevel();
+            }
+        }
+        // These existing native effects need independently commissioned hook,
+        // cache and persistence coverage before this driver may be registered.
+        work.phase=Phase::Reconciled;
+    }
+    if(!MatchesRewardWorkOwner(player,work)) {hold();return;}
+    if(work.completion ?
+        !MatchesCompletionTransition(work.original,work.completion->due,work.completion->endedAt,cache->loaded) :
+        !RP::SameRun(work.original,cache->loaded)) {hold();return;}
+    auto const confirmed=session->ConfirmManagedChallengeRewardBatch(work.operation);
+    if(confirmed==Result::Verified) work.phase=work.completion?Phase::CompletionVerified:Phase::NonItemVerified;
     else if(confirmed!=Result::Pending && confirmed!=Result::NeedsReconciliation) hold();
 }
 #endif
@@ -1933,16 +2042,10 @@ public:
                 player->GetSession()->KickPlayer("Semi-Hardcore penalty requires reconciliation");
                 return;
             }
-            if (!DeliverDevelopmentItemClaims(player, *cache->loaded.run) ||
-                !ReconcileDevelopmentCompletion(player, cache->loaded))
-            {
-                player->GetSession()->KickPlayer("Challenge item delivery requires reconciliation");
-                return;
-            }
-            MirrorSnapshot(player, *cache->loaded.run);
-            if (!ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
-                !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
-                player->GetSession()->KickPlayer("Challenge reward claims require reconciliation");
+            // Retain the login reward trigger; actual owner driver must
+            // sequence claims, mail and completion, not bool success here.
+            if (!CaptureSnapshotRewardWork(player,*cache,0,true))
+                player->GetSession()->KickPlayer("Challenge reward work requires reconciliation");
         }
     }
 };
@@ -2161,7 +2264,7 @@ public:
         amount *= sChallengeModes->getXpBonusForChallenge(settingName);
     }
 
-void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
+void OnPlayerLevelChanged(Player* player, uint8 oldlevel) override
 {
     // Never grant legacy live-config rewards to an enrolled snapshot.
     if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
@@ -2175,27 +2278,10 @@ void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
             (!p->items.empty() && p->items.begin()->first <= player->GetLevel()) ||
             (p->disableLevel && player->GetLevel() >= p->disableLevel)))
         {
-            if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
-                !DeliverDevelopmentItemClaims(player, *cache->loaded.run) ||
-                !ReconcileDevelopmentCompletion(player, cache->loaded) ||
-                !ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
-                !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
-            {
-                player->GetSession()->KickPlayer("Challenge completion requires durable-state reconciliation");
-                return;
-            }
-            auto points = ReadDevelopmentTalentClaims(player, *cache->loaded.run);
-            if (!points)
-            {
-                player->GetSession()->KickPlayer("Challenge talent claims require reconciliation");
-                return;
-            }
-            if (cache->claimedTalents != *points)
-            {
-                cache->claimedTalents = *points;
-                player->InitTalentForLevel();
-            }
-            MirrorSnapshot(player, *cache->loaded.run);
+            // Multiple per-rule callbacks may observe one event. No
+            // synchronous grant, item delivery or completion while pending.
+            if (!CaptureSnapshotRewardWork(player,*cache,oldlevel,false))
+                player->GetSession()->KickPlayer("Challenge reward work requires reconciliation");
         }
         return;
     }
