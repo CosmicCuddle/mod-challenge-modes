@@ -1,0 +1,127 @@
+diff --git a/src/Ai/Base/Actions/TrainerAction.cpp b/src/Ai/Base/Actions/TrainerAction.cpp
+--- a/src/Ai/Base/Actions/TrainerAction.cpp
++++ b/src/Ai/Base/Actions/TrainerAction.cpp
+@@ -41,2 +41,9 @@
+ bool TrainerAction::Execute(Event event)
+ {
++    // Temporary convergence refusal, not the final protected service adapter.
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        botAI->TellError("Protected trainer service is not available.");
++        return false;
++    }
++
+@@ -129,2 +136,5 @@
+ void TrainerAction::Iterate(Creature* creature, bool learnSpells, uint32 spellId)
+ {
++    if (bot->IsNativeNpcServicePricingRequired())
++        return;
++
+@@ -194,2 +204,8 @@
+ void TrainerAction::Learn(SpellInfo const* spellInfo, uint32 cost, std::ostringstream& out)
+ {
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        out << " - protected purchase unavailable";
++        return;
++    }
++
+@@ -232,2 +248,9 @@
+ bool MaintenanceAction::Execute(Event /*event*/)
+ {
++    // Temporary convergence refusal, not the final protected service adapter.
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
++
+@@ -369,2 +392,9 @@
+ bool BisGearAction::Execute(Event event)
+ {
++    // Temporary convergence refusal, not the final protected service adapter.
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
++
+@@ -638,2 +668,9 @@
+ bool AutoGearAction::Execute(Event event)
+ {
++    // Temporary convergence refusal, not the final protected service adapter.
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        botAI->TellError("Challenge pricing: automated maintenance is restricted.");
++        return false;
++    }
++
+diff --git a/src/Ai/Base/Actions/BuyAction.cpp b/src/Ai/Base/Actions/BuyAction.cpp
+--- a/src/Ai/Base/Actions/BuyAction.cpp
++++ b/src/Ai/Base/Actions/BuyAction.cpp
+@@ -17,2 +17,9 @@
+ bool BuyAction::Execute(Event event)
+ {
++    // Temporary convergence refusal, not the final protected service adapter.
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        botAI->TellError("Protected vendor service is not available.");
++        return false;
++    }
++
+@@ -223,2 +230,5 @@
+ bool BuyAction::CanAfford(VendorItem const* tItem, ItemTemplate const* proto, Creature* vendor) const
+ {
++    if (bot->IsNativeNpcServicePricingRequired())
++        return false;
++
+@@ -252,2 +262,5 @@
+ bool BuyAction::BuyItem(VendorItemData const* tItems, ObjectGuid vendorguid, ItemTemplate const* proto)
+ {
++    if (bot->IsNativeNpcServicePricingRequired())
++        return false;
++
+diff --git a/src/Ai/Base/Actions/RepairAllAction.cpp b/src/Ai/Base/Actions/RepairAllAction.cpp
+--- a/src/Ai/Base/Actions/RepairAllAction.cpp
++++ b/src/Ai/Base/Actions/RepairAllAction.cpp
+@@ -13,2 +13,11 @@
+-bool RepairAllAction::Execute(Event /*event*/)
+-{
++bool RepairAllAction::Execute(Event event)
++{
++    std::string const request = event.getParam();
++    if (request.rfind("confirm ", 0) == 0 && request.find(':', 8) != std::string::npos)
++        return false; // A stale targeted consent cannot invoke an ordinary service.
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        botAI->TellError("Protected repair service is not available.");
++        return false;
++    }
++
+diff --git a/src/Ai/Base/Actions/TaxiAction.cpp b/src/Ai/Base/Actions/TaxiAction.cpp
+--- a/src/Ai/Base/Actions/TaxiAction.cpp
++++ b/src/Ai/Base/Actions/TaxiAction.cpp
+@@ -15,2 +15,11 @@
+ bool TaxiAction::Execute(Event event)
+ {
++    std::string const request = event.getParam();
++    if (request.rfind("confirm ", 0) == 0 && request.find(':', 8) != std::string::npos)
++        return false; // A stale targeted consent cannot invoke an ordinary service.
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        botAI->TellError("Protected taxi service is not available.");
++        return false;
++    }
++
+@@ -79,3 +88,5 @@
++                    if (bot->IsNativeNpcServicePricingRequired())
++                        return;
+                     if (Creature* npcPtr = ObjectAccessor::GetCreature(*bot, npcGuid))
+                         if (!movement.taxiNodes.empty())
+                             bot->ActivateTaxiPathTo(movement.taxiNodes, npcPtr, 0);
+@@ -111,3 +122,5 @@
+         uint32 selected = atoi(param.c_str());
+         if (selected)
+         {
++            if (selected > nodes.size())
++                return false;

@@ -1,0 +1,48 @@
+diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
+--- a/src/MultiBotBridge.cpp
++++ b/src/MultiBotBridge.cpp
+@@ -5132,3 +5132,3 @@
+     std::vector<TrainerSpellEntryData> entries;
+-    if (!bot || !trainerCreature)
++    if (!bot || !trainerCreature || bot->IsNativeNpcServicePricingRequired())
+         return entries;
+@@ -5200,4 +5200,11 @@
+         SendTrainerErrorPacket(requester, replyType, effectiveBotName, requestToken, trainerEntry, "NO_BOT");
+         SendAddonPacket(requester, replyType, "TRAINER_END", headerPayload);
+         return;
+     }
++
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        SendTrainerErrorPacket(requester, replyType, effectiveBotName, requestToken, trainerEntry, "CHALLENGE_RESTRICTED");
++        SendAddonPacket(requester, replyType, "TRAINER_END", headerPayload);
++        return;
++    }
+@@ -5235,2 +5242,8 @@
+ bool LearnTrainerSpell(Player* bot, SpellInfo const* spellInfo, uint32 cost, std::string& reason)
+ {
++    if (bot && bot->IsNativeNpcServicePricingRequired())
++    {
++        reason = "CHALLENGE_RESTRICTED";
++        return false;
++    }
++
+@@ -5295,3 +5308,9 @@
+         SendTrainerLearnResult(requester, replyType, effectiveBotName, token, expectedTrainerEntry, spellIdValue, false, "NO_BOT", 0, 0);
+         return;
+     }
++
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        SendTrainerLearnResult(requester, replyType, effectiveBotName, token, expectedTrainerEntry, spellIdValue, false, "CHALLENGE_RESTRICTED", 0, 0);
++        return;
++    }
+@@ -6837,2 +6856,8 @@
+ uint32 BuyMatchingVendorItem(Player* bot, uint32 itemId, uint32 requestedCount, std::string& reason)
+ {
++    if (bot && bot->IsNativeNpcServicePricingRequired())
++    {
++        reason = "CHALLENGE_RESTRICTED";
++        return 0;
++    }
++
