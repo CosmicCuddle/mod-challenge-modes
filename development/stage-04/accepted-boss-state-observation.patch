@@ -1,0 +1,100 @@
+diff --git a/src/server/game/Scripting/ScriptDefines/GlobalScript.h b/src/server/game/Scripting/ScriptDefines/GlobalScript.h
+--- a/src/server/game/Scripting/ScriptDefines/GlobalScript.h
++++ b/src/server/game/Scripting/ScriptDefines/GlobalScript.h
+@@ -49,8 +49,9 @@
+     GLOBALHOOK_ON_BEFORE_SET_BOSS_STATE,
+     GLOBALHOOK_AFTER_INSTANCE_GAME_OBJECT_CREATE,
+     GLOBALHOOK_CAN_CREATE_LFG_PROPOSAL,
+-    GLOBALHOOK_CAN_LOOT_OTHER_FACTION_ITEM,
+-    GLOBALHOOK_END
++    GLOBALHOOK_CAN_LOOT_OTHER_FACTION_ITEM,
++    GLOBALHOOK_ON_AFTER_ACCEPTED_BOSS_STATE,
++    GLOBALHOOK_END
+ };
+ 
+ // following hooks can be used anywhere and are not db bounded
+@@ -108,7 +109,10 @@
+     virtual void OnInstanceIdRemoved(uint32 /*instanceId*/) { }
+ 
+     // Called when any raid boss has their state updated (e.g. pull, reset, kill)
+-    virtual void OnBeforeSetBossState(uint32 /*id*/, EncounterState /*newState*/, EncounterState /*oldState*/, Map* /*instance*/) { }
++    virtual void OnBeforeSetBossState(uint32 /*id*/, EncounterState /*newState*/, EncounterState /*oldState*/, Map* /*instance*/) { }
++
++    // Observation only: accepted base transition, not a durable commit or full encounter proof.
++    virtual void OnAfterAcceptedBossState(uint32 /*id*/, EncounterState /*oldState*/, EncounterState /*newState*/, Map const* /*instance*/) { }
+ 
+     // Called when a gameobject is created by an instance
+     virtual void AfterInstanceGameObjectCreate(Map* /*instance*/, GameObject* /*go*/) { }
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -578,7 +578,8 @@
+     bool OnAllowedToLootContainerCheck(Player const* player, ObjectGuid source);
+     bool CanLootOtherFactionItem(Player const* player, ItemTemplate const* proto, ObjectGuid source);
+     void OnInstanceIdRemoved(uint32 instanceId);
+-    void OnBeforeSetBossState(uint32 id, EncounterState newState, EncounterState oldState, Map* instance);
++    void OnBeforeSetBossState(uint32 id, EncounterState newState, EncounterState oldState, Map* instance);
++    void OnAfterAcceptedBossState(uint32 id, EncounterState oldState, EncounterState newState, Map const* instance);
+     void AfterInstanceGameObjectCreate(Map* instance, GameObject* go);
+     bool CanCreateLfgProposal(lfg::Lfg5Guids const& guids);
+ 
+diff --git a/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp b/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/GlobalScript.cpp
+@@ -138,10 +138,15 @@
+  * @param oldState The previously assigned state of this boss
+  * @param instance A pointer to the [map] object of the instance
+  */
+-void ScriptMgr::OnBeforeSetBossState(uint32 id, EncounterState newState, EncounterState oldState, Map* instance)
+-{
+-    CALL_ENABLED_HOOKS(GlobalScript, GLOBALHOOK_ON_BEFORE_SET_BOSS_STATE, script->OnBeforeSetBossState(id, newState, oldState, instance));
+-}
++void ScriptMgr::OnBeforeSetBossState(uint32 id, EncounterState newState, EncounterState oldState, Map* instance)
++{
++    CALL_ENABLED_HOOKS(GlobalScript, GLOBALHOOK_ON_BEFORE_SET_BOSS_STATE, script->OnBeforeSetBossState(id, newState, oldState, instance));
++}
++
++void ScriptMgr::OnAfterAcceptedBossState(uint32 id, EncounterState oldState, EncounterState newState, Map const* instance)
++{
++    CALL_ENABLED_HOOKS(GlobalScript, GLOBALHOOK_ON_AFTER_ACCEPTED_BOSS_STATE, script->OnAfterAcceptedBossState(id, oldState, newState, instance));
++}
+ 
+ /**
+  * @brief Called when a game object is created inside an instance
+diff --git a/src/server/game/Instances/InstanceScript.cpp b/src/server/game/Instances/InstanceScript.cpp
+--- a/src/server/game/Instances/InstanceScript.cpp
++++ b/src/server/game/Instances/InstanceScript.cpp
+@@ -410,8 +410,9 @@
+         BossInfo* bossInfo = &bosses[id];
+         MinionSet minions = bossInfo->minion;
+ 
+-        sScriptMgr->OnBeforeSetBossState(id, state, bossInfo->state, instance);
+-        if (bossInfo->state == TO_BE_DECIDED) // loading
++        sScriptMgr->OnBeforeSetBossState(id, state, bossInfo->state, instance);
++        EncounterState const observedOldState = bossInfo->state;
++        if (bossInfo->state == TO_BE_DECIDED) // loading
+         {
+             bossInfo->state = state;
+             return false;
+@@ -434,11 +435,16 @@
+             for (DoorSet::iterator i = bossInfo->door[type].begin(); i != bossInfo->door[type].end(); ++i)
+                 UpdateDoorState(*i);
+ 
+-        for (Creature* minion : minions)
+-            if (minion)
+-                UpdateMinionState(minion, state);
+-
+-        return true;
++        for (Creature* minion : minions)
++            if (minion)
++                UpdateMinionState(minion, state);
++
++        // Do not emit for load, no-change or rejected transitions. If a nested
++        // state update superseded this transition, do not report it as current.
++        if (GetBossState(id) == state)
++            sScriptMgr->OnAfterAcceptedBossState(id, observedOldState, state, instance);
++
++        return true;
+     }
+     return false;
+ }

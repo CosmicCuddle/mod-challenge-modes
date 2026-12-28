@@ -1,0 +1,159 @@
+name: Challenge Modes Stage 4 raid health observation review
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - 'development/stage-04/raid-effective-health-observation.patch'
+      - 'development/stage-04/raid-incoming-health-kill-observation.patch'
+      - 'development/stage-04/raid-owned-pet-health-observation.patch'
+      - 'development/stage-04/raid-aura-effect-candidate-observation.patch'
+      - 'development/stage-04/raid-disruption-candidate-observation.patch'
+      - 'development/stage-04/raid-native-boss-spawn-query.patch'
+      - 'development/stage-04/raid-creature-respawn-boundary-observation.patch'
+      - 'development/stage-04/raid-native-object-observation-query.patch'
+      - 'src/ChallengeHorsemenCaptureReview.h'
+      - 'tests/challenge_horsemen_capture_review_test.cpp'
+      - 'src/ChallengeRaidCreatureLife.h'
+      - 'src/ChallengeRaidLifecycleObservation.cpp'
+      - 'src/ChallengeRaidMapLifetime.h'
+      - 'tests/challenge_raid_activity_capture_test.cpp'
+      - 'src/ChallengeRaidActivityCorrelation.h'
+      - 'src/ChallengeRestoredRaidCaptureReview.h'
+      - 'tests/challenge_raid_activity_correlation_test.cpp'
+      - '.github/workflows/naxxramas-stage-04-raid-health-observation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: bffb3f51adbaf73db2546c6d432cbcd8651998e4
+          path: core
+          persist-credentials: false
+      - name: Verify stacked patches and unchanged native health effects
+        run: |
+          for patch in accepted-boss-state-observation accepted-encounter-credit-observation raid-effective-health-observation raid-incoming-health-kill-observation raid-owned-pet-health-observation raid-aura-effect-candidate-observation raid-disruption-candidate-observation raid-native-boss-spawn-query raid-creature-respawn-boundary-observation raid-native-object-observation-query; do
+            git -C core apply --check "$PWD/development/stage-04/$patch.patch"
+            git -C core apply "$PWD/development/stage-04/$patch.patch"
+          done
+          git -C core diff --check
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          path="src/server/game/Entities/Unit/Unit.cpp"
+          before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+          after=(Path("core")/path).read_text()
+          start=after.index("        int32 const observedDelta = victim->ModifyHealth(- (int32)damage);")
+          end=after.index("        if (damagetype == DIRECT_DAMAGE",start)
+          after=after[:start]+"        victim->ModifyHealth(- (int32)damage);\n\n"+after[end:]
+          start=after.index("    // Observe the actual native health gain before the mutable OnHeal hook.")
+          end=after.index("    // Hook for OnHeal Event",start)
+          after=after[:start]+after[end:]
+          start=after.index("        // Observe the actual killer, never substitute the loot recipient.")
+          end=after.index("        player->RewardPlayerAndGroupAtKill(victim, false);",start)
+          after=after[:start]+after[end:]
+          assert before==after
+          path="src/server/game/Spells/Auras/SpellAuraEffects.cpp"
+          before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+          after=(Path("core")/path).read_text()
+          start=after.index("    // Observe only real, active, nonpassive applications")
+          end=after.index("    // call scripts triggering additional events after apply/remove",start)
+          after=after[:start]+after[end:]
+          after=after.replace('#include "Log.h"\n#include "Map.h"\n','#include "Log.h"\n',1)
+          assert before==after
+          print("PASS original aura handling and script ordering preserved exactly after removing observation")
+          path="src/server/game/Spells/SpellEffects.cpp"
+          before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+          after=(Path("core")/path).read_text()
+          import difflib
+          diff=list(difflib.ndiff(before.splitlines(keepends=True),after.splitlines(keepends=True)))
+          assert not any(x.startswith("- ") for x in diff)
+          assert "".join(x[2:] for x in diff if x.startswith("  "))==before
+          assert after.count("sScriptMgr->OnRaidDisruptionCandidate(")==2
+          print("PASS original dispel and interrupt effects preserved; observation-only additions")
+          print("PASS original health mutation, reward ordering and mutable hooks preserved exactly after removing observations")
+          path="src/server/game/Instances/InstanceScript.h"
+          before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+          after=(Path("core")/path).read_text()
+          start=after.index("    // Read-only diagnostic query of the existing native BossAI registration.")
+          end=after.index("    static std::string GetBossStateName",start)
+          after=after[:start]+after[end:]
+          after=after.replace('    // Borrowed read-only observation of the original native object slot.\n    Creature const* GetCreatureForObservation(uint32 type) const;\n','',1)
+          assert after==before
+          print("PASS native spawn registration and original object lookup unchanged; additive const queries only")
+          path="src/server/game/Instances/InstanceScript.cpp"
+          after=(Path("core")/path).read_text()
+          # Existing accepted-state patch is already present; verify the new
+          # borrowed lookup delegates to the original native object store.
+          assert after.count("Creature const* InstanceScript::GetCreatureForObservation(uint32 type) const\n{\n    return instance->GetCreature(GetObjectGuid(type));\n}")==1
+          for path in ("src/server/game/Entities/Creature/Creature.cpp","src/server/game/Scripting/ScriptDefines/AllCreatureScript.cpp","src/server/game/Scripting/ScriptDefines/AllCreatureScript.h"):
+              before=subprocess.check_output(["git","-C","core","show","HEAD:"+path],text=True)
+              after=(Path("core")/path).read_text()
+              diff=list(difflib.ndiff(before.splitlines(keepends=True),after.splitlines(keepends=True)))
+              assert not any(x.startswith("- ") for x in diff),path
+              assert "".join(x[2:] for x in diff if x.startswith("  "))==before
+          print("PASS original creature respawn and script dispatch preserved; observation-only additions")
+          PY
+      - name: Install focused prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake build-essential libboost-system-dev libboost-filesystem-dev libboost-program-options-dev libboost-iostreams-dev libbz2-dev libmysql++-dev libmysqlclient-dev libreadline-dev libssl-dev libncurses-dev libgoogle-perftools-dev zlib1g-dev
+      - name: Configure disposable native source
+        run: |
+          cmake -S core -B build -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DAPPS_BUILD=all -DTOOLS_BUILD=none -DSCRIPTS=static -DMODULES=static -DBUILD_TESTING=OFF -DUSE_SCRIPTPCH=OFF -DUSE_COREPCH=OFF -DNOPCH=true
+      - name: Compile changed native units only
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,shlex,subprocess
+          build=pathlib.Path("build").resolve()
+          entries=json.loads((build/"compile_commands.json").read_text())
+          paths=("/game/Entities/Unit/Unit.cpp","/game/Scripting/ScriptDefines/UnitScript.cpp","/game/Spells/Auras/SpellAuraEffects.cpp","/game/Spells/SpellEffects.cpp","/game/Entities/Creature/Creature.cpp","/game/Scripting/ScriptDefines/AllCreatureScript.cpp","/game/Instances/InstanceScript.cpp")
+          chosen=[x for x in entries if x["file"].endswith(paths)]
+          assert len(chosen)==7 and len({pathlib.Path(x["file"]).name for x in chosen})==7
+          for x in chosen:
+              name=pathlib.Path(x["file"]).name
+              args=list(x["arguments"]) if "arguments" in x else shlex.split(x["command"])
+              assert args.count("-o")==1
+              out=build/(name+".o")
+              args[args.index("-o")+1]=str(out)
+              subprocess.run(args,cwd=x["directory"],check=True)
+              assert out.stat().st_size>0
+              print("PASS",name,flush=True)
+          PY
+      - name: Verify bounded combat candidate capture
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -Isrc tests/challenge_raid_activity_capture_test.cpp -o /tmp/challenge_raid_activity_capture_test
+          /tmp/challenge_raid_activity_capture_test
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -Isrc tests/challenge_raid_activity_correlation_test.cpp -o /tmp/challenge_raid_activity_correlation_test
+          /tmp/challenge_raid_activity_correlation_test
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -Isrc tests/challenge_horsemen_capture_review_test.cpp -o /tmp/challenge_horsemen_capture_review_test
+          /tmp/challenge_horsemen_capture_review_test
+      - name: Compile native combat diagnostic disabled and enabled
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,shlex,subprocess
+          root=pathlib.Path.cwd()
+          build=root/"build"
+          entries=json.loads((build/"compile_commands.json").read_text())
+          entry,=[x for x in entries if x["file"].endswith("/game/Maps/Map.cpp")]
+          for enabled in (0,1):
+              args=list(entry["arguments"]) if "arguments" in entry else shlex.split(entry["command"])
+              old=entry["file"]
+              assert args.count(old)==1 and args.count("-o")==1
+              args[args.index(old)]=str(root/"src/ChallengeRaidLifecycleObservation.cpp")
+              output=build/("ChallengeRaidActivityDiagnostic"+str(enabled)+".o")
+              args[args.index("-o")+1]=str(output)
+              args.extend(("-DNAXX_CHALLENGE_RAID_LIFETIME_DIAGNOSTIC=1","-DNAXX_CHALLENGE_RAID_ACTIVITY_DIAGNOSTIC="+str(enabled),"-DNAXX_CHALLENGE_RAID_SPAWN_DIAGNOSTIC="+str(enabled),"-DNAXX_CHALLENGE_RAID_CREATURE_LIFE_DIAGNOSTIC="+str(enabled),"-DNAXX_CHALLENGE_RAID_HORSEMEN_DIAGNOSTIC="+str(enabled)))
+              subprocess.run(args,cwd=entry["directory"],check=True)
+              assert output.stat().st_size>0
+              print("PASS native combat diagnostic enabled="+str(enabled),flush=True)
+          PY

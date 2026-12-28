@@ -1,0 +1,73 @@
+name: Challenge Modes Stage 5 isolated browser preview
+on:
+  push:
+    branches:
+      - naxxramas/stage-05-public-builder
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - 'development/stage-05/builder/**'
+      - 'development/stage-05/package-player-preview.py'
+      - 'src/ChallengeBuilder*.h'
+      - 'src/ChallengeRuleRegistry.h'
+      - 'src/ChallengeCostOfLivingPolicy.h'
+      - 'tests/challenge_builder_manifest_fixture.cpp'
+      - 'tests/challenge_builder_browser_test.mjs'
+      - '.github/workflows/naxxramas-stage-05-browser.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify isolated player preview package
+        run: |
+          python3 development/stage-05/package-player-preview.py /tmp/player-preview.zip
+          python3 development/stage-05/package-player-preview.py /tmp/player-preview-repeat.zip
+          cmp /tmp/player-preview.zip /tmp/player-preview-repeat.zip
+          if python3 development/stage-05/package-player-preview.py /tmp/player-preview.zip; then
+            echo "Existing archive unexpectedly replaced"; exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          expected = ("index.html", "builder.css", "builder.mjs", "catalogue.mjs")
+          source = Path("development/stage-05/builder")
+          with ZipFile("/tmp/player-preview.zip") as archive:
+              assert tuple(archive.namelist()) == expected
+              assert archive.testzip() is None
+              for name in expected:
+                  assert archive.read(name) == (source / name).read_bytes()
+          print("PASS: deterministic player preview, four exact assets, no administrator files or catalogue, overwrite refusal")
+          PY
+      - name: Generate disposable native manifest fixtures
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/challenge_builder_manifest_fixture.cpp -o /tmp/challenge_builder_manifest
+          mkdir -p /tmp/challenge-builder-test
+          for mode in synthetic restricted empty; do
+            /tmp/challenge_builder_manifest "$mode" > "/tmp/challenge-builder-test/$mode.json"
+          done
+      - name: Prepare pinned browser test driver
+        run: |
+          npm install --prefix /tmp/challenge-builder-test --no-audit --no-fund --ignore-scripts --save-exact playwright@1.51.1
+          cp tests/challenge_builder_browser_test.mjs /tmp/challenge-builder-test/
+          if command -v google-chrome >/dev/null; then
+            echo "BUILDER_CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            /tmp/challenge-builder-test/node_modules/.bin/playwright install chromium
+          fi
+      - name: Test loopback-only static preview in real browser
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory development/stage-05/builder >/tmp/challenge-builder-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8765/index.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/index.html >/dev/null
+          node /tmp/challenge-builder-test/challenge_builder_browser_test.mjs http://127.0.0.1:8765/ /tmp/challenge-builder-test/synthetic.json /tmp/challenge-builder-test/restricted.json /tmp/challenge-builder-test/empty.json

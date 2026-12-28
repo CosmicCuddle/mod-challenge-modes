@@ -1,0 +1,4 @@
+Stage 4 isolated realm startup — 20 December 2026
+Verified full link: 50686114949 / 156402491789 SUCCESS.
+Verified native functional tests: 50686286120 / 156403002247 SUCCESS, 8/8.
+Run the prepared GitHub-hosted, loopback-only startup fixture once. Fresh disposable schemas only; no production data, client gameplay, active enrollment, rewards, recovery, deployment or release. Shared writer and asset gates remain blocked.

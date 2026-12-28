@@ -1,0 +1,261 @@
+{
+  "status": "proposed-not-reserved",
+  "category": 81,
+  "points": 0,
+  "levels": [
+    {
+      "level": 60,
+      "id": 6300,
+      "name": "Unbroken: Azeroth",
+      "icon": 3273,
+      "titleId": 178,
+      "titleBit": 143,
+      "title": "%s the Unbroken"
+    },
+    {
+      "level": 70,
+      "id": 6301,
+      "name": "Unbroken: Outland",
+      "icon": 3274,
+      "titleId": 179,
+      "titleBit": 144,
+      "title": "%s the Indomitable"
+    },
+    {
+      "level": 80,
+      "id": 6302,
+      "name": "Unbroken: Northrend",
+      "icon": 3275,
+      "titleId": 180,
+      "titleBit": 145,
+      "title": "%s the Immortal Soul"
+    }
+  ],
+  "raids": [
+    {
+      "id": 6310,
+      "key": "molten-core",
+      "expansion": 0,
+      "map": 409,
+      "name": "Hardcore: Molten Core",
+      "iconSourceAchievement": 686,
+      "icon": 3819
+    },
+    {
+      "id": 6311,
+      "key": "blackwing-lair",
+      "expansion": 0,
+      "map": 469,
+      "name": "Hardcore: Blackwing Lair",
+      "iconSourceAchievement": 685,
+      "icon": 3817
+    },
+    {
+      "id": 6312,
+      "key": "zulgurub",
+      "expansion": 0,
+      "map": 309,
+      "name": "Hardcore: Zul'Gurub",
+      "iconSourceAchievement": 688,
+      "icon": 3651
+    },
+    {
+      "id": 6313,
+      "key": "ruins-of-ahnqiraj",
+      "expansion": 0,
+      "map": 509,
+      "name": "Hardcore: Ruins of Ahn'Qiraj",
+      "iconSourceAchievement": 689,
+      "icon": 3681
+    },
+    {
+      "id": 6314,
+      "key": "temple-of-ahnqiraj",
+      "expansion": 0,
+      "map": 531,
+      "name": "Hardcore: Temple of Ahn'Qiraj",
+      "iconSourceAchievement": 687,
+      "icon": 3677
+    },
+    {
+      "id": 6315,
+      "key": "onyxia-vanilla",
+      "expansion": 0,
+      "map": 249,
+      "name": "Hardcore: Onyxia's Lair (Vanilla)",
+      "iconSourceAchievement": 684,
+      "icon": 3820
+    },
+    {
+      "id": 6316,
+      "key": "naxxramas-vanilla",
+      "expansion": 0,
+      "map": 533,
+      "name": "Hardcore: Naxxramas (Vanilla)",
+      "iconSourceAchievement": 576,
+      "icon": 3258
+    },
+    {
+      "id": 6317,
+      "key": "karazhan",
+      "expansion": 1,
+      "map": 532,
+      "name": "Hardcore: Karazhan",
+      "iconSourceAchievement": 690,
+      "icon": 3828
+    },
+    {
+      "id": 6318,
+      "key": "hyjal",
+      "expansion": 1,
+      "map": 534,
+      "name": "Hardcore: Battle for Mount Hyjal",
+      "iconSourceAchievement": 695,
+      "icon": 3639
+    },
+    {
+      "id": 6319,
+      "key": "magtheridons-lair",
+      "expansion": 1,
+      "map": 544,
+      "name": "Hardcore: Magtheridon's Lair",
+      "iconSourceAchievement": 693,
+      "icon": 3640
+    },
+    {
+      "id": 6320,
+      "key": "serpentshrine-cavern",
+      "expansion": 1,
+      "map": 548,
+      "name": "Hardcore: Serpentshrine Cavern",
+      "iconSourceAchievement": 694,
+      "icon": 3658
+    },
+    {
+      "id": 6321,
+      "key": "tempest-keep-eye",
+      "expansion": 1,
+      "map": 550,
+      "name": "Hardcore: Tempest Keep",
+      "iconSourceAchievement": 696,
+      "icon": 3284
+    },
+    {
+      "id": 6322,
+      "key": "black-temple",
+      "expansion": 1,
+      "map": 564,
+      "name": "Hardcore: Black Temple",
+      "iconSourceAchievement": 697,
+      "icon": 3663
+    },
+    {
+      "id": 6323,
+      "key": "gruuls-lair",
+      "expansion": 1,
+      "map": 565,
+      "name": "Hardcore: Gruul's Lair",
+      "iconSourceAchievement": 692,
+      "icon": 3628
+    },
+    {
+      "id": 6324,
+      "key": "zulaman",
+      "expansion": 1,
+      "map": 568,
+      "name": "Hardcore: Zul'Aman",
+      "iconSourceAchievement": 691,
+      "icon": 3630
+    },
+    {
+      "id": 6325,
+      "key": "sunwell-plateau",
+      "expansion": 1,
+      "map": 580,
+      "name": "Hardcore: Sunwell Plateau",
+      "iconSourceAchievement": 698,
+      "icon": 3592
+    },
+    {
+      "id": 6326,
+      "key": "onyxia-wotlk",
+      "expansion": 2,
+      "map": 249,
+      "name": "Hardcore: Onyxia's Lair (Wrath)",
+      "iconSourceAchievement": 4396,
+      "icon": 3820
+    },
+    {
+      "id": 6327,
+      "key": "naxxramas-wotlk",
+      "expansion": 2,
+      "map": 533,
+      "name": "Hardcore: Naxxramas (Wrath)",
+      "iconSourceAchievement": 576,
+      "icon": 3258
+    },
+    {
+      "id": 6328,
+      "key": "eye-of-eternity",
+      "expansion": 2,
+      "map": 616,
+      "name": "Hardcore: The Eye of Eternity",
+      "iconSourceAchievement": 622,
+      "icon": 3256
+    },
+    {
+      "id": 6329,
+      "key": "obsidian-sanctum",
+      "expansion": 2,
+      "map": 615,
+      "name": "Hardcore: The Obsidian Sanctum",
+      "iconSourceAchievement": 1876,
+      "icon": 3254
+    },
+    {
+      "id": 6330,
+      "key": "ulduar",
+      "expansion": 2,
+      "map": 603,
+      "name": "Hardcore: Ulduar",
+      "iconSourceAchievement": 2892,
+      "icon": 3848
+    },
+    {
+      "id": 6331,
+      "key": "trial-of-the-crusader",
+      "expansion": 2,
+      "map": 649,
+      "name": "Hardcore: Trial of the Crusader",
+      "iconSourceAchievement": 3917,
+      "icon": 3744
+    },
+    {
+      "id": 6332,
+      "key": "vault-of-archavon",
+      "expansion": 2,
+      "map": 624,
+      "name": "Hardcore: Vault of Archavon",
+      "iconSourceAchievement": 1722,
+      "icon": 2351
+    },
+    {
+      "id": 6333,
+      "key": "icecrown-citadel",
+      "expansion": 2,
+      "map": 631,
+      "name": "Hardcore: Icecrown Citadel",
+      "iconSourceAchievement": 4530,
+      "icon": 4179
+    },
+    {
+      "id": 6334,
+      "key": "ruby-sanctum",
+      "expansion": 2,
+      "map": 724,
+      "name": "Hardcore: The Ruby Sanctum",
+      "iconSourceAchievement": 4817,
+      "icon": 164
+    }
+  ]
+}

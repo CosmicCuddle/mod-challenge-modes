@@ -4,16 +4,49 @@
 
 #include "ChallengeModes.h"
 #include "ChallengeRunStorage.h"
+#include "ChallengeRewardOperationPlan.h"
+#include <bit>
+#include <array>
+#include "ChallengeTarnishedSoulInspection.h"
 #include "ChallengeXPPolicy.h"
+#include "ChallengeLevelLifecycleObservation.h"
+#include "ChallengeMilestoneRewardPolicy.h"
+#include "ChallengeCandidateAchievementCatalogue.h"
+#include "ChallengeShrinePrivatePreview.h"
+#include "CryptoHash.h"
+#include "GossipDef.h"
+#include "GameObject.h"
+#include "ReputationMgr.h"
+#include "ChallengeUnbrokenSoulPolicy.h" // Isolated calculations only; no native effect registration.
+#include "Map.h"
+#include "InstanceScript.h"
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+#include "ChallengeHardcoreRecoveryDialog.h"
+#include "Creature.h"
+#include "ConditionMgr.h"
+#include "GossipDef.h"
+#include <chrono>
+#endif
 #include "AchievementMgr.h"
 #include "Mail.h"
 #include "ObjectMgr.h"
 #include "GameTime.h"
 #include "World.h"
 #include "WorldSession.h"
+#if defined(COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION == 1
+#include "ManagedChallengeRewardRequest.h"
+#endif
+#if defined(COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION == 1 && defined(COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION == 1
+#include "ManagedChallengeSemiPenaltyRequest.h"
+#endif
 #include "Trainer.h"
 #include "ItemTemplate.h"
 #include <limits>
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <chrono>
+#include "DBCStructure.h"
 
 // Playerbots is optional for the module, but the Naxxramas integration
 // must reject random-account enrollment even with a real client socket.
@@ -30,6 +63,67 @@
 
 namespace
 {
+
+// Dormant adapter for the existing GlobalScript::OnAfterUpdateEncounterState
+// callback. No registration, logging, persistence, or player rewards.
+// Native update=true is not proof of participation or durable completion.
+[[maybe_unused]] std::optional<NaxxChallenge::MilestoneRewards::EncounterCreditObservation>
+InspectNativeEncounterCredit(Map* map, EncounterCreditType type, uint32 creditEntry,
+    Unit* source, Difficulty creditDifficulty, DungeonEncounterList const* encounters, bool updated)
+{
+    using namespace NaxxChallenge::MilestoneRewards;
+    if (!map || !source || !encounters || !updated || !map->IsRaid() ||
+        source->FindMap() != map)
+        return std::nullopt;
+    auto* script = source->GetInstanceScript();
+    if (!script)
+        return std::nullopt;
+    EncounterCreditObservation observation{
+        map->GetId(), static_cast<uint32>(map->GetDifficulty()), static_cast<uint32>(creditDifficulty),
+        map->GetInstanceId(), 0, 0, 0, script->GetCompletedEncounterMask(),
+        true, true, updated};
+    for (auto const* encounter : *encounters)
+    {
+        if (!encounter || encounter->creditType != type || encounter->creditEntry != creditEntry)
+            continue;
+        // Multiple matched definitions, even with identical indices, are
+        // ambiguous. Never arbitrarily choose one.
+        if (++observation.matchingRows > 1 || !encounter->dbcEntry ||
+            encounter->dbcEntry->mapId != observation.mapId)
+            return std::nullopt;
+        observation.encounterId = encounter->dbcEntry->id;
+        observation.encounterIndex = encounter->dbcEntry->encounterIndex;
+    }
+    if (!IsCandidateEncounterCredit(observation))
+        return std::nullopt;
+    return observation;
+}
+
+// Dormant representative scripted encounter adapter. In the pinned core,
+// Molten Core stores the current Majordomo GUID at script slot 8 and
+// emits creature credit after attempting DONE on the final add defeat.
+// This deliberately does NOT equate a surrender with a direct player kill.
+[[maybe_unused]] std::optional<NaxxChallenge::MilestoneRewards::EncounterCreditObservation>
+InspectNativeMajordomoSurrender(Map* map, EncounterCreditType type, uint32 creditEntry,
+    Unit* source, Difficulty creditDifficulty, DungeonEncounterList const* encounters, bool updated)
+{
+    using namespace NaxxChallenge::MilestoneRewards;
+    auto observation = InspectNativeEncounterCredit(map, type, creditEntry,
+        source, creditDifficulty, encounters, updated);
+    if (!observation || observation->mapId != 409 || !source->ToCreature())
+        return std::nullopt;
+
+    constexpr uint32 majordomoScriptSlot = 8;
+    auto* script = source->GetInstanceScript();
+    if (!script || creditEntry != source->GetEntry() ||
+        !IsMajordomoSurrenderCandidate(*observation, source->GetEntry(),
+            type == ENCOUNTER_CREDIT_KILL_CREATURE,
+            script->GetGuidData(majordomoScriptSlot) == source->GetGUID(),
+            script->GetBossState(majordomoScriptSlot) == DONE))
+        return std::nullopt;
+    return observation;
+}
+
 enum class SnapshotSchemaState { Unchecked, Absent, Ready, Unsafe };
 SnapshotSchemaState snapshotSchemaState = SnapshotSchemaState::Unchecked;
 constexpr char SnapshotMarkerSource[] = "naxx-challenge-enrolled";
@@ -46,16 +140,79 @@ bool LegacyEnrollmentAvailable()
 
 // A separate source survives ordinary compatibility-mirror updates. Presence
 // is a fence, not a reward or an authoritative copy of the selection.
+// Only one exact marker is valid; malformed or duplicate evidence is unknown.
 std::optional<bool> HasSnapshotMarker(uint32 guid)
 {
-    auto result = CharacterDatabase.Query(
-        "SELECT COUNT(*) FROM character_settings WHERE guid={} AND source='{}'",
-        guid, SnapshotMarkerSource);
-    if (!result)
+    if (!guid)
         return std::nullopt;
-    return result->Fetch()[0].Get<uint64>() != 0;
+    auto result = CharacterDatabase.Query(
+        "SELECT COUNT(*),COALESCE(SUM(BINARY source=BINARY '{}' AND BINARY data=BINARY '1'),0) "
+        "FROM character_settings WHERE guid={} AND LOWER(source)='{}'",
+        SnapshotMarkerSource, guid, SnapshotMarkerSource);
+    if (!result || result->GetRowCount() != 1 || result->GetFieldCount() != 2 ||
+        result->Fetch()[0].IsNull() || result->Fetch()[1].IsNull())
+        return std::nullopt;
+    auto const count = result->Fetch()[0].Get<uint64>();
+    auto const exact = result->Fetch()[1].Get<uint64>();
+    if (count == 0 && exact == 0)
+        return false;
+    if (count == 1 && exact == 1)
+        return true;
+    return std::nullopt;
 }
 constexpr char SnapshotCacheKey[] = "naxx_challenge_snapshot";
+
+// Exact event retained by the existing cache, not a durable receipt.
+// No Player or WorldSession pointer is retained across callbacks.
+struct PendingSnapshotHardcoreDeath
+{
+    enum class Phase { Captured, Pending, Reconciled, Held, Verified };
+    uint32 guid, account;
+    NaxxChallenge::StoredRun original;
+    NaxxChallenge::HardcoreRecovery::DeathEvidence event;
+    Phase phase = Phase::Captured;
+    uint64 operation = 0;
+    std::optional<NaxxChallenge::RewardOperationPlan::Ledger> originalClaims;
+};
+
+// An original trigger is only a retained local observation. The native
+// commissioned event driver must establish its lifetime and ordering.
+struct PendingSnapshotRewardWork
+{
+    enum class Phase { Captured, Pending, Reconciled, Held, NonItemVerified, NonItemEmpty, MailPending, MailReady, MailComplete, CompletionVerified, CompletionEmpty };
+    uint32 guid, account;
+    NaxxChallenge::StoredRun original;
+    uint8 observedLevel, oldLevel;
+    uint64 triggeredAt;
+    bool login;
+    Phase phase=Phase::Captured;
+    uint64 operation=0;
+    std::optional<NaxxChallenge::RewardOperationPlan::NonItemBatch> nonItem;
+    std::optional<NaxxChallenge::RewardOperationPlan::Completion> completion;
+    struct MailClaim
+    {
+        NaxxChallenge::RewardOperationPlan::Key key;
+        uint32 entry,count;
+        uint64 earliestClaimAt,latestClaimAt;
+    };
+    std::optional<MailClaim> mail;
+    // Complete ledger after the last verified stage, not a second writer.
+    std::optional<NaxxChallenge::RewardOperationPlan::Ledger> verifiedClaims;
+};
+
+// Exact creature-death facts, not a durable intent or a native owner token.
+struct PendingSnapshotSemiPenalty
+{
+    struct Worn { uint32 item=0,entry=0,count=0; };
+    enum class Phase { Captured, Pending, Held, Verified };
+    uint32 guid,account;
+    NaxxChallenge::StoredRun original;
+    uint64 diedAt;
+    uint32 deathLevel,money;
+    std::array<Worn,19> worn{};
+    Phase phase=Phase::Captured;
+    uint64 operation=0;
+};
 
 struct ChallengeSnapshotCache final : DataMap::Base
 {
@@ -64,6 +221,13 @@ struct ChallengeSnapshotCache final : DataMap::Base
     NaxxChallenge::LoadResult loaded;
     uint32 claimedTalents = 0;
     bool semiDeathHandled = false;
+    std::optional<PendingSnapshotSemiPenalty> semiPenalty;
+    std::optional<PendingSnapshotHardcoreDeath> hardcoreDeath;
+    std::optional<PendingSnapshotRewardWork> rewardWork;
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+    // Existing cache lifetime bounds the observation; never persisted.
+    mutable NaxxChallenge::LevelLifecycleObservation::Trace levelLifecycleTrace;
+#endif
 };
 
 
@@ -77,10 +241,50 @@ ChallengeSnapshotCache const* GetSnapshotCache(Player const* player)
 bool SupportedDevelopmentAchievement(AchievementEntry const* achievement)
 {
     return achievement &&
+        !NaxxChallenge::CandidateAchievementCatalogue::IsDedicatedCandidateId(achievement->ID) &&
         !(achievement->flags & (ACHIEVEMENT_FLAG_COUNTER | ACHIEVEMENT_FLAG_REALM_FIRST_REACH |
             ACHIEVEMENT_FLAG_REALM_FIRST_KILL)) &&
         !sAchievementMgr->GetAchievementReward(achievement);
 }
+
+// One-time review helper only. Never run this scan on a death or level
+// callback. Exact loaded DBC, achievement and quest references are only
+// part of the exclusive-ownership audit; no runtime title removal here.
+[[maybe_unused]] bool InspectLoadedDedicatedHardcoreTitle(uint32 id, uint32 expectedBit,
+    NaxxChallenge::RunSnapshot const& snapshot)
+{
+    using namespace NaxxChallenge::MilestoneRewards;
+    auto const* title = sCharTitlesStore.LookupEntry(id);
+    if (!title || !id || title->ID != id || title->bit_index != expectedBit ||
+        !IsUsableTitleBit(expectedBit, MAX_TITLE_INDEX))
+        return false;
+    TitleCollisionEvidence evidence{id,expectedBit,title->ID,title->bit_index,MAX_TITLE_INDEX,0,false,false,false};
+    for (auto const* row : sCharTitlesStore)
+        if (row && row->bit_index == expectedBit)
+            ++evidence.matchingLoadedBits;
+    for (auto const* achievement : sAchievementStore)
+        if (achievement)
+            if (auto const* reward = sAchievementMgr->GetAchievementReward(achievement))
+                if (reward->titleId[0] == id || reward->titleId[1] == id)
+                    evidence.achievementRewardReference = true;
+    for (auto const& row : sObjectMgr->GetQuestTemplates())
+        if (row.second && row.second->GetCharTitleId() == id)
+            evidence.questRewardReference = true;
+    for (auto const& entry : snapshot.Entries())
+    {
+        if (entry.slot == SETTING_HARDCORE)
+            continue;
+        for (auto const& milestone : entry.parameters.titles)
+        {
+            auto const* other = sCharTitlesStore.LookupEntry(milestone.second);
+            if (milestone.second == id || !other || other->bit_index == expectedBit)
+                evidence.otherChallengeReference = true;
+        }
+    }
+    return PassesLoadedTitleCollisionScreen(evidence);
+}
+
+using NaxxChallenge::CandidateAchievementCatalogue::HasGenericRewardCollision;
 
 // Only the rules whose runtime paths are implemented for the isolated test.
 // This is not a player-facing eligibility rule or a published catalogue.
@@ -91,6 +295,11 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
         Bit(SETTING_SLOW_XP_GAIN) | Bit(SETTING_VERY_SLOW_XP_GAIN) | Bit(SETTING_QUEST_XP_ONLY) | Bit(SETTING_IRON_MAN);
     if (run.snapshot.Selected() & ~supported)
         return false;
+    if (HasGenericRewardCollision(run.snapshot))
+    {
+        LOG_ERROR("mod-challenge-modes", "Isolated challenge snapshot uses a provisional dedicated reward ID in generic milestone configuration; hold for review");
+        return false;
+    }
     bool const ironMan = (run.snapshot.Selected() & Bit(SETTING_IRON_MAN)) != 0;
     // Isolated fixture only: hold overlapping death/equipment selections until approved.
     if (ironMan && (run.snapshot.Selected() & (Bit(SETTING_HARDCORE) | Bit(SETTING_SEMI_HARDCORE) | Bit(SETTING_ITEM_QUALITY_LEVEL))))
@@ -102,8 +311,11 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
         if (p.disableLevel > 255 || (ironMan && !p.talents.empty()))
             return false;
         for (auto const& [level, title] : p.titles)
-            if (level < 2 || !sCharTitlesStore.LookupEntry(title))
+        {
+            auto const* row = sCharTitlesStore.LookupEntry(title);
+            if (level < 2 || !row || row->bit_index >= MAX_TITLE_INDEX)
                 return false;
+        }
         for (auto const& [level, points] : p.talents)
         {
             if (level < 2 || !points || points > 255)
@@ -126,11 +338,30 @@ bool SupportedDevelopmentSnapshot(NaxxChallenge::StoredRun const& run)
     return true;
 }
 
+bool HasUnsettledSnapshotHardcoreDeath(ChallengeSnapshotCache const& cache)
+{
+    return cache.hardcoreDeath &&
+        cache.hardcoreDeath->phase != PendingSnapshotHardcoreDeath::Phase::Verified;
+}
+
+bool HasUnsettledSnapshotSemiPenalty(ChallengeSnapshotCache const& cache)
+{
+    return cache.semiDeathHandled && (!cache.semiPenalty ||
+        cache.semiPenalty->phase!=PendingSnapshotSemiPenalty::Phase::Verified);
+}
+
+bool HasUnsettledSnapshotDeath(ChallengeSnapshotCache const& cache)
+{
+    return HasUnsettledSnapshotHardcoreDeath(cache) || HasUnsettledSnapshotSemiPenalty(cache);
+}
+
 NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* player, ChallengeModeSettings slot)
 {
     auto const* cache = GetSnapshotCache(player);
     if (!cache || !cache->loaded.run)
         return nullptr;
+    if (slot == SETTING_HARDCORE && HasUnsettledSnapshotHardcoreDeath(*cache))
+        return nullptr; // Stop further Hardcore credit from the captured death.
     auto const& run = *cache->loaded.run;
     auto const state = run.lifecycle.find(slot);
     if (state == run.lifecycle.end() || state->second.status != NaxxChallenge::RuleStatus::Active)
@@ -141,58 +372,12 @@ NaxxChallenge::RuleParameters const* GetActiveSnapshotParameters(Player const* p
 // Title claims are durable entitlements, not a promise that the client has
 // already received a packet. Replaying SetTitle is idempotent and repairs a
 // crash after commit but before the normal character save. Talent claims use the same durable entitlement ledger.
-bool ReconcileDevelopmentEntitlements(Player* player, NaxxChallenge::StoredRun const& run)
+// Generic claims now use the typed owner continuation below.
+[[maybe_unused]] bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
-    auto const guid = player->GetGUID().GetCounter();
-    bool hasEntitlements = false;
-    for (auto const& entry : run.snapshot.Entries())
-        hasEntitlements |= !entry.parameters.titles.empty() || !entry.parameters.talents.empty() ||
-            !entry.parameters.achievements.empty();
-    if (!hasEntitlements)
-        return true;
-
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (now < run.activatedAt)
+    if (HasGenericRewardCollision(run.snapshot))
         return false;
-    auto tx = CharacterDatabase.BeginTransaction();
-    for (auto const& entry : run.snapshot.Entries())
-    {
-        if (run.lifecycle.at(entry.slot).status != RuleStatus::Active)
-            continue;
-        auto const* rule = FindRule(entry.slot);
-        auto appendClaims = [&](std::string_view kind, MilestoneMap const& milestones)
-        {
-        for (auto const& [level, value] : milestones)
-        {
-            if (level > player->GetLevel() ||
-                (entry.parameters.disableLevel && level > entry.parameters.disableLevel))
-                continue;
-            // Only saved level qualifies. Unique claims make repeated login
-            // and level events harmless. Do not update the existing claim.
-            tx->Append("INSERT INTO naxx_challenge_reward_claim "
-                "(guid,rule_id,level,reward_kind,claimed_at) "
-                "SELECT m.guid,m.rule_id,m.level,m.reward_kind,{} "
-                "FROM naxx_challenge_milestone m JOIN naxx_challenge_rule r "
-                "ON r.guid=m.guid AND r.rule_id=m.rule_id JOIN characters c ON c.guid=m.guid "
-                "WHERE m.guid={} AND m.rule_id='{}' AND m.level={} AND m.reward_kind='{}' "
-                "AND m.reward_value={} AND r.status='active' AND c.level>=m.level "
-                "ON DUPLICATE KEY UPDATE claimed_at=naxx_challenge_reward_claim.claimed_at",
-                now, guid, rule->id, static_cast<unsigned>(level), kind, value);
-        }
-        };
-        appendClaims("title", entry.parameters.titles);
-        appendClaims("talent", entry.parameters.talents);
-        appendClaims("achievement", entry.parameters.achievements);
-    }
-    if (tx->GetSize() && !CharacterDatabase.DirectCommitTransactionWithResult(tx))
-        return false;
-    return true;
-}
-
-bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const& run)
-{
-    using namespace NaxxChallenge;
     bool hasTitles = false;
     for (auto const& entry : run.snapshot.Entries())
         hasTitles |= !entry.parameters.titles.empty();
@@ -220,7 +405,7 @@ bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const&
         auto const id = f[2].Get<uint32>();
         auto const found = entry->parameters.titles.find(level);
         auto const* title = sCharTitlesStore.LookupEntry(id);
-        if (found == entry->parameters.titles.end() || found->second != id || !title)
+        if (found == entry->parameters.titles.end() || found->second != id || !title || title->bit_index >= MAX_TITLE_INDEX)
             return false;
         titles.push_back(title);
     } while (result->NextRow());
@@ -233,9 +418,11 @@ bool ApplyDevelopmentTitleClaims(Player* player, NaxxChallenge::StoredRun const&
 // Claims record earned entitlements. Replay through the normal achievement
 // manager after its character data is loaded. A denied award remains pending;
 // never force completion or bypass any existing module's restrictions.
-bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun const& run)
+[[maybe_unused]] bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
+    if (HasGenericRewardCollision(run.snapshot))
+        return false;
     bool hasAchievements = false;
     for (auto const& entry : run.snapshot.Entries())
         hasAchievements |= !entry.parameters.achievements.empty();
@@ -283,7 +470,7 @@ bool ApplyDevelopmentAchievementClaims(Player* player, NaxxChallenge::StoredRun 
 
 // Read the ledger, not the aggregate legacy bonus count. Repeated reads and
 // talent recalculations cannot increment the stored bonus counter.
-std::optional<uint32> ReadDevelopmentTalentClaims(Player* player, NaxxChallenge::StoredRun const& run)
+[[maybe_unused]] std::optional<uint32> ReadDevelopmentTalentClaims(Player* player, NaxxChallenge::StoredRun const& run)
 {
     using namespace NaxxChallenge;
     bool hasTalents = false;
@@ -328,144 +515,7 @@ std::optional<uint32> ReadDevelopmentTalentClaims(Player* player, NaxxChallenge:
 
 // Item claims are NOT inserted by the replayable entitlement path. A
 // plain unique insert and its newly created mail/item share one transaction.
-bool DeliverDevelopmentItemClaims(Player* player, NaxxChallenge::StoredRun const& run)
-{
-    using namespace NaxxChallenge;
-    bool hasItems = false;
-    for (auto const& entry : run.snapshot.Entries())
-        hasItems |= !entry.parameters.items.empty();
-    if (!hasItems)
-        return true;
-
-    auto const guid = player->GetGUID().GetCounter();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (now < run.activatedAt)
-        return false;
-    for (auto const& entry : run.snapshot.Entries())
-    {
-        if (run.lifecycle.at(entry.slot).status != RuleStatus::Active)
-            continue;
-        auto const* rule = FindRule(entry.slot);
-        for (auto const& [level, id] : entry.parameters.items)
-        {
-            if (level > player->GetLevel() ||
-                (entry.parameters.disableLevel && level > entry.parameters.disableLevel))
-                continue;
-            auto eligible = CharacterDatabase.Query(
-                "SELECT COUNT(*) FROM naxx_challenge_milestone m "
-                "JOIN naxx_challenge_rule r ON r.guid=m.guid AND r.rule_id=m.rule_id "
-                "JOIN characters c ON c.guid=m.guid "
-                "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=m.guid AND q.rule_id=m.rule_id "
-                "AND q.level=m.level AND q.reward_kind=m.reward_kind "
-                "WHERE m.guid={} AND m.rule_id='{}' AND m.level={} AND m.reward_kind='item' "
-                "AND m.reward_value={} AND r.status='active' AND c.level>=m.level AND q.guid IS NULL",
-                guid, rule->id, static_cast<unsigned>(level), id);
-            if (!eligible)
-                return false;
-            if (!eligible->Fetch()[0].Get<uint64>())
-                continue;
-
-            auto tx = CharacterDatabase.BeginTransaction();
-            // Scalar subquery returns NULL if eligibility is lost before
-            // commit; the NOT NULL key aborts the transaction instead of
-            // silently inserting zero rows and delivering unclaimed mail.
-            tx->Append("INSERT INTO naxx_challenge_reward_claim "
-                "(guid,rule_id,level,reward_kind,claimed_at) VALUES ({},"
-                "(SELECT m.rule_id FROM naxx_challenge_milestone m "
-                "JOIN naxx_challenge_rule r ON r.guid=m.guid AND r.rule_id=m.rule_id "
-                "JOIN characters c ON c.guid=m.guid WHERE m.guid={} AND m.rule_id='{}' "
-                "AND m.level={} AND m.reward_kind='item' AND m.reward_value={} "
-                "AND r.status='active' AND c.level>=m.level),{},'item',{})",
-                guid, guid, rule->id, static_cast<unsigned>(level), id, static_cast<unsigned>(level), now);
-            auto const* proto = sObjectMgr->GetItemTemplate(id);
-            if (!proto || !entry.parameters.itemRewardAmount ||
-                entry.parameters.itemRewardAmount > proto->GetMaxStackSize())
-                return false;
-            Item* item = Item::CreateItem(id, entry.parameters.itemRewardAmount, player);
-            if (!item)
-                return false;
-            item->SaveToDB(tx);
-            MailDraft draft("Challenge milestone reward", "Your earned challenge reward.");
-            draft.AddItem(item);
-            if (!draft.SendMailToWithCommit(tx, MailReceiver(player), MailSender(34337), MAIL_CHECK_MASK_COPIED))
-                return false; // Caller disconnects and reconciles; never blindly retry.
-        }
-    }
-    return true;
-}
-
-// Complete supported test snapshots only when the character's
-// level is durable. A crash before the normal level save cannot end a run.
-// The login path calls this before loading equipment; the level hook may
-// also reconcile if a level was already saved by another approved path.
-bool ReconcileDevelopmentCompletion(Player* player, NaxxChallenge::LoadResult& loaded, bool beforeMailLoad = false)
-{
-    using namespace NaxxChallenge;
-    if (loaded.state != LoadState::Loaded || !loaded.run ||
-        !SupportedDevelopmentSnapshot(*loaded.run))
-        return false;
-
-    RuleMask due = 0;
-    auto const guid = player->GetGUID().GetCounter();
-    for (auto const& entry : loaded.run->snapshot.Entries())
-    {
-        if (beforeMailLoad && !entry.parameters.items.empty())
-            continue; // Deliver item milestones only after the mailbox has loaded.
-        auto const threshold = entry.parameters.disableLevel;
-        if (threshold && player->GetLevel() >= threshold &&
-            loaded.run->lifecycle.at(entry.slot).status == RuleStatus::Active)
-            due |= Bit(entry.slot);
-    }
-    if (!due)
-        return true;
-
-    auto const persisted = CharacterDatabase.Query("SELECT level FROM characters WHERE guid={}", guid);
-    if (!persisted)
-        return false;
-    auto const durableLevel = persisted->Fetch()[0].Get<uint32>();
-
-    auto tx = CharacterDatabase.BeginTransaction();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    RuleMask completing = 0;
-    for (auto const& entry : loaded.run->snapshot.Entries())
-    {
-        if (!(due & Bit(entry.slot)) || durableLevel < entry.parameters.disableLevel)
-            continue;
-        auto const* rule = FindRule(entry.slot);
-        if (!rule || now < loaded.run->activatedAt)
-            return false;
-        tx->Append("UPDATE naxx_challenge_rule r JOIN characters c ON c.guid=r.guid "
-            "SET r.status='completed',r.ended_at={} WHERE r.guid={} AND r.rule_id='{}' "
-            "AND r.status='active' AND r.disable_level={} AND c.level>=r.disable_level "
-            "AND NOT EXISTS (SELECT 1 FROM naxx_challenge_milestone m "
-            "LEFT JOIN naxx_challenge_reward_claim q ON q.guid=m.guid AND q.rule_id=m.rule_id "
-            "AND q.level=m.level AND q.reward_kind=m.reward_kind WHERE m.guid=r.guid "
-            "AND m.rule_id=r.rule_id AND m.level<=r.disable_level AND q.guid IS NULL)",
-            now, guid, rule->id, entry.parameters.disableLevel);
-        completing |= Bit(entry.slot);
-    }
-    if (!completing)
-        return true; // Wait for the normal character level save, then reconcile on login.
-
-    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
-    auto durable = LoadRun(guid);
-    if (!durable.run || durable.state != LoadState::Loaded ||
-        durable.run->activatedAt != loaded.run->activatedAt ||
-        durable.run->snapshot.Selected() != loaded.run->snapshot.Selected() ||
-        !SupportedDevelopmentSnapshot(*durable.run))
-        return false;
-    // A lost COMMIT acknowledgement can be reconciled by the durable status.
-    for (auto const& rule : Rules)
-        if ((completing & Bit(rule.slot)) &&
-            durable.run->lifecycle.at(rule.slot).status != RuleStatus::Completed)
-            return false;
-
-    if (!acknowledged)
-        LOG_WARN("mod-challenge-modes", "Development completion reconciled after ambiguous commit for {}", guid);
-    loaded = std::move(durable);
-    return true;
-}
-
+// Item rewards and completion use retained native owner continuations below.
 constexpr char SnapshotDraftKey[] = "naxx_challenge_draft";
 
 struct SnapshotDraft final : DataMap::Base
@@ -518,128 +568,608 @@ bool SnapshotHardcoreLocked(Player const* player)
         it->second.status != NaxxChallenge::RuleStatus::Completed;
 }
 
-bool RecordSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
+// The native death hook captures facts only. It is not assumed to run in
+// the world-manager owner callback or to have durable writer authority.
+enum class DeathCapture { NotApplicable, Captured, AlreadyCaptured, Refused };
+
+DeathCapture CaptureSnapshotHardcoreDeath(Player* player, ChallengeSnapshotCache& cache)
 {
     using namespace NaxxChallenge;
-    auto const& run = *cache.loaded.run;
-    auto const it = run.lifecycle.find(SETTING_HARDCORE);
-    if (it == run.lifecycle.end() || it->second.status != RuleStatus::Active)
-        return true;
+    if (!player || !cache.loaded.run) return DeathCapture::Refused;
+    auto const& run=*cache.loaded.run;
+    auto const it=run.lifecycle.find(SETTING_HARDCORE);
+    if(cache.hardcoreDeath) return DeathCapture::AlreadyCaptured;
+    if(it==run.lifecycle.end() || it->second.status!=RuleStatus::Active)
+        return DeathCapture::NotApplicable;
+    auto const* session=player->GetSession();
+    auto const guid=player->GetGUID().GetCounter();
+    auto const level=player->GetLevel();
+    auto const now=GameTime::GetGameTime().count();
+    if(!session || session->GetPlayer()!=player || !guid || !session->GetAccountId() ||
+        player->IsAlive() || !level || level>255 || now<=0 ||
+        static_cast<uint64>(now)<run.activatedAt || !run.snapshot.Find(SETTING_HARDCORE) ||
+        it->second!=StoredRuleState{RuleStatus::Active,0,std::nullopt} ||
+        run.recoveryState!=HardcoreRecovery::State::NotFailed || run.recoveryReceipt)
+        return DeathCapture::Refused;
+    cache.hardcoreDeath.emplace(PendingSnapshotHardcoreDeath{
+        guid,session->GetAccountId(),run,{static_cast<std::uint8_t>(level),static_cast<uint64>(now)},
+        PendingSnapshotHardcoreDeath::Phase::Captured,0,std::nullopt});
+    return DeathCapture::Captured;
+}
 
-    auto const guid = player->GetGUID().GetCounter();
-    auto const level = player->GetLevel();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (!level || now < run.activatedAt)
+// Whole generic claim image, including item claims. Dedicated reward history,
+// stable schema and original event ordering require independent core proof.
+[[maybe_unused]] std::optional<NaxxChallenge::RewardOperationPlan::Ledger>
+ReadOriginalGenericClaims(uint32 guid,NaxxChallenge::StoredRun const& original,uint64 latestAt)
+{
+    namespace RP=NaxxChallenge::RewardOperationPlan;
+    using namespace NaxxChallenge;
+    auto result=CharacterDatabase.Query(
+        "SELECT q.guid,q.rule_id,q.level,q.reward_kind,q.claimed_at,m.reward_value "
+        "FROM (SELECT {} AS guid) requested LEFT JOIN naxx_challenge_reward_claim q ON q.guid=requested.guid "
+        "LEFT JOIN naxx_challenge_milestone m ON m.guid=q.guid AND m.rule_id=q.rule_id "
+        "AND m.level=q.level AND m.reward_kind=q.reward_kind",guid);
+    if(!result || result->GetFieldCount()!=6) return std::nullopt;
+    RP::Ledger ledger;
+    do
+    {
+        auto const* f=result->Fetch();
+        if(f[0].IsNull())
+        {
+            if(result->GetRowCount()!=1 || !f[1].IsNull() || !f[2].IsNull() ||
+                !f[3].IsNull() || !f[4].IsNull() || !f[5].IsNull()) return std::nullopt;
+            return ledger;
+        }
+        if(f[0].Get<uint32>()!=guid || f[1].IsNull() || f[2].IsNull() ||
+            f[3].IsNull() || f[4].IsNull() || f[5].IsNull()) return std::nullopt;
+        auto const* rule=FindRule(f[1].Get<std::string>());
+        auto const* entry=rule ? original.snapshot.Find(rule->slot):nullptr;
+        if(!entry) return std::nullopt;
+        auto const level=f[2].Get<uint8>();
+        auto const kindName=f[3].Get<std::string>();
+        std::optional<RP::Kind> kind;
+        if(kindName=="title") kind=RP::Kind::Title;
+        else if(kindName=="talent") kind=RP::Kind::Talent;
+        else if(kindName=="item") kind=RP::Kind::Item;
+        else if(kindName=="achievement") kind=RP::Kind::Achievement;
+        if(!kind || level<2) return std::nullopt;
+        auto const* rewards=RP::Rewards(entry->parameters,*kind);
+        auto const found=rewards->find(level);
+        auto const value=f[5].Get<uint32>();
+        auto const time=f[4].Get<uint64>();
+        auto const life=original.lifecycle.find(rule->slot);
+        if(life==original.lifecycle.end() ||
+            (life->second.status!=RuleStatus::Active && time>life->second.endedAt) ||
+            found==rewards->end() || !value || value!=found->second ||
+            time<original.activatedAt || time>latestAt ||
+            (entry->parameters.disableLevel && level>entry->parameters.disableLevel) ||
+            !ledger.emplace(RP::Key{rule->slot,level,*kind},RP::Claim{value,time}).second)
+            return std::nullopt;
+    } while(result->NextRow());
+    return ledger;
+}
+
+#if defined(COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_HARDCORE_DEATH_API_VERSION == 1
+// Review candidate only: no caller registered. Only the commissioned
+// original world-owner driver may call this, never a timer or login replay.
+[[maybe_unused]] void AdvanceSnapshotHardcoreDeathOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotHardcoreDeath::Phase;
+    using Result=WorldSession::ManagedChallengeDeathResult;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    auto* cache=player ? player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    auto* session=player ? player->GetSession():nullptr;
+    if(!cache || !cache->loaded.run || !cache->hardcoreDeath || !session ||
+        !session->IsAltProgressionOwnerCallback(player) || session->GetPlayer()!=player)
+        return;
+    auto& pending=*cache->hardcoreDeath;
+    if(pending.phase==Phase::Held || pending.phase==Phase::Verified) return;
+    auto hold=[&] { pending.phase=Phase::Held; };
+    if(player->GetGUID().GetCounter()!=pending.guid || session->GetAccountId()!=pending.account ||
+        player->IsAlive() || player->GetLevel()!=pending.event.level)
+    {
+        hold();
+        return;
+    }
+    if(pending.phase==Phase::Captured)
+    {
+        auto const* entry=pending.original.snapshot.Find(SETTING_HARDCORE);
+        auto const original=LoadRun(pending.guid);
+        auto claims=ReadOriginalGenericClaims(pending.guid,pending.original,pending.event.diedAt);
+        if(!entry || HasGenericRewardCollision(pending.original.snapshot) ||
+            !RewardOperationPlan::SameRun(pending.original,cache->loaded) ||
+            !RewardOperationPlan::SameRun(pending.original,original) || !claims ||
+            !session->IsAltProgressionOwnerCallback(player))
+        {
+            hold();
+            return;
+        }
+        pending.originalClaims=std::move(claims);
+        WorldSession::ManagedChallengeHardcoreDeathRequest request;
+        request.activated=pending.original.activatedAt;
+        request.diedAt=pending.event.diedAt;
+        request.schema=pending.original.snapshot.SchemaVersion();
+        request.handler=entry->handlerVersion;
+        request.xpBits=std::bit_cast<uint32>(entry->parameters.xpMultiplier);
+        request.disableLevel=entry->parameters.disableLevel;
+        request.itemRewardAmount=entry->parameters.itemRewardAmount;
+        request.deathLevel=pending.event.level;
+        pending.phase=Phase::Held;
+        auto const submitted=session->RequestManagedChallengeHardcoreDeath(request);
+        pending.operation=submitted.operation;
+        if(submitted.state==Submission::Pending && submitted.operation)
+            pending.phase=Phase::Pending;
+        return;
+    }
+    auto const result=session->InspectManagedChallengeHardcoreDeath(pending.operation);
+    if(result==Result::Pending) return;
+    if(result!=Result::NeedsReconciliation)
+    {
+        hold(); // Unknown/held is not a receipt. Do not resubmit.
+        return;
+    }
+    if(pending.phase==Phase::Pending)
+    {
+        auto durable=LoadRun(pending.guid);
+        auto claims=ReadOriginalGenericClaims(pending.guid,pending.original,pending.event.diedAt);
+        if(!pending.originalClaims || !claims || *claims!=*pending.originalClaims ||
+            !RewardOperationPlan::SameRun(pending.original,cache->loaded) ||
+            !MatchesHardcoreDeathTransition(pending.original,pending.event,durable) ||
+            !session->IsAltProgressionOwnerCallback(player))
+        {
+            hold();
+            return;
+        }
+        cache->loaded=std::move(durable);
+        // Only the original Hardcore mirror slots change, exactly once.
+        player->UpdatePlayerSetting("mod-challenge-modes",SETTING_HARDCORE,1);
+        player->UpdatePlayerSetting("mod-challenge-modes",HARDCORE_DEAD,1);
+        ApplySnapshotMaintenancePolicy(player,*cache->loaded.run);
+        pending.phase=Phase::Reconciled;
+    }
+    if(pending.phase!=Phase::Reconciled ||
+        !MatchesHardcoreDeathTransition(pending.original,pending.event,cache->loaded))
+    {
+        hold();
+        return;
+    }
+    auto const confirmed=session->ConfirmManagedChallengeHardcoreDeath(pending.operation);
+    if(confirmed==Result::Verified) pending.phase=Phase::Verified;
+    else if(confirmed!=Result::Pending && confirmed!=Result::NeedsReconciliation) hold();
+}
+#endif
+
+// Capture the original login/level trigger without assuming a map callback
+// has world-owner authority. A conflicting trigger is held, never substituted.
+bool CaptureSnapshotRewardWork(Player* player,ChallengeSnapshotCache& cache,uint8 oldLevel,bool login)
+{
+    if(!player || !cache.loaded.run || HasUnsettledSnapshotDeath(cache)) return false;
+    auto const* session=player->GetSession();
+    auto const now=GameTime::GetGameTime().count();
+    if(!session || session->GetPlayer()!=player || !player->GetGUID().IsPlayer() ||
+        !player->GetGUID().GetCounter() || !session->GetAccountId() || !player->GetLevel() ||
+        now<=0 || static_cast<uint64>(now)<cache.loaded.run->activatedAt) return false;
+    if(cache.rewardWork)
+    {
+        auto& work=*cache.rewardWork;
+        if(work.guid==player->GetGUID().GetCounter() && work.account==session->GetAccountId() &&
+            work.observedLevel==player->GetLevel() && work.oldLevel==oldLevel && work.login==login)
+            return true; // Multiple rule callbacks may observe the same trigger.
+        work.phase=PendingSnapshotRewardWork::Phase::Held;
         return false;
-    auto tx = CharacterDatabase.BeginTransaction();
-    // The unique death row and failed status commit together. No duplicate
-    // event may change the original death level or grant more HC rewards.
-    tx->Append("INSERT INTO naxx_challenge_hardcore_death (guid,rule_id,death_level,died_at) "
-        "VALUES ({},(SELECT rule_id FROM naxx_challenge_rule WHERE guid={} "
-        "AND rule_id='hardcore' AND status='active'),{},{})",
-        guid, guid, static_cast<unsigned>(level), now);
-    tx->Append("UPDATE naxx_challenge_rule SET status='failed',ended_at={} "
-        "WHERE guid={} AND rule_id='hardcore' AND status='active'", now, guid);
-    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
-    auto durable = LoadRun(guid);
-    if (durable.state != LoadState::Loaded || !durable.run ||
-        durable.run->activatedAt != run.activatedAt ||
-        durable.run->snapshot.Selected() != run.snapshot.Selected())
-        return false;
-    auto const found = durable.run->lifecycle.find(SETTING_HARDCORE);
-    if (found == durable.run->lifecycle.end() || found->second.status != RuleStatus::Failed ||
-        found->second.deathLevel != level || found->second.endedAt != now)
-        return false;
-    if (!acknowledged)
-        LOG_WARN("mod-challenge-modes", "Hardcore death reconciled after ambiguous commit for {}", guid);
-    cache.loaded = std::move(durable);
-    MirrorSnapshot(player, *cache.loaded.run);
+    }
+    cache.rewardWork.emplace(PendingSnapshotRewardWork{player->GetGUID().GetCounter(),session->GetAccountId(),
+        *cache.loaded.run,player->GetLevel(),oldLevel,static_cast<uint64>(now),login,
+        PendingSnapshotRewardWork::Phase::Captured,0,std::nullopt,std::nullopt,std::nullopt,std::nullopt});
     return true;
 }
 
-// Replay only a captured creature-death penalty. Never delete a replacement
-// item in the same slot or apply a pending loss to a different owner.
-bool ReconcileDevelopmentSemiPenalty(Player* player)
+#if defined(COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION == 1
+namespace RewardCore=Acore::CharacterWriteOrdering;
+namespace RP=NaxxChallenge::RewardOperationPlan;
+
+// Actual v1 value ABI. Include EVERY frozen rule/milestone, not just missing
+// claims. Independent core proof covers pricing/recovery/dedicated evidence.
+std::optional<RewardCore::ChallengeRewardRequest> BuildNativeRewardRequest(
+    NaxxChallenge::StoredRun const& run,RP::Ledger const& ledger,uint8 observed,uint8 durable,
+    uint64 requestedAt,RewardCore::ChallengeRewardBatchKind kind)
 {
-    auto const guid = player->GetGUID().GetCounter();
-    auto result = CharacterDatabase.Query(
-        "SELECT p.died_at,i.item_guid FROM (SELECT {} AS guid) requested "
-        "LEFT JOIN naxx_challenge_semi_pending p ON p.guid=requested.guid "
-        "LEFT JOIN naxx_challenge_semi_pending_item i ON i.guid=p.guid", guid);
-    if (!result)
-        return false;
-    if (result->Fetch()[0].IsNull())
-        return result->GetRowCount() == 1 && result->Fetch()[1].IsNull();
-
-    auto const diedAt = result->Fetch()[0].Get<uint64>();
-    if (!diedAt)
-        return false;
-    std::vector<uint8> slots;
-    do
+    using namespace NaxxChallenge;
+    if(!RP::ValidInput(run,ledger,observed,durable,requestedAt)) return std::nullopt;
+    RewardCore::ChallengeRewardRequest request;
+    request.kind=kind;
+    request.activated=run.activatedAt;
+    request.requestedAt=requestedAt;
+    request.schema=run.snapshot.SchemaVersion();
+    request.observedLevel=observed;
+    request.durableLevel=durable;
+    for(auto const& entry:run.snapshot.Entries())
     {
-        auto const* f = result->Fetch();
-        if (f[0].Get<uint64>() != diedAt)
-            return false;
-        if (f[1].IsNull())
+        auto const* def=FindRule(entry.slot);
+        if(!def || entry.handlerVersion!=1) return std::nullopt;
+        auto const& state=run.lifecycle.at(entry.slot);
+        RewardCore::ChallengeRuleLife life;
+        switch(state.status)
         {
-            if (result->GetRowCount() != 1)
-                return false;
-            continue;
+            case RuleStatus::Active: life=RewardCore::ChallengeRuleLife::Active; break;
+            case RuleStatus::Failed: life=RewardCore::ChallengeRuleLife::Failed; break;
+            case RuleStatus::Completed: life=RewardCore::ChallengeRuleLife::Completed; break;
+            default: return std::nullopt;
         }
-        auto const itemGuid = f[1].Get<uint32>();
-        if (!itemGuid)
-            return false;
-        auto* item = player->GetItemByGuid(ObjectGuid::Create<HighGuid::Item>(itemGuid));
-        if (!item)
-        {
-            // May already have been removed by an interrupted operation.
-            // A surviving item outside loaded inventory needs manual review.
-            auto exists = CharacterDatabase.Query("SELECT COUNT(*) FROM item_instance WHERE guid={}", itemGuid);
-            if (!exists || exists->Fetch()[0].Get<uint64>())
-                return false;
-            continue;
-        }
-        if (item->GetBagSlot() != INVENTORY_SLOT_BAG_0 ||
-            item->GetSlot() >= EQUIPMENT_SLOT_END || !item->IsEquipped())
-            return false;
-        slots.push_back(item->GetSlot());
-    } while (result->NextRow());
-
-    // All targeted GUIDs validated before changing live state.
-    for (auto slot : slots)
-        player->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
-    player->SetMoney(0);
-
-    auto tx = CharacterDatabase.BeginTransaction();
-    player->SaveInventoryAndGoldToDB(tx);
-    tx->Append("DELETE FROM naxx_challenge_semi_pending WHERE guid={} AND died_at={}", guid, diedAt);
-    // Inventory removal, gold loss and pending marker clearance share a
-    // commit. On failure disconnect; do not retry a consumed save queue.
-    return CharacterDatabase.DirectCommitTransactionWithResult(tx);
-}
-
-bool RecordDevelopmentSemiPenalty(Player* player)
-{
-    auto const guid = player->GetGUID().GetCounter();
-    auto const now = static_cast<uint64>(GameTime::GetGameTime().count());
-    if (!now)
-        return false;
-    auto tx = CharacterDatabase.BeginTransaction();
-    tx->Append("INSERT INTO naxx_challenge_semi_pending (guid,rule_id,died_at) "
-        "VALUES ({},(SELECT rule_id FROM naxx_challenge_rule WHERE guid={} "
-        "AND rule_id='semi-hardcore' AND status='active'),{})", guid, guid, now);
-    for (uint8 slot = 0; slot < EQUIPMENT_SLOT_END; ++slot)
-    {
-        auto const* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-        if (item && item->IsEquipped())
-            tx->Append("INSERT INTO naxx_challenge_semi_pending_item (guid,item_guid) VALUES ({},{})",
-                guid, item->GetGUID().GetCounter());
+        request.rules.push_back({std::string(def->id),entry.handlerVersion,
+            std::bit_cast<uint32>(entry.parameters.xpMultiplier),entry.parameters.disableLevel,
+            entry.parameters.itemRewardAmount,life,state.endedAt});
+        for(auto k:RP::Kinds)
+            for(auto const& [level,value]:*RP::Rewards(entry.parameters,k))
+            {
+                if(request.milestones.size()>=1024) return std::nullopt;
+                RewardCore::ChallengeMilestoneKind nativeKind;
+                switch(k)
+                {
+                    case RP::Kind::Title: nativeKind=RewardCore::ChallengeMilestoneKind::Title; break;
+                    case RP::Kind::Talent: nativeKind=RewardCore::ChallengeMilestoneKind::Talent; break;
+                    case RP::Kind::Item: nativeKind=RewardCore::ChallengeMilestoneKind::Item; break;
+                    case RP::Kind::Achievement: nativeKind=RewardCore::ChallengeMilestoneKind::Achievement; break;
+                    default: return std::nullopt;
+                }
+                auto const claim=ledger.find(RP::Key{entry.slot,level,k});
+                request.milestones.push_back({std::string(def->id),level,nativeKind,value,
+                    claim==ledger.end()?0:claim->second.claimedAt});
+            }
     }
-    // Do not destroy anything without an acknowledged durable intent.
-    if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
-        return false;
-    return ReconcileDevelopmentSemiPenalty(player);
+    std::sort(request.rules.begin(),request.rules.end(),[](auto const& a,auto const& b){return a.id<b.id;});
+    std::sort(request.milestones.begin(),request.milestones.end(),[](auto const& a,auto const& b){
+        return std::tie(a.rule,a.level,a.kind)<std::tie(b.rule,b.level,b.kind);
+    });
+    return request;
 }
+
+bool MatchesRewardWorkOwner(Player* player,PendingSnapshotRewardWork const& work)
+{
+    auto* session=player?player->GetSession():nullptr;
+    return session && session->GetPlayer()==player && session->IsAltProgressionOwnerCallback(player) &&
+        player->GetGUID().GetCounter()==work.guid && session->GetAccountId()==work.account &&
+        player->GetLevel()==work.observedLevel;
+}
+
+// Unregistered owner-driver entry. No new work while the original request is
+// held. Completion may only be requested after the nonitem stage is terminal;
+// the future driver must complete mail and independently prove all coverage.
+[[maybe_unused]] void BeginSnapshotRewardBatchOnOwner(Player* player,RewardCore::ChallengeRewardBatchKind kind)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotRewardWork::Phase;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotDeath(*cache)) return;
+    auto& work=*cache->rewardWork;
+    if(!MatchesRewardWorkOwner(player,work)) return;
+    bool const completion=kind==RewardCore::ChallengeRewardBatchKind::Completion;
+    if((!completion && (kind!=RewardCore::ChallengeRewardBatchKind::NonItem || work.phase!=Phase::Captured)) ||
+        (completion && work.phase!=Phase::MailComplete)) return;
+    auto hold=[&]{work.phase=Phase::Held;};
+    auto const now=GameTime::GetGameTime().count();
+    if(now<=0 || static_cast<uint64>(now)<work.triggeredAt ||
+        !RP::SameRun(work.original,cache->loaded) ||
+        !RP::SameRun(work.original,LoadRun(work.guid))) {hold();return;}
+    auto persisted=CharacterDatabase.Query("SELECT level FROM characters WHERE guid={} AND account={}",work.guid,work.account);
+    if(!persisted || persisted->GetRowCount()!=1 || persisted->GetFieldCount()!=1 ||
+        persisted->Fetch()[0].IsNull()) {hold();return;}
+    auto const level=persisted->Fetch()[0].Get<uint32>();
+    auto claims=ReadOriginalGenericClaims(work.guid,work.original,static_cast<uint64>(now));
+    if(!level || level>255 || !claims || !MatchesRewardWorkOwner(player,work)) {hold();return;}
+    auto const durable=static_cast<uint8>(level);
+    if(completion)
+    {
+        if(!work.verifiedClaims || *claims!=*work.verifiedClaims) {hold();return;}
+        auto plan=RP::BuildCompletion(work.original,*claims,work.observedLevel,durable,now,false);
+        if(!plan) {hold();return;}
+        if(plan->waitingClaims) return; // Driver has not completed all required mail/claims.
+        if(!plan->due) {work.phase=Phase::CompletionEmpty;return;}
+        work.completion=std::move(plan);
+        work.nonItem.reset();
+    }
+    else
+    {
+        auto plan=RP::BuildNonItemBatch(work.original,*claims,work.observedLevel,durable,now);
+        if(!plan) {hold();return;}
+        if(plan->insert.empty()) {work.verifiedClaims=plan->before;work.phase=Phase::NonItemEmpty;return;}
+        work.nonItem=std::move(plan);
+    }
+    auto request=BuildNativeRewardRequest(work.original,*claims,work.observedLevel,durable,now,kind);
+    if(!request) {hold();return;}
+    work.phase=Phase::Held; // Even a refusal cannot silently replay this trigger.
+    auto const submitted=player->GetSession()->RequestManagedChallengeRewardBatch(*request);
+    work.operation=submitted.operation;
+    if(submitted.state==Submission::Pending && submitted.operation) work.phase=Phase::Pending;
+}
+
+// No SQL/hook work after the one-shot reconciliation. A repeated Confirm
+// must only use the original retained local evidence, never stale the gate.
+[[maybe_unused]] void AdvanceSnapshotRewardBatchOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotRewardWork::Phase;
+    using Result=WorldSession::ManagedChallengeRewardBatchResult;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotDeath(*cache)) return;
+    auto& work=*cache->rewardWork;
+    if(!MatchesRewardWorkOwner(player,work) || (work.phase!=Phase::Pending && work.phase!=Phase::Reconciled)) return;
+    auto* session=player->GetSession();
+    auto hold=[&]{work.phase=Phase::Held;};
+    if(!work.operation || work.nonItem.has_value()==work.completion.has_value()) {hold();return;}
+    auto const result=session->InspectManagedChallengeRewardBatch(work.operation);
+    if(result==Result::Pending) return;
+    if(result!=Result::NeedsReconciliation) {hold();return;}
+    if(work.phase==Phase::Pending)
+    {
+        auto durable=LoadRun(work.guid);
+        auto const requestedAt=work.completion?work.completion->endedAt:work.nonItem->requestedAt;
+        auto claims=ReadOriginalGenericClaims(work.guid,work.original,requestedAt);
+        if(!claims || !RP::SameRun(work.original,cache->loaded) ||
+            !MatchesRewardWorkOwner(player,work)) {hold();return;}
+        if(work.completion)
+        {
+            if(!RP::MatchesCompletionPostimage(*work.completion,durable,*claims)) {hold();return;}
+            cache->loaded=std::move(durable);
+            MirrorSnapshot(player,*cache->loaded.run);
+        }
+        else
+        {
+            if(!RP::MatchesNonItemPostimage(*work.nonItem,durable,*claims)) {hold();return;}
+            // Only used by later stages after the original batch is Verified.
+            work.verifiedClaims=*claims;
+            auto points=ReadDevelopmentTalentClaims(player,*cache->loaded.run);
+            if(!points || !ApplyDevelopmentTitleClaims(player,*cache->loaded.run) ||
+                !ApplyDevelopmentAchievementClaims(player,*cache->loaded.run)) {hold();return;}
+            if(cache->claimedTalents!=*points)
+            {
+                cache->claimedTalents=*points;
+                player->InitTalentForLevel();
+            }
+        }
+        // These existing native effects need independently commissioned hook,
+        // cache and persistence coverage before this driver may be registered.
+        work.phase=Phase::Reconciled;
+    }
+    if(!MatchesRewardWorkOwner(player,work)) {hold();return;}
+    if(work.completion ?
+        !MatchesCompletionTransition(work.original,work.completion->due,work.completion->endedAt,cache->loaded) :
+        !RP::SameRun(work.original,cache->loaded)) {hold();return;}
+    auto const confirmed=session->ConfirmManagedChallengeRewardBatch(work.operation);
+    if(confirmed==Result::Verified) work.phase=work.completion?Phase::CompletionVerified:Phase::NonItemVerified;
+    else if(confirmed!=Result::Pending && confirmed!=Result::NeedsReconciliation) hold();
+}
+#endif
+
+#if defined(COSMIC_MANAGED_CHALLENGE_MAIL_CREATION_API_VERSION) && COSMIC_MANAGED_CHALLENGE_MAIL_CREATION_API_VERSION == 1 && defined(COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION) && COSMIC_MANAGED_CHALLENGE_REWARD_BATCH_API_VERSION == 1
+// Review only: called by the future commissioned post-mail-load owner
+// driver, not the map/level/login hooks or an arbitrary timer.
+// A verified native mail result is one-shot; no reissue on any refusal.
+[[maybe_unused]] void AdvanceSnapshotItemClaimsOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotRewardWork::Phase;
+    using Result=WorldSession::ManagedChallengeMailResult;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    if(!cache || !cache->rewardWork || !cache->loaded.run || HasUnsettledSnapshotDeath(*cache)) return;
+    auto& work=*cache->rewardWork;
+    if(!MatchesRewardWorkOwner(player,work)) return;
+    if(work.phase!=Phase::NonItemVerified && work.phase!=Phase::NonItemEmpty &&
+        work.phase!=Phase::MailReady && work.phase!=Phase::MailPending) return;
+    auto* session=player->GetSession();
+    auto hold=[&]{work.phase=Phase::Held;};
+    if(!work.verifiedClaims) {hold();return;}
+
+    if(work.phase==Phase::MailPending)
+    {
+        if(!work.mail || !work.operation) {hold();return;}
+        auto const result=session->TakeManagedChallengeMailResult(work.operation);
+        if(result==Result::Pending) return;
+        if(result!=Result::Verified) {hold();return;}
+        // The native result attests the exact original item/mail/link and
+        // claim receipt. Check the entire domain separately; a failure here
+        // requires intervention, not another request or inferred rollback.
+        work.phase=Phase::Held;
+        auto const now=GameTime::GetGameTime().count();
+        if(now<=0 || !MatchesRewardWorkOwner(player,work) ||
+            !RP::SameRun(work.original,cache->loaded) ||
+            !RP::SameRun(work.original,LoadRun(work.guid))) return;
+        auto claims=ReadOriginalGenericClaims(work.guid,work.original,static_cast<uint64>(now));
+        if(!claims || !MatchesRewardWorkOwner(player,work)) return;
+        auto const inserted=claims->find(work.mail->key);
+        if(inserted==claims->end() || inserted->second.value!=work.mail->entry ||
+            inserted->second.claimedAt<work.mail->earliestClaimAt ||
+            inserted->second.claimedAt>work.mail->latestClaimAt) return;
+        auto expected=*work.verifiedClaims;
+        if(!expected.emplace(work.mail->key,inserted->second).second || expected!=*claims) return;
+        work.verifiedClaims=std::move(expected);
+        // Only a verified result and full matching domain allow the next
+        // distinct original milestone. Never create the same item again.
+        work.mail.reset();
+        work.operation=0;
+        work.phase=Phase::MailReady;
+        return;
+    }
+
+    if(work.mail) {hold();return;}
+    auto const now=GameTime::GetGameTime().count();
+    if(now<=0 || static_cast<uint64>(now)<work.triggeredAt ||
+        !RP::SameRun(work.original,cache->loaded) ||
+        !RP::SameRun(work.original,LoadRun(work.guid))) {hold();return;}
+    auto persisted=CharacterDatabase.Query("SELECT level FROM characters WHERE guid={} AND account={}",work.guid,work.account);
+    if(!persisted || persisted->GetRowCount()!=1 || persisted->GetFieldCount()!=1 ||
+        persisted->Fetch()[0].IsNull()) {hold();return;}
+    auto const level=persisted->Fetch()[0].Get<uint32>();
+    auto claims=ReadOriginalGenericClaims(work.guid,work.original,static_cast<uint64>(now));
+    if(!level || level>255 || !claims || *claims!=*work.verifiedClaims ||
+        !RP::ValidInput(work.original,*claims,work.observedLevel,static_cast<uint8>(level),now) ||
+        !MatchesRewardWorkOwner(player,work)) {hold();return;}
+
+    // Preserve the original snapshot's rule order and milestone map order.
+    for(auto const& entry:work.original.snapshot.Entries())
+    {
+        if(work.original.lifecycle.at(entry.slot).status!=RuleStatus::Active) continue;
+        for(auto const& [milestone,id]:entry.parameters.items)
+        {
+            RP::Key key{entry.slot,milestone,RP::Kind::Item};
+            if(milestone>work.observedLevel || milestone>level ||
+                (entry.parameters.disableLevel && milestone>entry.parameters.disableLevel) ||
+                claims->contains(key)) continue;
+            auto const* rule=FindRule(entry.slot);
+            auto const* proto=sObjectMgr->GetItemTemplate(id);
+            auto const count=entry.parameters.itemRewardAmount;
+            if(!rule || !proto || !count || count>proto->GetMaxStackSize() ||
+                !MatchesRewardWorkOwner(player,work)) {hold();return;}
+            WorldSession::ManagedChallengeMailRequest request;
+            request.activated=work.original.activatedAt;
+            request.schema=work.original.snapshot.SchemaVersion();
+            request.handler=entry.handlerVersion;
+            request.xpBits=std::bit_cast<uint32>(entry.parameters.xpMultiplier);
+            request.disableLevel=entry.parameters.disableLevel;
+            request.level=milestone;
+            request.rule=std::string(rule->id);
+            request.entry=id;
+            request.count=count;
+            // Core assigns the exact original claim time synchronously
+            // within this call. Retain its possible time interval; the
+            // native positive receipt (not the interval) proves identity.
+            auto const before=GameTime::GetGameTime().count();
+            if(before<=0 || before<now) {hold();return;}
+            work.mail.emplace(PendingSnapshotRewardWork::MailClaim{
+                key,id,count,static_cast<uint64>(before),0});
+            work.phase=Phase::Held;
+            auto const submitted=session->RequestManagedChallengeRewardMail(std::move(request));
+            work.operation=submitted.operation;
+            auto const after=GameTime::GetGameTime().count();
+            if(after<before || !MatchesRewardWorkOwner(player,work)) return;
+            work.mail->latestClaimAt=static_cast<uint64>(after);
+            if(submitted.state==Submission::Pending && submitted.operation)
+                work.phase=Phase::MailPending;
+            return; // At most ONE original item creation per continuation.
+        }
+    }
+    work.phase=Phase::MailComplete;
+}
+#endif
+
+// Legacy incomplete debt cannot be replayed against a later inventory or
+// money image. Read-only admission check, not terminal receipt verification.
+bool NoUnresolvedSemiPenaltyRows(Player* player)
+{
+    auto const guid=player->GetGUID().GetCounter();
+    auto result=CharacterDatabase.Query(
+        "SELECT (SELECT COUNT(*) FROM naxx_challenge_semi_pending WHERE guid={}),"
+        "(SELECT COUNT(*) FROM naxx_challenge_semi_pending_item WHERE guid={})",guid,guid);
+    return result && result->GetRowCount()==1 && result->GetFieldCount()==2 &&
+        !result->Fetch()[0].IsNull() && !result->Fetch()[1].IsNull() &&
+        result->Fetch()[0].Get<uint64>()==0 && result->Fetch()[1].Get<uint64>()==0;
+}
+
+// Called ONLY from the existing creature-kill hook, after the native death
+// state is established. Preserve all 19 slots, including empty ones.
+bool CaptureSnapshotSemiPenalty(Player* player,ChallengeSnapshotCache& cache)
+{
+    using namespace NaxxChallenge;
+    static_assert(EQUIPMENT_SLOT_END==19);
+    if(cache.semiDeathHandled) return cache.semiPenalty.has_value();
+    cache.semiDeathHandled=true; // Fail closed even if capture cannot finish.
+    if(!player || !cache.loaded.run) return false;
+    auto const& run=*cache.loaded.run;
+    auto const life=run.lifecycle.find(SETTING_SEMI_HARDCORE);
+    auto const* session=player->GetSession();
+    auto const now=GameTime::GetGameTime().count();
+    if(!session || session->GetPlayer()!=player || !player->GetGUID().IsPlayer() ||
+        !player->GetGUID().GetCounter() || !session->GetAccountId() ||
+        player->IsAlive() || !player->GetLevel() || now<=0 ||
+        static_cast<uint64>(now)<run.activatedAt || !run.snapshot.Find(SETTING_SEMI_HARDCORE) ||
+        run.snapshot.Find(SETTING_HARDCORE) || life==run.lifecycle.end() ||
+        life->second!=StoredRuleState{RuleStatus::Active,0,std::nullopt})
+        return false;
+    PendingSnapshotSemiPenalty pending{player->GetGUID().GetCounter(),session->GetAccountId(),
+        run,static_cast<uint64>(now),player->GetLevel(),player->GetMoney(),{},
+        PendingSnapshotSemiPenalty::Phase::Captured,0};
+    for(uint8 slot=0;slot<EQUIPMENT_SLOT_END;++slot)
+    {
+        auto const* item=player->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
+        if(!item) continue;
+        if(!item->IsEquipped() || item->GetOwnerGUID()!=player->GetGUID() ||
+            item->GetBagSlot()!=INVENTORY_SLOT_BAG_0 || item->GetSlot()!=slot ||
+            !item->GetGUID().GetCounter() || !item->GetEntry() || !item->GetCount())
+            return false;
+        auto const guid=item->GetGUID().GetCounter();
+        for(uint8 previous=0;previous<slot;++previous)
+            if(pending.worn[previous].item==guid) return false;
+        pending.worn[slot]={guid,item->GetEntry(),item->GetCount()};
+    }
+    cache.semiPenalty.emplace(std::move(pending));
+    return true;
+}
+
+#if defined(COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_INTENT_API_VERSION == 1 && defined(COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION) && COSMIC_MANAGED_CHALLENGE_SEMI_EFFECT_API_VERSION == 1
+// Review only: native original event delivery and producer coverage must
+// commission this owner continuation. Never register a timer or login replay.
+[[maybe_unused]] void AdvanceSnapshotSemiPenaltyOnOwner(Player* player)
+{
+    using namespace NaxxChallenge;
+    using Phase=PendingSnapshotSemiPenalty::Phase;
+    using Submission=WorldSession::ManagedChallengeMailSubmission;
+    using Result=WorldSession::ManagedChallengeSemiPenaltyResult;
+    auto* cache=player?player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey):nullptr;
+    auto* session=player?player->GetSession():nullptr;
+    if(!cache || !cache->semiPenalty || !cache->loaded.run || !session ||
+        !session->IsAltProgressionOwnerCallback(player) || session->GetPlayer()!=player)
+        return;
+    auto& pending=*cache->semiPenalty;
+    if(pending.phase==Phase::Held || pending.phase==Phase::Verified) return;
+    auto hold=[&]{pending.phase=Phase::Held;};
+    if(player->GetGUID().GetCounter()!=pending.guid || session->GetAccountId()!=pending.account ||
+        player->IsAlive() || player->GetLevel()!=pending.deathLevel ||
+        !RewardOperationPlan::SameRun(pending.original,cache->loaded))
+    {hold();return;}
+    if(pending.phase==Phase::Captured)
+    {
+        auto const* entry=pending.original.snapshot.Find(SETTING_SEMI_HARDCORE);
+        if(!entry || !RewardOperationPlan::SameRun(pending.original,LoadRun(pending.guid)) ||
+            player->GetMoney()!=pending.money || !session->IsAltProgressionOwnerCallback(player))
+        {hold();return;}
+        Acore::CharacterWriteOrdering::ChallengeSemiPenaltyRequest request;
+        request.activated=pending.original.activatedAt;
+        request.diedAt=pending.diedAt;
+        request.schema=pending.original.snapshot.SchemaVersion();
+        request.handler=entry->handlerVersion;
+        request.xpBits=std::bit_cast<uint32>(entry->parameters.xpMultiplier);
+        request.disableLevel=entry->parameters.disableLevel;
+        request.itemRewardAmount=entry->parameters.itemRewardAmount;
+        request.deathLevel=pending.deathLevel;
+        request.money=pending.money;
+        for(uint8 slot=0;slot<EQUIPMENT_SLOT_END;++slot)
+        {
+            auto const& original=pending.worn[slot];
+            auto const* item=player->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
+            if(original.item ?
+                (!item || item->GetGUID().GetCounter()!=original.item ||
+                    item->GetOwnerGUID()!=player->GetGUID() || item->GetEntry()!=original.entry ||
+                    item->GetCount()!=original.count) : item!=nullptr)
+            {hold();return;}
+            request.worn[slot]={original.item,original.entry,original.count};
+        }
+        pending.phase=Phase::Held;
+        auto const submitted=session->RequestManagedChallengeSemiIntent(request);
+        pending.operation=submitted.operation;
+        if(submitted.state==Submission::Pending && submitted.operation) pending.phase=Phase::Pending;
+        return;
+    }
+    // Native driver alone stages and applies the inventory/gold effect on
+    // the original ticket. No SQL, item destruction, gold mutation or
+    // new operation here, including while its fresh release proof runs.
+    auto const result=session->AdvanceManagedChallengeSemiPenalty(pending.operation);
+    if(result==Result::Verified) pending.phase=Phase::Verified;
+    else if(result!=Result::Pending) hold();
+}
+#endif
 
 // No migration or overwrite of historical enabled/malformed/extended rows
 // in the isolated enrollment path.
@@ -717,76 +1247,260 @@ std::optional<NaxxChallenge::RunSnapshot> CaptureDevelopmentSelection(NaxxChalle
     return snapshot;
 }
 
-void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask selected)
+// Stage 6 read-only staff fixture, never a publication or enrollment source.
+// Separate from CaptureDevelopmentSelection: pricing is intentionally
+// unavailable to the existing enrollment path.
+std::optional<NaxxChallenge::RunSnapshot> CapturePrivateShrineSelection(
+    NaxxChallenge::Builder::Selection const& choice,NaxxChallenge::Builder::Catalogue const& catalogue)
 {
     using namespace NaxxChallenge;
-    if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
-        return;
-    auto snapshot = CaptureDevelopmentSelection(selected);
-    if (!snapshot)
-        return;
+    if(Builder::Inspect(choice,catalogue)!=Builder::Status::Candidate) return std::nullopt;
+    auto const economy=Bit(SETTING_COST_OF_LIVING);
+    if(!(choice.selected & economy)) return CaptureDevelopmentSelection(choice.selected);
+    if(!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePresetPreview",false))
+        return std::nullopt;
+    auto const remaining=choice.selected & ~economy;
+    return ShrineSelection::WithPrivatePricing(choice,catalogue,
+        remaining?CaptureDevelopmentSelection(remaining):std::nullopt);
+}
+std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> BuildPrivateShrineCatalogueImage()
+{
+    using namespace NaxxChallenge;
+    RuleMask enabled=0;
+    for(auto const& rule:Rules)
+        if(IsLegacyRule(rule.slot) && sChallengeModes->challengeEnabled(rule.slot))
+            enabled|=Bit(rule.slot);
+    bool const preset=sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePresetPreview",false);
+    if(preset) enabled|=Bit(SETTING_COST_OF_LIVING);
+    auto catalogue=ShrineSelection::PrivateCatalogue(
+        sConfigMgr->GetOption<uint32>("ChallengeModes.DevelopmentShrineVersion",0),enabled,
+        sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineMasks",""),preset,
+        sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineRateOptions",""));
+    if (!catalogue) return std::nullopt;
+    // Capture once, then resolve preview/confirmation from the exact
+    // observed image, not another independent read of reward settings.
+    ShrineSelection::PrivateCatalogueImage image{*catalogue,{}};
+    for(std::size_t i=0;i<catalogue->reviewedSelections.size();++i)
+        if(catalogue->reviewedSelections[i])
+        {
+            Builder::Selection choice{catalogue->version,static_cast<RuleMask>(i),{}};
+            if(choice.selected & Bit(SETTING_COST_OF_LIVING))
+                choice.pricing=CostOfLiving::ApprovedPreset.quarters;
+            auto snapshot=CapturePrivateShrineSelection(choice,*catalogue);
+            if(!snapshot) return std::nullopt;
+            image.templates.push_back(std::move(*snapshot));
+        }
+    if(!image.Valid()) return std::nullopt;
+    return image;
+}
 
-    // Existing equipment must already comply. No automatic destruction,
-    // unequip, talent reset or group removal on enrollment.
-    using NaxxChallenge::Bit;
-    if ((selected & Bit(SETTING_IRON_MAN)) &&
-        (player->GetGroup() || !player->GetTalentMap().empty()))
+std::optional<NaxxChallenge::ShrineSelection::PrivateCatalogueImage> CapturePrivateShrineCatalogue()
+{
+    using namespace NaxxChallenge;
+    if (!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview", false))
+        return std::nullopt;
+    auto candidate=BuildPrivateShrineCatalogueImage();
+    if(!candidate) return std::nullopt;
+    auto const& image=*candidate;
+    // The persisted checkpoint is supplied independently by an operator.
+    // Never write or self-approve the current image. Missing or mismatching
+    // evidence refuses the private preview even on the first call after restart.
+    auto const bytes=ShrineSelection::PrivateImageBytes(image);
+    if(!bytes) return std::nullopt;
+    auto const observed=ShrineSelection::PrivateDigestHex(Acore::Crypto::SHA256::GetDigestOf(*bytes));
+    auto const checkpointVersion=sConfigMgr->GetOption<uint32>("ChallengeModes.DevelopmentShrineCheckpointVersion",0);
+    auto const checkpointDigest=sConfigMgr->GetOption<std::string>("ChallengeModes.DevelopmentShrineCheckpointSHA256","");
+    if(!ShrineSelection::MatchesPrivateCheckpoint(checkpointVersion,checkpointDigest,image,observed))
+        return std::nullopt;
+    // Additional process-local monotonic protection. Disabling the fixture
+    // does not reset it. The mutex does not protect external config reloads.
+    static std::mutex historyMutex;
+    static ShrineSelection::PrivateHistoryGuard history;
+    std::lock_guard<std::mutex> lock(historyMutex);
+    if(!ShrineSelection::AcceptedPrivateHistory(history.Observe(image)))
+        return std::nullopt;
+    return candidate;
+}
+
+// Startup only, isolated operator-controlled log export, no character data.
+// Deliberately does not pass through checkpoint acceptance or history update.
+void ExportPrivateShrineCatalogueForReview()
+{
+    using namespace NaxxChallenge;
+    if(!sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrineExport",false))
         return;
-    for (uint8 slot = 0; slot < EQUIPMENT_SLOT_END; ++slot)
+    if(sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview",false) ||
+        !DevelopmentEnrollmentRequested() || snapshotSchemaState!=SnapshotSchemaState::Ready ||
+        !sChallengeModes->enabled() || !sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED))
     {
-        Item const* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-        if (!item)
-            continue;
-        auto const* proto = item->GetTemplate();
-        if (!proto)
-            return;
-        if ((selected & Bit(SETTING_SELF_CRAFTED)) &&
-            (!proto->HasSignature() || item->GetGuidValue(ITEM_FIELD_CREATOR) != player->GetGUID()))
-            return;
-        if ((selected & (Bit(SETTING_ITEM_QUALITY_LEVEL) | Bit(SETTING_IRON_MAN))) &&
-            proto->Quality > ITEM_QUALITY_NORMAL)
-            return;
+        LOG_ERROR("mod-challenge-modes","Private Shrine catalogue export refused: isolated startup with preview disabled required");
+        return;
     }
+    auto image=BuildPrivateShrineCatalogueImage();
+    if(image)
+        if(auto bytes=ShrineSelection::PrivateImageBytes(*image))
+            if(bytes->size()<=ShrineSelection::PrivateExportLimit)
+            {
+                auto digest=ShrineSelection::PrivateDigestHex(Acore::Crypto::SHA256::GetDigestOf(*bytes));
+                if(auto lines=ShrineSelection::PrivateExportLines(image->catalogue.version,*bytes,digest))
+                {
+                    for(auto const& line:*lines)
+                        LOG_INFO("mod-challenge-modes","{}",line);
+                    return;
+                }
+            }
+    LOG_ERROR("mod-challenge-modes","Private Shrine catalogue export refused: invalid or oversized review image");
+}
 
-    auto const guid = player->GetGUID().GetCounter();
-    auto marker = HasSnapshotMarker(guid);
-    if (!marker || *marker || LoadRun(guid).state != LoadState::Absent)
-        return;
-    auto const now = static_cast<std::uint64_t>(GameTime::GetGameTime().count());
-    auto tx = CharacterDatabase.BeginTransaction();
-    if (!AppendNewRun(tx, guid, now, *snapshot))
-        return;
+// One private review per Player lifetime. Session pointer and map are
+// checked independently of the value-only menu identity. No writer epoch.
+constexpr char PrivateShrineKey[]="naxx_challenge_private_shrine";
+struct PrivateShrineCache final : DataMap::Base
+{
+    NaxxChallenge::ShrineSelection::Session review;
+    std::uint64_t request=0;
+    NaxxChallenge::ShrineSelection::Context context{};
+    WorldSession const* session=nullptr;
+    uint32 map=0,instance=0;
+    std::chrono::steady_clock::time_point expires{};
+    void Clear() { review.Clear(); request=0; context={}; session=nullptr; }
+};
+void ClearPrivateShrine(Player* player)
+{
+    if(auto* cache=player?player->CustomData.Get<PrivateShrineCache>(PrivateShrineKey):nullptr)
+        cache->Clear();
+}
+uint32 NextPrivateShrineMenu()
+{
+    // Never recycle a private menu ID during this process, including relog.
+    static std::atomic<uint32> sequence{0};
+    auto old=sequence.load();
+    while(old<NaxxChallenge::ShrineSelection::PrivateMenuSequenceMax)
+        if(sequence.compare_exchange_weak(old,old+1))
+            return NaxxChallenge::ShrineSelection::PrivateMenuId(old+1);
+    return 0;
+}
+bool CanReviewPrivateShrine(Player* player,GameObject* go)
+{
+    return player && go && go->IsInWorld() && player->PlayerTalkClass &&
+        CanUseDevelopmentEnrollment(player) && !LegacyEnrollmentAvailable() &&
+        player->IsWithinDistInMap(go,INTERACTION_DISTANCE) &&
+        player->PlayerTalkClass->GetGossipMenu().GetSenderGUID()==go->GetGUID() &&
+        sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentShrinePreview",false);
+}
 
-    // Include the initial mirror in the same transaction. No live cache
-    // mutation before acknowledged commit, and never replace a non-empty run.
-    PlayerSettingVector mirror(HARDCORE_DEAD + 1);
-    for (auto const& rule : Rules)
-        if (IsLegacyRule(rule.slot))
-            mirror[rule.slot].value = (selected & Bit(rule.slot)) ? 1 : 0;
-    mirror[HARDCORE_DEAD].value = 0;
-    tx->Append(PlayerSettingsStore::PrepareReplaceStatement(guid, "mod-challenge-modes", mirror));
-    tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
-        guid, SnapshotMarkerSource);
-
-    // Rare staff-only isolated action; synchronous receipt avoids a gameplay
-    // interval between confirmation and enforcement. Production latency and
-    // map/session execution model require later integration review.
-    bool const acknowledged = CharacterDatabase.DirectCommitTransactionWithResult(tx);
-    auto durable = LoadRun(guid);
-    auto durableMarker = HasSnapshotMarker(guid);
-    if (!acknowledged || !durableMarker || !*durableMarker || durable.state != LoadState::Loaded || !durable.run ||
-        durable.run->activatedAt != now || durable.run->snapshot.Selected() != selected ||
-        !SupportedDevelopmentSnapshot(*durable.run))
+// Read-only reuse of the existing isolated manual enrollment checks.
+// No admission or durable authority; the eventual writer must revalidate
+// under exclusive ownership. No equipment/talent/group changes here.
+NaxxChallenge::ShrineSelection::EntryCheck CheckIsolatedEntryState(
+    Player* player,NaxxChallenge::RuleMask selected)
+{
+    using namespace NaxxChallenge;
+    using namespace ShrineSelection;
+    if(!player) return EntryCheck::PriorStateUnclear;
+    if(auto group=CheckEntryGroup(selected,player->GetGroup()!=nullptr,
+        !player->GetTalentMap().empty());group!=EntryCheck::Pass)
+        return group;
+    for(uint8 slot=0;slot<EQUIPMENT_SLOT_END;++slot)
     {
-        if (durable.state != LoadState::Absent || acknowledged || !durableMarker || *durableMarker)
-            player->GetSession()->KickPlayer("Challenge enrollment requires durable-state reconciliation");
-        return;
+        Item const* item=player->GetItemByPos(INVENTORY_SLOT_BAG_0,slot);
+        if(!item) continue;
+        auto const* proto=item->GetTemplate();
+        auto check=CheckEntryItem(selected,true,proto!=nullptr,
+            proto && proto->HasSignature(),item->GetGuidValue(ITEM_FIELD_CREATOR)==player->GetGUID(),
+            proto && proto->Quality<=ITEM_QUALITY_NORMAL);
+        if(check!=EntryCheck::Pass) return check;
     }
+    auto const guid=player->GetGUID().GetCounter();
+    auto const marker=HasSnapshotMarker(guid);
+    // Preserve the original short circuit; do not interpret a failed read
+    // or an existing run/marker as fresh enrollment eligibility.
+    return CheckEntryHistory(marker,marker && !*marker &&
+        LoadRun(guid).state==LoadState::Absent &&
+        ReadPaymentFence(guid)==PaymentFenceState::Clear);
+}
 
-    MirrorSnapshot(player, *durable.run);
-    player->CustomData.Set(SnapshotCacheKey, new ChallengeSnapshotCache(std::move(durable)));
-    player->CustomData.Erase(SnapshotDraftKey);
-    ChatHandler(player->GetSession()).PSendSysMessage("Development challenge selection confirmed.");
+char const* PrivateEntryRefusal(NaxxChallenge::ShrineSelection::EntryCheck check)
+{
+    using NaxxChallenge::ShrineSelection::EntryCheck;
+    switch(check)
+    {
+        case EntryCheck::GroupOrTalents: return "Private Shrine review refused: Iron Man requires no group or allocated talents.";
+        case EntryCheck::UnknownItem: return "Private Shrine review refused: equipped item data unavailable.";
+        case EntryCheck::NotSelfCrafted: return "Private Shrine review refused: equipped item does not meet the self-crafted rule.";
+        case EntryCheck::Quality: return "Private Shrine review refused: equipped item exceeds the allowed quality.";
+        case EntryCheck::PriorStateUnclear: return "Private Shrine review refused: previous challenge or payment state is not verified clear.";
+        case EntryCheck::Pass: break;
+    }
+    return "Private Shrine review refused.";
+}
+
+class ChallengePrivateShrineConfirmationScript final : public PlayerScript
+{
+public:
+    ChallengePrivateShrineConfirmationScript() : PlayerScript("ChallengePrivateShrineConfirmationScript",
+        {PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION}) {}
+    bool OnPlayerCanContinueGossipSelection(Player* player,ObjectGuid const& sender,uint32 menuId,
+        uint32 option,bool extra) override
+    {
+        using namespace NaxxChallenge;
+        using namespace ShrineSelection;
+        auto* cache=player?player->CustomData.Get<PrivateShrineCache>(PrivateShrineKey):nullptr;
+        // Reserved stale options never fall through on a character that
+        // has used this private fixture. Unrelated menu namespaces untouched.
+        if(!cache || !IsPrivateSelection(menuId,option)) return true;
+        if(!cache->request || cache->context.menu!=menuId) return false;
+        auto const context=cache->context;
+        auto const request=cache->request;
+        auto* talk=player->PlayerTalkClass;
+        bool const currentMenu=talk && talk->GetGossipMenu().GetMenuId()==menuId &&
+            talk->GetGossipMenu().GetSenderGUID()==sender;
+        auto const* item=currentMenu?talk->GetGossipMenu().GetItem(option):nullptr;
+        auto* go=player->IsInWorld() && sender.IsGameObject()?player->GetMap()->GetGameObject(sender):nullptr;
+        bool const valid=option==PrivateConfirmOption && !extra && item && !item->IsCoded && !item->BoxMoney &&
+            cache->session==player->GetSession() && cache->map==player->GetMapId() &&
+            cache->instance==player->GetInstanceId() && sender.GetRawValue()==context.npc &&
+            player->GetGUID().GetCounter()==context.guid && player->GetSession() &&
+            player->GetSession()->GetAccountId()==context.account &&
+            std::chrono::steady_clock::now()<cache->expires && CanReviewPrivateShrine(player,go);
+        std::optional<RunSnapshot> confirmed;
+        if(valid && EmptyLegacySelection(player) && CanReviewPrivateShrine(player,go))
+        {
+            auto const* preview=cache->review.Preview(request,context);
+            auto catalogue=CapturePrivateShrineCatalogue();
+            if(preview && catalogue)
+            {
+                auto decoded=Builder::Code::Decode(preview->canonicalCode,catalogue->catalogue);
+                if(decoded.selection)
+                    if(auto snapshot=catalogue->Resolve(*decoded.selection))
+                        if(CheckIsolatedEntryState(player,snapshot->Selected())==EntryCheck::Pass &&
+                            CanReviewPrivateShrine(player,go))
+                            confirmed=cache->review.Confirm(request,context,catalogue->catalogue,*snapshot);
+            }
+        }
+        cache->Clear();
+        if(currentMenu)
+        {
+            talk->SendCloseGossip();
+            talk->ClearMenus();
+        }
+        if(confirmed)
+            ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview confirmed. No challenge was activated or saved.");
+        else if(currentMenu)
+            ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview closed. No challenge was activated.");
+        return false;
+    }
+};
+
+void ConfirmDevelopmentEnrollment(Player* player, NaxxChallenge::RuleMask /*selected*/)
+{
+    // Temporary convergence hold. The original isolated implementation
+    // is preserved at b4a008995418c9d6ba437699b74c05f3e2020aef.
+    // Replace this refusal only with actual protected enrollment and
+    // acknowledged owner-bound reconciliation. Never enable the old
+    // independent transaction merely because the native APIs compile.
+    if (player && player->GetSession())
+        ChatHandler(player->GetSession()).SendSysMessage("Protected challenge enrollment is unavailable during shared-core integration.");
 }
 
 }
@@ -845,6 +1559,7 @@ uint32 ChallengeModes::getDisableLevel(ChallengeModeSettings setting) const
             return questXpOnlyDisableLevel;
         case SETTING_IRON_MAN:
             return ironManDisableLevel;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -871,6 +1586,7 @@ float ChallengeModes::getXpBonusForChallenge(ChallengeModeSettings setting) cons
             return questXpOnlyXpBonus;
         case SETTING_IRON_MAN:
             return ironManXpBonus;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -897,6 +1613,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getTitleMapForChallenge
             return &questXpOnlyTitleRewards;
         case SETTING_IRON_MAN:
             return &ironManTitleRewards;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -923,6 +1640,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getTalentMapForChalleng
             return &questXpOnlyTalentRewards;
         case SETTING_IRON_MAN:
             return &ironManTalentRewards;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -949,6 +1667,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getItemMapForChallenge(
             return &questXpOnlyItemRewards;
         case SETTING_IRON_MAN:
             return &ironManItemRewards;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -975,6 +1694,7 @@ uint32 ChallengeModes::getItemRewardAmount(ChallengeModeSettings setting) const
             return questXpOnlyItemRewardAmount;
         case SETTING_IRON_MAN:
             return ironManItemRewardAmount;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1001,6 +1721,7 @@ const std::unordered_map<uint8, uint32> *ChallengeModes::getAchievementMapForCha
             return &questXpOnlyAchievementReward;
         case SETTING_IRON_MAN:
             return &ironManAchievementReward;
+        case SETTING_COST_OF_LIVING: // Snapshot-only pricing; no legacy configuration.
         case HARDCORE_DEAD:
             break;
     }
@@ -1068,7 +1789,14 @@ public:
         // Read and validate before any automatic map/login resurrection.
         auto result = NaxxChallenge::LoadRun(guid);
         if (result.state == NaxxChallenge::LoadState::Absent && !*marker)
-            return true;
+        {
+            // An absent run does not make an outstanding local payment
+            // safe to ignore. This read is a refusal gate, not ownership.
+            if (NaxxChallenge::ReadPaymentFence(guid) == NaxxChallenge::PaymentFenceState::Clear)
+                return true;
+            LOG_ERROR("mod-challenge-modes", "Challenge payment state requires protected reconciliation for {}", guid);
+            return false;
+        }
         if (result.state != NaxxChallenge::LoadState::Loaded || !result.run ||
             !SupportedDevelopmentSnapshot(*result.run))
         {
@@ -1088,42 +1816,42 @@ public:
             }
         }
 
-        // Commission a marker only for an existing validated snapshot.
+        // No marker creation during load. A protected migration/enrollment
+        // must establish the exact durable marker before admission.
         if (!*marker)
         {
-            auto tx = CharacterDatabase.BeginTransaction();
-            tx->Append("INSERT INTO character_settings (guid,source,data) VALUES ({},'{}','1')",
-                guid, SnapshotMarkerSource);
-            if (!CharacterDatabase.DirectCommitTransactionWithResult(tx))
-                return false;
+            LOG_ERROR("mod-challenge-modes", "Challenge snapshot marker requires protected reconciliation for {}", guid);
+            return false;
         }
-        auto* cache = new ChallengeSnapshotCache(std::move(result));
-        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
-        player->CustomData.Set(SnapshotCacheKey, cache);
-        return true;
+
+        // The native predicate observes the exact consumed managed holder
+        // during LoadFromDB; an ordinary or direct login cannot supply it.
+        // It is not permission to execute later reward/mirror callbacks.
+        auto const* session = player->GetSession();
+        if (!session || !session->HasManagedPersistentAdmissionOwner(player))
+        {
+            LOG_ERROR("mod-challenge-modes", "Challenge snapshot requires protected owner admission for {}", guid);
+            return false;
+        }
+
+        // Even a matched native owner does not yet attest producer coverage,
+        // stable schema or protected reward reconciliation. Keep this temporary
+        // development hold until those boundaries exist. No cache hydration,
+        // automatic resurrection, marker or reward write is authorized here.
+        LOG_ERROR("mod-challenge-modes", "Challenge snapshot requires protected reconciliation before admission for {}", guid);
+        return false;
     }
 
     void OnPlayerLoadFromDB(Player* player) override
     {
-        // Identity and snapshot were checked before map recovery. Reconcile
-        // captured rewards only at the original pre-inventory load point.
-        auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
-        if (!cache || !cache->loaded.run)
-            return;
-        if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
-            !ReconcileDevelopmentCompletion(player, cache->loaded, true))
-        {
+        // The early read-only admission hook currently holds enrolled runs
+        // until native owner integration is available. If an unexpected cache
+        // reaches this callback, fail closed, rather than issuing the former
+        // direct entitlement/completion writes on an unverified owner.
+        // Existing reconciliation helpers are retained for protected routing.
+        auto const* cache = GetSnapshotCache(player);
+        if (cache && cache->loaded.run)
             player->RejectLoadFromDB();
-            return;
-        }
-        auto points = ReadDevelopmentTalentClaims(player, *cache->loaded.run);
-        if (!points)
-        {
-            player->RejectLoadFromDB();
-            return;
-        }
-        cache->claimedTalents = *points;
-        ApplySnapshotMaintenancePolicy(player, *cache->loaded.run);
     }
 
     bool OnPlayerFinalTrainerPrice(Player const* player, Creature const* trainer, uint32 trainerType,
@@ -1336,17 +2064,51 @@ public:
 
     bool OnPlayerFinalRepairPrice(Player const* player, Item const* item, bool guildBank, uint32& copper) override
     {
-        using namespace NaxxChallenge::CostOfLiving;
+        using namespace NaxxChallenge::UnbrokenSoul;
         auto const* params = GetActiveSnapshotParameters(player, SETTING_COST_OF_LIVING);
-        if (!params)
-            return true;
-        if (!item || !params->costOfLiving)
-            return false;
-        auto quote = QuoteRepairCopper(&*params->costOfLiving, guildBank, copper,
-            std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max()));
-        if (!quote)
-            return false;
-        copper = *quote;
+        constexpr uint32 cap = std::min<uint32>(MAX_MONEY_AMOUNT, std::numeric_limits<int32>::max());
+        auto const nativeCopper = copper;
+        if (params)
+        {
+            if (!item || !params->costOfLiving)
+                return false;
+            // Neutral tier is exactly the existing Cost of Living quote.
+            // There is deliberately no earned-tier selection at this boundary.
+            auto const quote = QuoteRepair(Tier::None, &*params->costOfLiving, guildBank, copper, cap);
+            if (!quote)
+                return false;
+            copper = *quote;
+        }
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+        // Explicit disposable staff-only shadow comparison. No price mutation
+        // from hypothetical tiers, no ledger queries, no synthetic entitlement.
+        if (player && item && DevelopmentEnrollmentRequested() &&
+            snapshotSchemaState == SnapshotSchemaState::Ready &&
+            sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentBoonRepairDiagnostic", false) &&
+            player->GetSession() && player->GetSession()->GetSecurity() >= SEC_GAMEMASTER &&
+            !player->GetSession()->IsSocketClosed() && !player->GetSession()->IsLoggingOut() &&
+            player->IsInWorld())
+        {
+            bool allowed = true;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+            allowed = !sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId());
+#endif
+            auto const* cache = GetSnapshotCache(player);
+            if (allowed && cache && cache->loaded.run &&
+                cache->loaded.run->lifecycle.contains(SETTING_HARDCORE))
+            {
+                auto const quotes = InspectRepairQuotes(params ? &*params->costOfLiving : nullptr,
+                    guildBank,nativeCopper,copper,cap);
+                if (quotes)
+                    LOG_INFO("mod-challenge-modes", "Isolated boon repair shadow: base={} current={} tier60={} tier70={} tier80={} (not charged)",
+                        nativeCopper,copper,(*quotes)[0],(*quotes)[1],(*quotes)[2]);
+                else
+                    LOG_INFO("mod-challenge-modes", "Isolated boon repair shadow: baseline refused (not charged)");
+            }
+        }
+#else
+        (void)nativeCopper;
+#endif
         return true;
     }
 
@@ -1398,21 +2160,15 @@ public:
         if (cache && cache->loaded.run)
         {
             if (cache->loaded.run->snapshot.Find(SETTING_SEMI_HARDCORE) &&
-                !ReconcileDevelopmentSemiPenalty(player))
+                !NoUnresolvedSemiPenaltyRows(player))
             {
                 player->GetSession()->KickPlayer("Semi-Hardcore penalty requires reconciliation");
                 return;
             }
-            if (!DeliverDevelopmentItemClaims(player, *cache->loaded.run) ||
-                !ReconcileDevelopmentCompletion(player, cache->loaded))
-            {
-                player->GetSession()->KickPlayer("Challenge item delivery requires reconciliation");
-                return;
-            }
-            MirrorSnapshot(player, *cache->loaded.run);
-            if (!ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
-                !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
-                player->GetSession()->KickPlayer("Challenge reward claims require reconciliation");
+            // Retain the login reward trigger; actual owner driver must
+            // sequence claims, mail and completion, not bool success here.
+            if (!CaptureSnapshotRewardWork(player,*cache,0,true))
+                player->GetSession()->KickPlayer("Challenge reward work requires reconciliation");
         }
     }
 };
@@ -1432,21 +2188,66 @@ public:
 
     void OnStartup() override
     {
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+        // Read-only inspection after the native spell stores and script bindings
+        // have loaded. Explicit opt-in; not a grant, authorization or startup gate.
+        bool const inspectTarnished = sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentTarnishedSoulDiagnostic", false);
+        bool const inspectUnbroken = sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentUnbrokenSoulDiagnostic", false);
+        for (uint32 id : {90070u,90071u,90072u,90073u})
+        {
+            bool const tarnished = id == 90070;
+            if (tarnished ? !inspectTarnished : !inspectUnbroken)
+                continue;
+            uint32 const icon = tarnished ? 3139u : 3273u + (id - 90071u);
+            auto const* spell = sSpellMgr->GetSpellInfo(id);
+            if (!spell)
+                LOG_INFO("mod-challenge-modes", "Isolated Soul SpellInfo: candidate {} missing (not granted)", id);
+            else
+            {
+                bool const shape = NaxxChallenge::HardcoreRecovery::HasExpectedSoulShape(id, tarnished);
+                bool const exactFlags = spell->Attributes == (tarnished ? 0x84000000u : 0x80000000u) &&
+                    spell->AttributesEx3 == 0x00100000u && !spell->AttributesEx &&
+                    !spell->AttributesEx2 && !spell->AttributesEx4 &&
+                    !spell->AttributesEx5 && !spell->AttributesEx6 && !spell->AttributesEx7;
+                bool const dependencies = spell->CastTimeEntry && spell->CastTimeEntry->ID == 1 &&
+                    spell->CastTimeEntry->CastTime == 0 &&
+                    spell->RangeEntry && spell->RangeEntry->ID == 1 && !spell->RangeEntry->Flags &&
+                    spell->RangeEntry->RangeMin[0] == 0.0f && spell->RangeEntry->RangeMin[1] == 0.0f &&
+                    spell->RangeEntry->RangeMax[0] == 0.0f && spell->RangeEntry->RangeMax[1] == 0.0f &&
+                    spell->DurationEntry && spell->DurationEntry->ID == 21 &&
+                    spell->SpellIconID == icon && !spell->ActiveIconID;
+                bool const costAndVisual = spell->StackAmount == 1 &&
+                    !spell->RecoveryTime && !spell->CategoryRecoveryTime &&
+                    !spell->StartRecoveryCategory && !spell->StartRecoveryTime &&
+                    spell->EquippedItemClass == -1 && spell->SchoolMask == 1 &&
+                    !spell->SpellVisual[0] && !spell->SpellVisual[1] &&
+                    std::all_of(spell->Reagent.begin(), spell->Reagent.end(), [](auto v) { return v == 0; }) &&
+                    std::all_of(spell->ReagentCount.begin(), spell->ReagentCount.end(), [](auto v) { return v == 0; }) &&
+                    std::all_of(spell->Totem.begin(), spell->Totem.end(), [](auto v) { return v == 0; }) &&
+                    std::all_of(spell->TotemCategory.begin(), spell->TotemCategory.end(), [](auto v) { return v == 0; });
+                auto const scripts = sObjectMgr->GetSpellScriptsBounds(id);
+                bool const noScripts = scripts.first == scripts.second;
+                LOG_INFO("mod-challenge-modes",
+                    "Isolated Soul SpellInfo: id={} shape={} exactFlags={} dependencies={} costAndVisual={} noScripts={} (read-only, not granted)",
+                    id, shape, exactFlags, dependencies, costAndVisual, noScripts);
+            }
+        }
+#endif
         // Inspect even with challenge enrollment disabled; existing runs
         // must never fall back to mutable legacy settings after restart.
         auto result = CharacterDatabase.Query(
             "SELECT COUNT(*),SUM(engine='InnoDB') FROM information_schema.tables WHERE table_schema=DATABASE() "
             "AND table_name IN ('naxx_challenge_run','naxx_challenge_rule',"
             "'naxx_challenge_milestone','naxx_challenge_reward_claim','naxx_challenge_hardcore_death',"
-            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile','naxx_challenge_cost_override','naxx_challenge_payment_attempt')");
+            "'naxx_challenge_semi_pending','naxx_challenge_semi_pending_item','naxx_challenge_cost_profile','naxx_challenge_cost_override','naxx_challenge_payment_attempt','naxx_challenge_hardcore_recovery')");
         snapshotSchemaState = SnapshotSchemaState::Unsafe;
         if (result)
         {
             auto const count = result->Fetch()[0].Get<uint64>();
             if (!count)
                 snapshotSchemaState = SnapshotSchemaState::Absent;
-            else if (count == 10 && !result->Fetch()[1].IsNull() &&
-                result->Fetch()[1].Get<uint64>() == 10)
+            else if (count == 11 && !result->Fetch()[1].IsNull() &&
+                result->Fetch()[1].Get<uint64>() == 11)
                 snapshotSchemaState = SnapshotSchemaState::Ready;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Ready)
@@ -1463,14 +2264,16 @@ public:
                 "(table_name='naxx_challenge_semi_pending_item' AND column_name IN ('guid','item_guid')) OR "
                 "(table_name='naxx_challenge_cost_profile' AND column_name IN ('guid','rule_id','riding_quarters','mount_quarters','class_quarters','profession_quarters','vendor_quarters','flight_quarters','repair_quarters')) OR "
                 "(table_name='naxx_challenge_cost_override' AND column_name IN ('guid','revision','entry_count','offer_kind','npc_entry','offer_id','category','reason')) OR "
-                "(table_name='naxx_challenge_payment_attempt' AND column_name IN ('attempt_id','guid','service_kind','npc_guid','offer_id','quantity','copper','balance_before','prepared_at','resolution','resolved_at','reviewer_guid','review_note','open_guid')))");
-            if (!columns || columns->Fetch()[0].Get<uint64>() != 61)
+                "(table_name='naxx_challenge_payment_attempt' AND column_name IN ('attempt_id','guid','service_kind','npc_guid','offer_id','quantity','copper','balance_before','prepared_at','resolution','resolved_at','reviewer_guid','review_note','open_guid')) OR "
+                "(table_name='naxx_challenge_hardcore_recovery' AND column_name IN ('guid','death_level','died_at','accepted_at','phase','delivered_at')))");
+            if (!columns || columns->Fetch()[0].Get<uint64>() != 67)
                 snapshotSchemaState = SnapshotSchemaState::Unsafe;
         }
         if (snapshotSchemaState == SnapshotSchemaState::Unsafe)
             LOG_ERROR("mod-challenge-modes", "Partial or unsafe challenge schema: character admission blocked pending repair");
         else if (snapshotSchemaState == SnapshotSchemaState::Ready)
             LOG_INFO("server.worldserver", "Naxxramas Challenge Modes persistent schema ready");
+        ExportPrivateShrineCatalogueForReview();
     }
 
 private:
@@ -1547,6 +2350,15 @@ private:
             LoadStringToMap(sChallengeModes->verySlowXpGainAchievementReward, sConfigMgr->GetOption<std::string>("VerySlowXpGain.AchievementReward", ""));
             LoadStringToMap(sChallengeModes->questXpOnlyAchievementReward, sConfigMgr->GetOption<std::string>("QuestXpOnly.AchievementReward", ""));
             LoadStringToMap(sChallengeModes->ironManAchievementReward, sConfigMgr->GetOption<std::string>("IronMan.AchievementReward", ""));
+
+            // Check the actual effective maps after all existing parsing,
+            // including reload. Legacy rewards remain untouched. A match is
+            // a release blocker for dedicated ownership, not a grant veto.
+            for (auto const& [key, rewards] : sChallengeModes->rewardConfigMap)
+                for (auto const& [level, id] : *rewards)
+                    if (NaxxChallenge::CandidateAchievementCatalogue::ConfiguredDedicatedCollision(key,id))
+                        LOG_ERROR("mod-challenge-modes", "Dedicated reward candidate collision in legacy config {}: level={} id={}; review before allocating dedicated rewards; legacy mapping unchanged",
+                            key, uint32(level), id);
         }
     }
 };
@@ -1575,11 +2387,13 @@ public:
         amount *= sChallengeModes->getXpBonusForChallenge(settingName);
     }
 
-void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
+void OnPlayerLevelChanged(Player* player, uint8 oldlevel) override
 {
     // Never grant legacy live-config rewards to an enrolled snapshot.
     if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
     {
+        if (HasUnsettledSnapshotDeath(*cache))
+            return; // Retain mandatory death before reward reconciliation.
         auto const* p = GetActiveSnapshotParameters(player, settingName);
         if (p && ((!p->titles.empty() && p->titles.begin()->first <= player->GetLevel()) ||
             (!p->talents.empty() && p->talents.begin()->first <= player->GetLevel()) ||
@@ -1587,27 +2401,10 @@ void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
             (!p->items.empty() && p->items.begin()->first <= player->GetLevel()) ||
             (p->disableLevel && player->GetLevel() >= p->disableLevel)))
         {
-            if (!ReconcileDevelopmentEntitlements(player, *cache->loaded.run) ||
-                !DeliverDevelopmentItemClaims(player, *cache->loaded.run) ||
-                !ReconcileDevelopmentCompletion(player, cache->loaded) ||
-                !ApplyDevelopmentTitleClaims(player, *cache->loaded.run) ||
-                !ApplyDevelopmentAchievementClaims(player, *cache->loaded.run))
-            {
-                player->GetSession()->KickPlayer("Challenge completion requires durable-state reconciliation");
-                return;
-            }
-            auto points = ReadDevelopmentTalentClaims(player, *cache->loaded.run);
-            if (!points)
-            {
-                player->GetSession()->KickPlayer("Challenge talent claims require reconciliation");
-                return;
-            }
-            if (cache->claimedTalents != *points)
-            {
-                cache->claimedTalents = *points;
-                player->InitTalentForLevel();
-            }
-            MirrorSnapshot(player, *cache->loaded.run);
+            // Multiple per-rule callbacks may observe one event. No
+            // synchronous grant, item delivery or completion while pending.
+            if (!CaptureSnapshotRewardWork(player,*cache,oldlevel,false))
+                player->GetSession()->KickPlayer("Challenge reward work requires reconciliation");
         }
         return;
     }
@@ -1682,16 +2479,21 @@ public:
         auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey);
         if (!cache || !cache->loaded.run)
             return;
-        if (!RecordSnapshotHardcoreDeath(player, *cache))
+        auto const captured=CaptureSnapshotHardcoreDeath(player,*cache);
+        if(captured==DeathCapture::Refused)
         {
-            LOG_ERROR("mod-challenge-modes", "Hardcore death persistence requires intervention for character {}", player->GetGUID().GetCounter());
-            player->GetSession()->KickPlayer("Hardcore death requires durable-state reconciliation");
+            LOG_ERROR("mod-challenge-modes", "Hardcore death capture requires intervention for character {}", player->GetGUID().GetCounter());
+            if(player->GetSession())
+                player->GetSession()->KickPlayer("Hardcore death requires durable-state reconciliation");
         }
+        // Capture is not durable completion. Existing enrolled-character
+        // admission/enrollment holds remain until the native driver exists.
     }
 
     bool OnPlayerCanResurrect(Player* player) override
     {
-        return !SnapshotHardcoreLocked(player);
+        auto const* cache=GetSnapshotCache(player);
+        return !SnapshotHardcoreLocked(player) && !(cache && HasUnsettledSnapshotSemiPenalty(*cache));
     }
 
 
@@ -1785,8 +2587,7 @@ public:
         {
             if (!GetActiveSnapshotParameters(player, SETTING_SEMI_HARDCORE) || cache->semiDeathHandled)
                 return;
-            cache->semiDeathHandled = true;
-            if (!RecordDevelopmentSemiPenalty(player))
+            if (!CaptureSnapshotSemiPenalty(player,*cache))
             {
                 LOG_ERROR("mod-challenge-modes", "Semi-Hardcore penalty requires reconciliation for {}", player->GetGUID().GetCounter());
                 player->GetSession()->KickPlayer("Semi-Hardcore penalty requires reconciliation");
@@ -1814,7 +2615,15 @@ public:
     void OnPlayerResurrect(Player* player, float /*restore_percent*/, bool& /*applySickness*/) override
     {
         if (auto* cache = player->CustomData.Get<ChallengeSnapshotCache>(SnapshotCacheKey))
-            cache->semiDeathHandled = false;
+        {
+            // A second death may be captured after verified settlement and
+            // actual resurrection. Never clear unresolved original evidence.
+            if(!HasUnsettledSnapshotSemiPenalty(*cache))
+            {
+                cache->semiPenalty.reset();
+                cache->semiDeathHandled=false;
+            }
+        }
     }
 
     void OnPlayerGiveXP(Player* player, uint32& amount, Unit* victim, uint8 xpSource) override
@@ -2158,6 +2967,7 @@ public:
 
     bool OnGossipHello(Player* player, GameObject* go) override
     {
+        ClearPrivateShrine(player);
         if (!LegacyEnrollmentAvailable())
         {
             if (!CanUseDevelopmentEnrollment(player) || !EmptyLegacySelection(player))
@@ -2173,8 +2983,11 @@ public:
                         std::string((draft->selected & bit) ? "Remove " : "Add ") + std::string(rule.id),
                         0, rule.slot);
             }
-            if (CaptureDevelopmentSelection(draft->selected))
-                AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Confirm isolated test selection", 0, 100);
+            // Manual selections remain drafts. Do not advertise activation
+            // until the protected enrollment adapter is implemented.
+            if (CapturePrivateShrineCatalogue())
+                AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Preview website selection code (staff test only)", 0, 101,
+                    "Paste the private NXC1 selection code. No challenge will be activated.", 0, true);
             SendGossipMenuFor(player, 12669, go->GetGUID());
             return true;
         }
@@ -2201,6 +3014,7 @@ public:
     {
         if (!player)
             return false;
+        ClearPrivateShrine(player);
         if (!LegacyEnrollmentAvailable())
         {
             auto* draft = player->CustomData.Get<SnapshotDraft>(SnapshotDraftKey);
@@ -2245,17 +3059,443 @@ public:
         return true;
     }
 
+    bool OnGossipSelectCode(Player* player, GameObject* go, uint32 sender, uint32 action, char const* code) override
+    {
+        if (sender != 0 || action != 101)
+            return false;
+        if (!player) return true;
+        using namespace NaxxChallenge;
+        using namespace ShrineSelection;
+        ClearPrivateShrine(player);
+        if (!CanReviewPrivateShrine(player,go) || !EmptyLegacySelection(player) || !CanReviewPrivateShrine(player,go))
+        {
+            CloseGossipMenuFor(player);
+            return true;
+        }
+        std::size_t length=0;
+        if (code)
+            while (length<=Builder::Code::MaxLength && code[length]) ++length;
+        auto catalogue=CapturePrivateShrineCatalogue();
+        if (code && length && length<=Builder::Code::MaxLength && catalogue)
+        {
+            auto decoded=Builder::Code::Decode(std::string_view(code,length),catalogue->catalogue);
+            if (decoded.selection)
+                if (auto snapshot=catalogue->Resolve(*decoded.selection))
+                    if (auto lines=PrivatePreview(*decoded.selection,*snapshot))
+                    {
+                        auto const check=CheckIsolatedEntryState(player,snapshot->Selected());
+                        if(check!=EntryCheck::Pass)
+                        {
+                            CloseGossipMenuFor(player);
+                            ChatHandler(player->GetSession()).SendSysMessage(PrivateEntryRefusal(check));
+                            return true;
+                        }
+                        if(!CanReviewPrivateShrine(player,go))
+                        {
+                            CloseGossipMenuFor(player);
+                            return true;
+                        }
+                        auto const menuId=NextPrivateShrineMenu();
+                        auto* cache=player->CustomData.GetDefault<PrivateShrineCache>(PrivateShrineKey);
+                        // The process-unique menu value is a private context
+                        // discriminator, NOT a durable attachment/writer epoch.
+                        Context context{player->GetGUID().GetCounter(),player->GetSession()->GetAccountId(),
+                            menuId,go->GetGUID().GetRawValue(),menuId};
+                        auto staged=cache->review.Stage(std::string_view(code,length),context,catalogue->catalogue,*snapshot);
+                        if(staged.status==Status::Preview)
+                        {
+                            cache->request=staged.request;
+                            cache->context=context;
+                            cache->session=player->GetSession();
+                            cache->map=player->GetMapId();cache->instance=player->GetInstanceId();
+                            cache->expires=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+                            for(auto const& line:*lines)
+                                ChatHandler(player->GetSession()).SendSysMessage(line);
+                            ChatHandler(player->GetSession()).SendSysMessage("Current isolated entry checks passed; protected enrollment is still unavailable.");
+                            auto* talk=player->PlayerTalkClass;
+                            talk->ClearMenus();
+                            auto& menu=talk->GetGossipMenu();
+                            menu.SetMenuId(menuId);
+                            menu.AddMenuItem(static_cast<int32>(PrivateConfirmOption),GOSSIP_ICON_CHAT,
+                                "Confirm review only - no challenge activated",0,0,"",0,false);
+                            menu.AddMenuItem(static_cast<int32>(PrivateCancelOption),GOSSIP_ICON_CHAT,
+                                "Cancel review",0,0,"",0,false);
+                            talk->SendGossipMenu(12669,go->GetGUID());
+                            return true;
+                        }
+                    }
+        }
+        CloseGossipMenuFor(player);
+        ChatHandler(player->GetSession()).SendSysMessage("Private Shrine preview refused. Check the code and current test catalogue.");
+        return true;
+    }
+
     GameObjectAI* GetAI(GameObject* object) const override
     {
         return new gobject_challenge_modesAI(object);
     }
 };
 
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+namespace
+{
+using namespace NaxxChallenge;
+using namespace NaxxChallenge::HardcoreRecovery;
+constexpr char RecoveryPreviewKey[] = "naxx_challenge_recovery_preview";
+
+struct RecoveryPreviewContext
+{
+    ObjectGuid npc;
+    WorldSession const* session;
+    uint32 map, instance;
+    uint64 activatedAt;
+    DeathEvidence death;
+    NaxxChallenge::StoredRun originalRun;
+    std::chrono::steady_clock::time_point expires;
+};
+
+struct RecoveryPreviewCache final : DataMap::Base
+{
+    PreviewDialog dialog;
+    std::optional<RecoveryPreviewContext> context;
+};
+
+bool CanPreviewRecovery(Player* player, Creature* healer)
+{
+    // Compile-only opt-in + existing staff fixture guard. No public or
+    // headless bot enrollment/recovery; no ordinary runtime activation.
+    if (!player || !healer || snapshotSchemaState != SnapshotSchemaState::Ready ||
+        !DevelopmentEnrollmentRequested() || !player->GetSession() ||
+        player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+        player->GetSession()->IsLoggingOut() || !ChallengeEntryAccountAllowed(player) ||
+        !player->IsInWorld() || player->IsAlive() || !player->HasPlayerFlag(PLAYER_FLAGS_GHOST) ||
+        player->HasPendingTeleport() || player->IsInCombat() || healer->IsSpiritGuide() ||
+        player->GetNPCIfCanInteractWith(healer->GetGUID(), UNIT_NPC_FLAG_SPIRITHEALER) != healer)
+        return false;
+    auto conditions = sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_GOSSIP_HELLO, healer->GetEntry());
+    return sConditionMgr->IsObjectMeetToConditions(player, healer, conditions);
+}
+
+std::optional<DeathEvidence> ReadPreviewDeath(Player* player, uint64& activatedAt)
+{
+    auto const* cache = GetSnapshotCache(player);
+    if (!cache || !cache->loaded.run || !MayOffer(cache->loaded.run->recoveryState))
+        return {};
+    auto const& run = *cache->loaded.run;
+    auto hc = run.lifecycle.find(SETTING_HARDCORE);
+    if (hc == run.lifecycle.end() || !hc->second.deathLevel)
+        return {};
+    // Read-only preflight: an absent enrollment marker or unresolved service
+    // payment must not be treated as an eligible recovery preview. This is
+    // NOT the shared writer fence or an authorization to execute recovery.
+    auto const guid = player->GetGUID().GetCounter();
+    auto const marker = HasSnapshotMarker(guid);
+    if (!marker || !*marker || ReadPaymentFence(guid) != PaymentFenceState::Clear)
+        return {};
+    // Match durable state and the exact loaded run; do not mutate the cache
+    // or infer facts from the ghost's current level.
+    auto durable = LoadRun(guid);
+    if (durable.state != LoadState::Loaded || !durable.run ||
+        !SupportedDevelopmentSnapshot(*durable.run) ||
+        !SameRecoveryOfferRun(run,*durable.run))
+        return {};
+    auto current = durable.run->lifecycle.find(SETTING_HARDCORE);
+    if (current == durable.run->lifecycle.end() ||
+        current->second.deathLevel != hc->second.deathLevel ||
+        current->second.endedAt != hc->second.endedAt)
+        return {};
+    activatedAt = run.activatedAt;
+    return DeathEvidence{*hc->second.deathLevel,hc->second.endedAt};
+}
+
+void ShowRecoveryPreview(Player* player, RecoveryPreviewCache const& preview)
+{
+    player->PlayerTalkClass->ClearMenus();
+    auto& menu = player->PlayerTalkClass->GetGossipMenu();
+    menu.SetMenuId(preview.dialog.MenuId());
+    bool const final = preview.dialog.Stage() == DialogStage::Final;
+    menu.AddMenuItem(static_cast<int32>(ProceedOption), GOSSIP_ICON_CHAT,
+        final ? "Confirm PREVIEW ONLY: normal Spirit Healer sickness and durability loss; permanent cosmetic Tarnished Soul. No resurrection now."
+              : "Review PREVIEW ONLY: leave Hardcore permanently; other compatible challenges remain.",
+        0, 0, "", 0, false);
+    menu.AddMenuItem(static_cast<int32>(CancelOption), GOSSIP_ICON_CHAT,
+        "Cancel - remain a ghost", 0, 0, "", 0, false);
+    player->PlayerTalkClass->SendGossipMenu(DEFAULT_GOSSIP_MESSAGE, preview.context->npc);
+}
+
+class ChallengeRecoveryPreviewScript final : public PlayerScript
+{
+public:
+    ChallengeRecoveryPreviewScript() : PlayerScript("ChallengeRecoveryPreviewScript",
+        {PLAYERHOOK_CAN_CONTINUE_SPIRIT_HEALER_INTERACTION, PLAYERHOOK_CAN_CONTINUE_GOSSIP_SELECTION}) {}
+
+    bool OnPlayerCanContinueSpiritHealerInteraction(Player* player, Creature* healer) override
+    {
+        // Any new healer request supersedes the previous offer, even if
+        // this request is refused. A stale final menu cannot be reused.
+        if (auto* prior = player ? player->CustomData.Get<RecoveryPreviewCache>(RecoveryPreviewKey) : nullptr)
+        {
+            prior->dialog.Close();
+            prior->context.reset();
+        }
+        if (!CanPreviewRecovery(player, healer) || !player->PlayerTalkClass)
+            return true;
+        uint64 activatedAt = 0;
+        auto death = ReadPreviewDeath(player, activatedAt);
+        auto const* runCache=GetSnapshotCache(player);
+        if (!death || !runCache || !runCache->loaded.run)
+            return true; // Existing Hardcore resurrection veto still applies.
+        auto* preview = player->CustomData.GetDefault<RecoveryPreviewCache>(RecoveryPreviewKey);
+        if (!preview->dialog.Open())
+        {
+            preview->context.reset();
+            return true;
+        }
+        preview->context = RecoveryPreviewContext{healer->GetGUID(),player->GetSession(),
+            player->GetMapId(),player->GetInstanceId(),activatedAt,*death,*runCache->loaded.run,
+            std::chrono::steady_clock::now()+std::chrono::seconds(30)};
+        ShowRecoveryPreview(player,*preview);
+        return false;
+    }
+
+    bool OnPlayerCanContinueGossipSelection(Player* player, ObjectGuid const& sender, uint32 menuId,
+        uint32 option, bool extra) override
+    {
+        auto* preview = player->CustomData.Get<RecoveryPreviewCache>(RecoveryPreviewKey);
+        if (!preview)
+            return true;
+        // Stale reserved selections cannot fall through to ordinary AI or
+        // consume a new dialog. Other menu namespaces are left alone.
+        if (menuId != preview->dialog.MenuId() || !menuId)
+            return !IsReservedSelection(menuId,option);
+        bool valid = false;
+        auto* talk = player->PlayerTalkClass;
+        if (talk && preview->context)
+        {
+            auto const& context = *preview->context;
+            auto const& menu = talk->GetGossipMenu();
+            auto const* item = menu.GetItem(option);
+            auto* healer = player->GetNPCIfCanInteractWith(sender,UNIT_NPC_FLAG_SPIRITHEALER);
+            uint64 activatedAt = 0;
+            valid = menu.GetMenuId() == menuId && menu.GetSenderGUID() == sender &&
+                sender == context.npc && context.session == player->GetSession() &&
+                context.map == player->GetMapId() && context.instance == player->GetInstanceId() &&
+                std::chrono::steady_clock::now() < context.expires &&
+                item && !item->IsCoded && !item->BoxMoney && CanPreviewRecovery(player,healer);
+            if (valid && option == ProceedOption && !extra)
+            {
+                auto death = ReadPreviewDeath(player,activatedAt);
+                auto const* runCache=GetSnapshotCache(player);
+                valid = death && *death == context.death && activatedAt == context.activatedAt &&
+                    runCache && runCache->loaded.run &&
+                    NaxxChallenge::SameRecoveryOfferRun(context.originalRun,*runCache->loaded.run);
+            }
+        }
+        auto const result = preview->dialog.Select(menuId,option,valid,extra);
+        if (result == DialogResult::ShowFinal)
+        {
+            ShowRecoveryPreview(player,*preview);
+            return false;
+        }
+        preview->context.reset();
+        // Never close an unrelated menu just because an old packet arrived.
+        if (talk && talk->GetGossipMenu().GetMenuId() == menuId &&
+            talk->GetGossipMenu().GetSenderGUID() == sender)
+        {
+            talk->SendCloseGossip();
+            talk->ClearMenus();
+        }
+        if (result == DialogResult::ConfirmedPreview)
+            ChatHandler(player->GetSession()).SendSysMessage("Hardcore recovery preview confirmed. No recovery was performed; you remain a ghost.");
+        return false;
+    }
+};
+}
+#endif
+
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+namespace
+{
+// Staff-only disposable trace. No receipt, entitlement, reward or DB write.
+// The source is an explicitly passed native call-site label, not a security
+// boundary against arbitrary modules. Do not enable on the public server.
+class ChallengeEarnedXPObservationScript final : public PlayerScript
+{
+public:
+    ChallengeEarnedXPObservationScript() : PlayerScript("ChallengeEarnedXPObservationScript",
+        {PLAYERHOOK_OBSERVED_XP_LEVEL_STEP, PLAYERHOOK_OBSERVED_DURABILITY_LOSS,
+            PLAYERHOOK_OBSERVED_PRIMARY_REPUTATION, PLAYERHOOK_OBSERVED_XP_LEVEL_ATTEMPT}) {}
+
+    void OnPlayerObservedPrimaryReputation(Player const* player, ReputationRewardContext const& context,
+        uint32 faction, bool incremental, float amount) override
+    {
+        if (!player || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentBoonReputationDiagnostic", false) ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld())
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run ||
+            !cache->loaded.run->lifecycle.contains(SETTING_HARDCORE))
+            return;
+        namespace B = NaxxChallenge::UnbrokenSoul;
+        auto source = B::ReputationSource::Unknown;
+        // Explicit source mapping; no guessing from faction or amount.
+        if (context.SourceId)
+        {
+            if (context.Kind == ReputationRewardKind::Quest) source = B::ReputationSource::Quest;
+            else if (context.Kind == ReputationRewardKind::Creature) source = B::ReputationSource::Creature;
+            else if (context.Kind == ReputationRewardKind::Spell) source = B::ReputationSource::Spell;
+        }
+        if (context.Kind == ReputationRewardKind::Administrative)
+            source = B::ReputationSource::Administrative;
+        auto const quotes = B::InspectReputationGain({source,true,incremental,true,false},amount);
+        if (quotes)
+            LOG_INFO("mod-challenge-modes", "Isolated boon reputation shadow: faction={} source={} incremental={} evaluated={} tier60={} tier70={} tier80={} (not applied)",
+                faction,static_cast<uint32>(source),incremental,amount,(*quotes)[0],(*quotes)[1],(*quotes)[2]);
+        else
+            LOG_INFO("mod-challenge-modes", "Isolated boon reputation shadow: invalid evaluated amount (not applied)");
+    }
+
+    void OnPlayerObservedDurabilityLoss(Player const* player, uint8 source,
+        double percent, bool inventory) override
+    {
+        if (!player || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentBoonDurabilityDiagnostic", false) ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld())
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run ||
+            !cache->loaded.run->lifecycle.contains(SETTING_HARDCORE))
+            return;
+        // No real tier selection or item mutation. Native wear, item stats,
+        // preventative auras and minimum-one rounding remain untouched.
+        auto const quotes = NaxxChallenge::UnbrokenSoul::InspectDurabilityLoss(source,percent);
+        if (quotes)
+            LOG_INFO("mod-challenge-modes", "Isolated boon durability shadow: source={} inventory={} native={} tier60={} tier70={} tier80={} (not applied)",
+                uint32(source),inventory,percent,(*quotes)[0],(*quotes)[1],(*quotes)[2]);
+        else
+            LOG_INFO("mod-challenge-modes", "Isolated boon durability shadow: invalid native fraction (not applied)");
+    }
+
+    // Paired, process-local, staff-only trace. No cache mutation, SQL or grant.
+    // A missing phase or lifecycle change must not be inferred as entitlement.
+    void OnPlayerObservedXPLevelAttempt(Player const* player, uint64 attempt, uint8 source,
+        uint8 oldLevel, uint32 requestedLevel, uint8 observedLevel, uint32 effectiveCap, uint8 phase, uint32 questId, bool selfIssuedQuest) override
+    {
+        if (!player || !attempt || phase > 4 || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentXPAttemptDiagnostic", false) ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld() || player->GetLevel() != observedLevel ||
+            !NaxxChallenge::MilestoneRewards::IsExpansionLevel(requestedLevel))
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run)
+            return;
+        namespace L = NaxxChallenge::LevelLifecycleObservation;
+        L::Lifecycle images{};
+        auto const& run = *cache->loaded.run;
+        for (std::size_t i=0;i<NaxxChallenge::Rules.size();++i)
+        {
+            auto found=run.lifecycle.find(NaxxChallenge::Rules[i].slot);
+            if(found==run.lifecycle.end()) continue;
+            auto const& state=found->second;
+            auto status=state.status==NaxxChallenge::RuleStatus::Active ? L::State::Active :
+                state.status==NaxxChallenge::RuleStatus::Completed ? L::State::Completed : L::State::Failed;
+            images[i]={status,state.endedAt,state.deathLevel.value_or(0)};
+        }
+        L::Step step{attempt,player->GetGUID().GetCounter(),source,oldLevel,requestedLevel,observedLevel,
+            effectiveCap,questId,selfIssuedQuest,player->IsAlive()};
+        if(phase==0)
+            cache->levelLifecycleTrace.Begin(step,run.activatedAt,run.snapshot,images);
+        else if(phase==4)
+        {
+            if(auto retained=cache->levelLifecycleTrace.Retained(step,run.activatedAt,run.snapshot,images))
+                LOG_INFO("mod-challenge-modes", "Isolated XP return lifecycle: attempt={} observed={} active_before={} completed_at_boundary={} (not entitlement)",
+                    attempt,uint32(observedLevel),retained->activeBefore,retained->completedAtBoundary);
+        }
+        else if(auto match=cache->levelLifecycleTrace.Finish(step,phase,run.activatedAt,run.snapshot,images))
+            LOG_INFO("mod-challenge-modes", "Isolated matched milestone lifecycle: attempt={} active_before={} active_after={} completed_at_boundary={} (not entitlement)",
+                attempt,match->activeBefore,match->unchangedActive,match->completedAtBoundary);
+        for (auto const& [slot, state] : cache->loaded.run->lifecycle)
+            LOG_INFO("mod-challenge-modes", "Isolated XP attempt diagnostic: attempt={} phase={} source={} old={} requested={} observed={} cap={} quest={} self_issued={} rule={} lifecycle={} alive={} (not entitlement)",
+                attempt, uint32(phase), uint32(source), uint32(oldLevel), requestedLevel, uint32(observedLevel),
+                effectiveCap, questId, selfIssuedQuest, static_cast<uint32>(slot), static_cast<uint32>(state.status), player->IsAlive());
+    }
+
+    void OnPlayerObservedXPLevelStep(Player const* player, uint8 source, uint8 oldLevel,
+        uint8 newLevel, uint32 effectiveCap, uint32 requiredXP, uint64 availableXP) override
+    {
+        if (!player || !DevelopmentEnrollmentRequested() ||
+            snapshotSchemaState != SnapshotSchemaState::Ready ||
+            !player->GetSession() || player->GetSession()->GetSecurity() < SEC_GAMEMASTER ||
+            player->GetSession()->IsSocketClosed() || player->GetSession()->IsLoggingOut() ||
+            !player->IsInWorld() || player->GetLevel() != newLevel ||
+            !NaxxChallenge::MilestoneRewards::IsExpansionLevel(newLevel))
+            return;
+#if NAXX_CHALLENGE_PLAYERBOTS_AVAILABLE
+        if (sPlayerbotAIConfig.IsInRandomAccountList(player->GetSession()->GetAccountId()))
+            return;
+#endif
+        auto const* cache = GetSnapshotCache(player);
+        if (!cache || !cache->loaded.run)
+            return;
+        auto const& states = cache->loaded.run->lifecycle;
+        auto const it = states.find(SETTING_HARDCORE);
+        if (it == states.end())
+            return;
+        using namespace NaxxChallenge::UnbrokenSoul;
+        auto const status = InspectXPStep({source,oldLevel,newLevel,effectiveCap,requiredXP,
+            availableXP,player->IsAlive() && it->second.status == NaxxChallenge::RuleStatus::Active});
+        LOG_INFO("mod-challenge-modes", "Isolated XP step observation: old={} new={} source={} cap={} status={} (not entitlement)",
+            uint32(oldLevel),uint32(newLevel),uint32(source),effectiveCap,static_cast<uint32>(status));
+        // Separate opt-in for a disposable DB with the dormant milestone
+        // schema applied. No revision has yet been accepted for delivery.
+        // Never turn this diagnostic into an earned tier or reward grant.
+        if (sConfigMgr->GetOption<bool>("ChallengeModes.DevelopmentLevelLedgerDiagnostic", false))
+        {
+            auto const diagnostic = NaxxChallenge::ReadLevelEvidenceDiagnostic(
+                player->GetGUID().GetCounter(), *cache->loaded.run,
+                static_cast<uint64>(GameTime::GetGameTime().count()), 0);
+            LOG_INFO("mod-challenge-modes", "Isolated level ledger diagnostic: status={} rows={} (not entitlement)",
+                static_cast<uint32>(diagnostic.status), uint32(diagnostic.count));
+        }
+    }
+};
+}
+#endif
+
 // Add all scripts in one
 void AddSC_mod_challenge_modes()
 {
     new ChallengeModes_WorldScript();
     new ChallengeSnapshotLoginScript();
+#if defined(NAXX_CHALLENGE_LEVEL_OBSERVATION) && NAXX_CHALLENGE_LEVEL_OBSERVATION == 1
+    new ChallengeEarnedXPObservationScript();
+#endif
+#if defined(NAXX_CHALLENGE_RECOVERY_PREVIEW) && NAXX_CHALLENGE_RECOVERY_PREVIEW == 1
+    new ChallengeRecoveryPreviewScript();
+#endif
+    new ChallengePrivateShrineConfirmationScript();
     new gobject_challenge_modes();
     new ChallengeMode_Hardcore();
     new ChallengeMode_SemiHardcore();

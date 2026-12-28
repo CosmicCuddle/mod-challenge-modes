@@ -1,0 +1,86 @@
+name: Challenge Modes Stage 4 native DBC loader probe
+on:
+  push:
+    branches:
+      - naxxramas/stage-04-hardcore-recovery
+    paths:
+      - 'tests/challenge_tarnished_soul_dbc_loader_test.cpp'
+      - 'tests/challenge_combined_soul_dbc_loader_test.cpp'
+      - 'development/stage-04/generate_combined_soul_loader_fixture.py'
+      - 'development/stage-04/unbroken_soul_display_proposal.py'
+      - 'development/stage-04/generate_tarnished_loader_fixture.py'
+      - 'development/stage-04/tarnished_soul_draft.py'
+      - 'development/stage-04/stage_spell_dbc.py'
+      - '.github/workflows/naxxramas-stage-04-dbc-loader.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: CosmicCuddle/azerothcore-wotlk
+          ref: bffb3f51adbaf73db2546c6d432cbcd8651998e4
+          path: core
+          persist-credentials: false
+      - name: Compile pinned native loader with standalone assertion adapters
+        run: |
+          g++ -std=c++20 -O2 -DFMT_HEADER_ONLY \
+            -Icore/src/common -Icore/src/common/Debugging \
+            -Icore/src/common/Utilities -Icore/src/common/DataStores \
+            -Icore/src/server/shared/DataStores -Icore/deps/fmt/include \
+            core/src/common/DataStores/DBCFileLoader.cpp \
+            tests/challenge_tarnished_soul_dbc_loader_test.cpp \
+            -o dbc-loader-probe
+      - name: Validate synthetic candidate and refuse altered shape
+        run: |
+          python3 development/stage-04/generate_tarnished_loader_fixture.py fixture
+          ./dbc-loader-probe fixture/Spell.dbc fixture/SpellDuration.dbc
+          for name in original wrong-icon wrong-amount; do
+            if ./dbc-loader-probe "fixture/$name.Spell.dbc" fixture/SpellDuration.dbc; then
+              echo "Unexpected acceptance: $name"
+              exit 1
+            else
+              test "$?" = 1
+            fi
+          done
+          if ./dbc-loader-probe fixture/Spell.dbc fixture/finite.SpellDuration.dbc; then
+            exit 1
+          else
+            test "$?" = 1
+          fi
+          echo 'PASS missing ID, changed icon/amount and finite duration refused; synthetic only, no worldserver or player writes'
+      - name: Compile and validate combined four-Soul synthetic fixture
+        run: |
+          g++ -std=c++20 -O2 -DFMT_HEADER_ONLY \
+            -Icore/src/common -Icore/src/common/Debugging \
+            -Icore/src/common/Utilities -Icore/src/common/DataStores \
+            -Icore/src/server/shared/DataStores -Icore/deps/fmt/include \
+            core/src/common/DataStores/DBCFileLoader.cpp \
+            tests/challenge_combined_soul_dbc_loader_test.cpp \
+            -o combined-soul-probe
+          python3 development/stage-04/generate_combined_soul_loader_fixture.py combined
+          ./combined-soul-probe combined/Spell.dbc combined/SpellDuration.dbc
+          refused=0
+          for path in combined/bad-*.dbc; do
+            if ./combined-soul-probe "$path" combined/SpellDuration.dbc; then
+              echo "Unexpected acceptance: $path"
+              exit 1
+            else
+              test "$?" = 1
+            fi
+            refused=$((refused+1))
+          done
+          test "$refused" = 35
+          if ./combined-soul-probe combined/Spell.dbc combined/finite.SpellDuration.dbc; then
+            exit 1
+          else
+            test "$?" = 1
+          fi
+          echo 'PASS 35 individual Soul mutations and finite duration refused; synthetic only'

@@ -1,0 +1,65 @@
+diff --git a/src/MultiBotBridge.cpp b/src/MultiBotBridge.cpp
+--- a/src/MultiBotBridge.cpp
++++ b/src/MultiBotBridge.cpp
+@@ -5130,7 +5130,7 @@
+ std::vector<TrainerSpellEntryData> BuildTrainerSpellEntries(Player* bot, Creature* trainerCreature)
+ {
+     std::vector<TrainerSpellEntryData> entries;
+-    if (!bot || !trainerCreature)
++    if (!bot || !trainerCreature || bot->IsNativeNpcServicePricingRequired())
+         return entries;
+ 
+     Trainer::Trainer* const trainer = sObjectMgr->GetTrainer(trainerCreature->GetEntry());
+@@ -5201,6 +5201,13 @@
+         SendAddonPacket(requester, replyType, "TRAINER_END", headerPayload);
+         return;
+     }
++
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        SendTrainerErrorPacket(requester, replyType, effectiveBotName, requestToken, trainerEntry, "CHALLENGE_RESTRICTED");
++        SendAddonPacket(requester, replyType, "TRAINER_END", headerPayload);
++        return;
++    }
+ 
+     if (!trainerCreature)
+     {
+@@ -5234,6 +5241,12 @@
+ 
+ bool LearnTrainerSpell(Player* bot, SpellInfo const* spellInfo, uint32 cost, std::string& reason)
+ {
++    if (bot && bot->IsNativeNpcServicePricingRequired())
++    {
++        reason = "CHALLENGE_RESTRICTED";
++        return false;
++    }
++
+     if (!bot || !spellInfo)
+     {
+         reason = "NO_SPELL";
+@@ -5295,6 +5308,12 @@
+         SendTrainerLearnResult(requester, replyType, effectiveBotName, token, expectedTrainerEntry, spellIdValue, false, "NO_BOT", 0, 0);
+         return;
+     }
++
++    if (bot->IsNativeNpcServicePricingRequired())
++    {
++        SendTrainerLearnResult(requester, replyType, effectiveBotName, token, expectedTrainerEntry, spellIdValue, false, "CHALLENGE_RESTRICTED", 0, 0);
++        return;
++    }
+ 
+     if (!expectedTrainerEntry)
+     {
+@@ -6836,6 +6855,12 @@
+ 
+ uint32 BuyMatchingVendorItem(Player* bot, uint32 itemId, uint32 requestedCount, std::string& reason)
+ {
++    if (bot && bot->IsNativeNpcServicePricingRequired())
++    {
++        reason = "CHALLENGE_RESTRICTED";
++        return 0;
++    }
++
+     if (!bot || !itemId)
+     {
+         reason = "BAD_REQUEST";

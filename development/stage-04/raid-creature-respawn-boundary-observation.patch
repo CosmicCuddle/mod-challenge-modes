@@ -1,0 +1,90 @@
+diff --git a/src/server/game/Scripting/ScriptDefines/AllCreatureScript.h b/src/server/game/Scripting/ScriptDefines/AllCreatureScript.h
+--- a/src/server/game/Scripting/ScriptDefines/AllCreatureScript.h
++++ b/src/server/game/Scripting/ScriptDefines/AllCreatureScript.h
+@@ -47,7 +47,10 @@
+      *
+      * @param creature Contains information about the Creature
+      */
+-    virtual void OnCreatureRemoveWorld(Creature* /*creature*/) { }
++    virtual void OnCreatureRemoveWorld(Creature* /*creature*/) { }
++
++    // Observation only: brackets the native in-place respawn transition.
++    virtual void OnRaidCreatureRespawnBoundary(Creature const* /*creature*/, bool /*completed*/) { }
+ 
+     /**
+      * @brief This hook runs after creature has been saved to DB
+diff --git a/src/server/game/Scripting/ScriptDefines/AllCreatureScript.cpp b/src/server/game/Scripting/ScriptDefines/AllCreatureScript.cpp
+--- a/src/server/game/Scripting/ScriptDefines/AllCreatureScript.cpp
++++ b/src/server/game/Scripting/ScriptDefines/AllCreatureScript.cpp
+@@ -39,7 +39,16 @@
+     });
+ }
+ 
+-void ScriptMgr::OnCreatureSaveToDB(Creature* creature)
++void ScriptMgr::OnRaidCreatureRespawnBoundary(Creature const* creature, bool completed)
++{
++    ASSERT(creature);
++    ExecuteScript<AllCreatureScript>([&](AllCreatureScript* script)
++    {
++        script->OnRaidCreatureRespawnBoundary(creature, completed);
++    });
++}
++
++void ScriptMgr::OnCreatureSaveToDB(Creature* creature)
+ {
+     ASSERT(creature);
+ 
+diff --git a/src/server/game/Scripting/ScriptMgr.h b/src/server/game/Scripting/ScriptMgr.h
+--- a/src/server/game/Scripting/ScriptMgr.h
++++ b/src/server/game/Scripting/ScriptMgr.h
+@@ -228,7 +228,8 @@
+     CreatureAI* GetCreatureAI(Creature* creature);
+     void OnCreatureUpdate(Creature* creature, uint32 diff);
+     void OnCreatureAddWorld(Creature* creature);
+-    void OnCreatureRemoveWorld(Creature* creature);
++    void OnCreatureRemoveWorld(Creature* creature);
++    void OnRaidCreatureRespawnBoundary(Creature const* creature, bool completed);
+     void OnFfaPvpStateUpdate(Creature* creature, bool InPvp);
+ 
+ public: /* GameObjectScript */
+diff --git a/src/server/game/Entities/Creature/Creature.cpp b/src/server/game/Entities/Creature/Creature.cpp
+--- a/src/server/game/Entities/Creature/Creature.cpp
++++ b/src/server/game/Entities/Creature/Creature.cpp
+@@ -1971,9 +1971,12 @@
+  */
+ void Creature::setDeathState(DeathState state, bool despawn)
+ {
+-    Unit::setDeathState(state, despawn);
+-
+-    if (state == DeathState::JustDied)
++    // In-place respawn can reuse the same native GUID and object.
++    if (state == DeathState::JustRespawned && IsInWorld() && FindMap() && FindMap()->IsRaid())
++        sScriptMgr->OnRaidCreatureRespawnBoundary(this, false);
++    Unit::setDeathState(state, despawn);
++
++    if (state == DeathState::JustDied)
+     {
+         m_corpseRemoveTime = GameTime::GetGameTime().count() + m_corpseDelay;
+         uint32 dynamicRespawnDelay = GetMap()->ApplyDynamicModeRespawnScaling(this, m_respawnDelay);
+@@ -2033,12 +2036,15 @@
+         LoadSparringPct();
+ 
+         if (GetCreatureData() && GetPhaseMask() != GetCreatureData()->phaseMask)
+-            SetPhaseMask(GetCreatureData()->phaseMask, false);
+-    }
+-}
+-
+-/**
+- * @param force Force the respawn by killing the creature.
++            SetPhaseMask(GetCreatureData()->phaseMask, false);
++
++        if (IsInWorld() && FindMap() && FindMap()->IsRaid())
++            sScriptMgr->OnRaidCreatureRespawnBoundary(this, true);
++    }
++}
++
++/**
++ * @param force Force the respawn by killing the creature.
+  */
+ void Creature::Respawn(bool force)
+ {

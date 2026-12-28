@@ -4,6 +4,7 @@
 #include "ChallengeRuleRegistry.h"
 #include "ChallengeCostOfLivingPolicy.h"
 #include <cmath>
+#include <bit>
 #include <map>
 #include <optional>
 #include <vector>
@@ -99,5 +100,51 @@ private:
     RuleMask _mask;
     std::vector<RuleSnapshot> _rules;
 };
+
+// Exact immutable parameter equality, shared by isolated lifecycle and selection review.
+inline bool SameFrozenRunSnapshot(RunSnapshot const& a,RunSnapshot const& b)
+{
+    if(a.Selected()!=b.Selected() || a.SchemaVersion()!=b.SchemaVersion() ||
+       a.Entries().size()!=b.Entries().size()) return false;
+    for(std::size_t i=0;i<a.Entries().size();++i)
+    {
+        auto const& x=a.Entries()[i]; auto const& y=b.Entries()[i];
+        auto const& p=x.parameters; auto const& q=y.parameters;
+        if(x.slot!=y.slot || x.handlerVersion!=y.handlerVersion ||
+            std::bit_cast<std::uint32_t>(p.xpMultiplier)!=std::bit_cast<std::uint32_t>(q.xpMultiplier) ||
+            p.disableLevel!=q.disableLevel || p.itemRewardAmount!=q.itemRewardAmount ||
+            p.titles!=q.titles || p.talents!=q.talents || p.items!=q.items || p.achievements!=q.achievements ||
+            p.costOfLiving.has_value()!=q.costOfLiving.has_value()) return false;
+        if(p.costOfLiving && (p.costOfLiving->quarters!=q.costOfLiving->quarters ||
+            p.costOfLiving->classificationRevision!=q.costOfLiving->classificationRevision ||
+            p.costOfLiving->overrides!=q.costOfLiving->overrides)) return false;
+    }
+    return true;
+}
+
+// The staff-only recovery preview supports nonpricing snapshots only.
+// Compare exact frozen values, not just selected bits. Any unexpected
+// pricing profile is held for future integrated review.
+inline bool SameRecoveryPreviewSnapshot(RunSnapshot const& a, RunSnapshot const& b)
+{
+    if (a.Selected() != b.Selected() || a.SchemaVersion() != b.SchemaVersion() ||
+        a.Entries().size() != b.Entries().size())
+        return false;
+    for (std::size_t i = 0; i < a.Entries().size(); ++i)
+    {
+        auto const& x = a.Entries()[i];
+        auto const& y = b.Entries()[i];
+        auto const& p = x.parameters;
+        auto const& q = y.parameters;
+        if (x.slot != y.slot || x.handlerVersion != y.handlerVersion ||
+            std::bit_cast<std::uint32_t>(p.xpMultiplier) != std::bit_cast<std::uint32_t>(q.xpMultiplier) ||
+            p.disableLevel != q.disableLevel || p.itemRewardAmount != q.itemRewardAmount ||
+            p.titles != q.titles || p.talents != q.talents || p.items != q.items ||
+            p.achievements != q.achievements || p.costOfLiving || q.costOfLiving)
+            return false;
+    }
+    return true;
+}
+
 }
 #endif

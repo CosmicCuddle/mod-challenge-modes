@@ -1,0 +1,37 @@
+diff --git a/src/server/game/Instances/InstanceScript.h b/src/server/game/Instances/InstanceScript.h
+--- a/src/server/game/Instances/InstanceScript.h
++++ b/src/server/game/Instances/InstanceScript.h
+@@ -179,7 +179,9 @@
+     ObjectGuid GetObjectGuid(uint32 type) const;
+     ObjectGuid GetGuidData(uint32 type) const override;
+ 
+-    Creature* GetCreature(uint32 type);
++    Creature* GetCreature(uint32 type);
++    // Borrowed read-only observation of the original native object slot.
++    Creature const* GetCreatureForObservation(uint32 type) const;
+     GameObject* GetGameObject(uint32 type);
+ 
+     //Called when a player successfully enters the instance.
+diff --git a/src/server/game/Instances/InstanceScript.cpp b/src/server/game/Instances/InstanceScript.cpp
+--- a/src/server/game/Instances/InstanceScript.cpp
++++ b/src/server/game/Instances/InstanceScript.cpp
+@@ -123,10 +123,15 @@
+     return GetObjectGuid(type);
+ }
+ 
+-Creature* InstanceScript::GetCreature(uint32 type)
+-{
+-    return instance->GetCreature(GetObjectGuid(type));
+-}
++Creature* InstanceScript::GetCreature(uint32 type)
++{
++    return instance->GetCreature(GetObjectGuid(type));
++}
++
++Creature const* InstanceScript::GetCreatureForObservation(uint32 type) const
++{
++    return instance->GetCreature(GetObjectGuid(type));
++}
+ 
+ GameObject* InstanceScript::GetGameObject(uint32 type)
+ {
