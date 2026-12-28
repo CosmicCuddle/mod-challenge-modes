@@ -1,5 +1,6 @@
 #include "ChallengeRunSnapshot.h"
 #include "ChallengeStoredRun.h"
+#include "ChallengeRewardOperationPlan.h"
 #include "ChallengeXPPolicy.h"
 #include <limits>
 #include <iostream>
@@ -310,6 +311,58 @@ int main()
     drift=offeredRun;drift.recoveryReceipt=HardcoreRecovery::RecoveryReceipt{};
     CHECK(!SameRecoveryOfferRun(offeredRun,drift));
     CHECK(!SameRecoveryOfferRun(initial,initial));
+    // Typed plans are domain preparation and exact readback only.
+    namespace RP=RewardOperationPlan;
+    auto rewardParameters=parameters;
+    rewardParameters.titles[10]=12;
+    rewardParameters.talents[20]=1;
+    rewardParameters.achievements[60]=456;
+    rewardParameters.titles[61]=13; // beyond frozen completion threshold
+    auto rewardSnapshot=RunSnapshot::Create({hardcore,{SETTING_SLOW_XP_GAIN,1,rewardParameters}});
+    CHECK(rewardSnapshot);
+    auto rewardRun=initial;
+    rewardRun.snapshot=*rewardSnapshot;
+    RP::Key titleKey{SETTING_SLOW_XP_GAIN,10,RP::Kind::Title};
+    RP::Key talentKey{SETTING_SLOW_XP_GAIN,20,RP::Kind::Talent};
+    RP::Key achievementKey{SETTING_SLOW_XP_GAIN,60,RP::Kind::Achievement};
+    RP::Key itemKey{SETTING_SLOW_XP_GAIN,60,RP::Kind::Item};
+    RP::Ledger prior{{titleKey,{12,110}}};
+    auto batch=RP::BuildNonItemBatch(rewardRun,prior,60,20,120);
+    CHECK(batch && batch->insert.size()==1 && batch->insert.contains(talentKey));
+    CHECK(!batch->insert.contains(itemKey) && !batch->insert.contains(achievementKey));
+    auto earned=prior;earned.insert(batch->insert.begin(),batch->insert.end());
+    CHECK(RP::MatchesNonItemPostimage(*batch,{LoadState::Loaded,rewardRun},earned));
+    CHECK(!RP::MatchesNonItemPostimage(*batch,{LoadState::Loaded,rewardRun},prior));
+    auto wrongLedger=earned;wrongLedger.at(titleKey).claimedAt=120;
+    CHECK(!RP::MatchesNonItemPostimage(*batch,{LoadState::Loaded,rewardRun},wrongLedger));
+    wrongLedger=earned;wrongLedger.emplace(itemKey,RP::Claim{1234,120});
+    CHECK(!RP::MatchesNonItemPostimage(*batch,{LoadState::Loaded,rewardRun},wrongLedger));
+    auto all=RP::BuildNonItemBatch(rewardRun,earned,61,61,121);
+    CHECK(all && all->insert.size()==1 && all->insert.contains(achievementKey));
+    auto failed=rewardRun;failed.lifecycle.at(SETTING_SLOW_XP_GAIN)={RuleStatus::Completed,122};
+    CHECK(!RP::MatchesNonItemPostimage(*all,{LoadState::Loaded,failed},earned));
+    earned.insert(all->insert.begin(),all->insert.end());
+    auto waiting=RP::BuildCompletion(rewardRun,earned,60,60,122,false);
+    CHECK(waiting && waiting->due==Bit(SETTING_SLOW_XP_GAIN) && waiting->waitingClaims==waiting->due);
+    CHECK(!RP::MatchesCompletionPostimage(*waiting,{LoadState::Loaded,failed},earned));
+    earned.emplace(itemKey,RP::Claim{1234,121});
+    auto complete=RP::BuildCompletion(rewardRun,earned,60,60,122,false);
+    CHECK(complete && complete->due==Bit(SETTING_SLOW_XP_GAIN) && !complete->waitingClaims);
+    CHECK(RP::MatchesCompletionPostimage(*complete,{LoadState::Loaded,failed},earned));
+    auto early=RP::BuildCompletion(rewardRun,earned,60,60,122,true);
+    CHECK(early && !early->due);
+    auto notDurable=RP::BuildCompletion(rewardRun,earned,60,59,122,false);
+    CHECK(notDurable && !notDurable->due);
+    CHECK(!RP::BuildNonItemBatch(rewardRun,earned,0,60,122));
+    wrongLedger=earned;wrongLedger.at(titleKey).value=99;
+    CHECK(!RP::BuildNonItemBatch(rewardRun,wrongLedger,60,60,122));
+    wrongLedger=earned;wrongLedger.at(titleKey).claimedAt=99;
+    CHECK(!RP::BuildCompletion(rewardRun,wrongLedger,60,60,122,false));
+    wrongLedger=earned;wrongLedger.erase(itemKey);
+    CHECK(!RP::MatchesCompletionPostimage(*complete,{LoadState::Loaded,failed},wrongLedger));
+    auto repeated=RP::BuildNonItemBatch(failed,earned,60,60,123);
+    CHECK(repeated && repeated->insert.empty());
+    std::cout << "PASS: typed generic claim and completion domain plans\n";
     std::cout << "PASS: exact original recovery offer image and drift refusal\n";
     std::cout << "PASS: exact Hardcore death readback, unrelated lifecycle preservation and recovery boundary\n";
     std::cout << "PASS: exact initial stored run readback and lifecycle refusal\n";
